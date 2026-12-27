@@ -244,6 +244,13 @@ JOBS=3 "$repo/native/assemble-lab.sh" "$PWD/manjaro" "$PWD/kernel" "$PWD/owner" 
   --owner-firmware /path/to/staged-wifi /path/to/staged-bluetooth
 ```
 
+Append `--regdb /private/staged-regdb` after the two owner paths to include
+the [verified wireless database](../wifi/REGDB.md) and detached signature.
+The option checks the signed-database and built-in key settings in the kernel
+config and compares both staged files against pinned hashes. Include the
+repository's `wifi/stage_regdb.py` on the builder alongside `native/`.
+The default build omits these files. No wireless service starts as a result.
+
 The script checks the board compatible and the kernel's storage and modem
 settings. It checks the staged digests and admits five named files into
 the private root. The manifests establish consistency with the staged
@@ -277,4 +284,4 @@ only the bound SquashFS to port 2222 and waits for the read-only checks on
 port 2223. The `--report IFACE` mode runs only those checks. The tool cannot
 start this kernel, configure the host link, change slots or install Linux.
 The [dummy USB test](../wifi/usb-ncm/) covers a synthetic upload on Linux.
-Physical USB and the post-boot report on Akita remain unverified.
+Physical USB and the pinned report passed on [one Akita](../docs/AKITA-HARDWARE.md).

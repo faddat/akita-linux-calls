@@ -1,5 +1,8 @@
 # Direct Iroh calls on Manjaro ARM
 
+One [physical Pixel 8a](../docs/AKITA-HARDWARE.md) completed two synthetic
+Iroh calls with a Mac over USB. [Run the USB check](probe/) on a matching RAM boot.
+
 Two Manjaro ARM guests can call each other over a private point-to-point
 link. One ran the Pixel 8a kernel, the other the Pixel 9 Pro XL kernel.
 Both used QEMU hardware. Each guest created its own private key and pinned

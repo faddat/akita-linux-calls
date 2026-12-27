@@ -5,7 +5,8 @@ loads `gs101_acpm_tmu` from the root filesystem. The USB loader can wait
 indefinitely before that filesystem arrives. This variant lets the kernel
 attempt to register the four existing Zuma thermal zones during startup.
 
-**Physical thermal behavior remains untested.** The built kernel and all
+**A [physical Akita](../docs/AKITA-HARDWARE.md) reported all four SoC zones.**
+Thermal limiting and shutdown remain untested. The built kernel and all
 three extracted ramdisks reached Manjaro ARM in [QEMU](../native/HANDOFF.md)
 with no initial console. A second run with two VMs passed encrypted direct
 Opus calls, decline, mute, unmute and echo. QEMU used its virtual tree. A successful build cannot establish

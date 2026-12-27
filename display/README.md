@@ -1,5 +1,8 @@
 # Pixel 8a display and touch status
 
+See the [physical 8a report](../docs/AKITA-HARDWARE.md) for the separate
+`display330-tmu` kernel with the native display driver and 60 Hz output.
+
 ## What the `03014b76` baseline contains
 
 The supplied image is `7.3.0-rc6-akita-lab2-03014b76`. Its config has

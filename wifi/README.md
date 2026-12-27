@@ -1,5 +1,10 @@
 # Pixel 8a Wi-Fi on native Manjaro
 
+A [physical 8a](../docs/AKITA-HARDWARE.md) trained the PCIe link, loaded
+the owner firmware and registered a blocked wireless interface. That test
+stopped before scanning or joining a network. See the [signed database
+recipe](REGDB.md) for the regulatory files that the base root lacked.
+
 The Pixel 8a uses a Broadcom BCM4383 A3 Wi-Fi device on `pcie_1` (PCI ID
 `14e4:4449`). The merged Omamobile kernel change is `ddf85b3` (board file
 change `723868c`), tested on Linux `7.3.0-rc6-omamobile-push1-g723868c4228c`.

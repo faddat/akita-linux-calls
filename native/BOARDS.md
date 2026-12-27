@@ -2,8 +2,9 @@
 
 The Pixel 8a, 8 Pro and 9 Pro XL use distinct board descriptions. A kernel
 can run on QEMU's virtual hardware without its own board description ever
-being used for a boot. **All results here are offline or virtual. None of
-these five-image packages is a phone installer.**
+being used for a boot. The table covers the virtual tests. See the separate
+[physical Akita run](../docs/AKITA-HARDWARE.md). None of these packages
+is a phone installer.
 
 | Model | Kernel recipe | Separate package checker | Tested in QEMU |
 | --- | --- | --- | --- |

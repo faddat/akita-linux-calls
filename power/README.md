@@ -10,8 +10,9 @@ lacks its SoC thermal and battery gauge drivers during that wait. The
 [early thermal variant](../kernel/EARLY-THERMAL.md) builds the SoC sensor
 driver into the kernel. Its clock driver for CPU frequency scaling and battery
 gauge still load later. A phone connected over USB may still be charging.
-No physical boot, temperature, charge current, throttling, shutdown or battery
-runtime was tested here. This is an offline review of the
+The [physical Akita run](../docs/AKITA-HARDWARE.md) returned SoC and battery
+readings. Sensor accuracy, throttling, shutdown and battery runtime remain
+untested. The following is an offline review of the
 [display lab variant](../kernel/README.md) and loader recipes.
 
 ## What is available at each stage

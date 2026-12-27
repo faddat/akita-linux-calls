@@ -1,9 +1,12 @@
 # Akita Calls · Manjaro ARM on Pixel kernels
 
-**Direct Iroh calls work between two virtual Manjaro ARM phones.** One
-ran a Pixel 8a kernel and the other a Pixel 9 Pro XL kernel. The phones
-exchanged two synthetic voices over a private QUIC link with no SIP server
-or relay. QEMU supplied the hardware. The physical Pixel ports are experimental.
+**A physical Pixel 8a booted Manjaro ARM and ran Phosh.** The 8a and a Mac
+completed an outgoing and a return Iroh call over USB networking. They
+received all 2,000 synthetic Opus frames across the two calls. The phone
+still needs a host to load its root into RAM each boot. The built-in
+microphone, speaker and carrier calls remain unavailable.
+
+[Read the hardware results](docs/AKITA-HARDWARE.md) · [Repeat the USB call check](iroh/probe/)
 
 [Try direct Iroh calling](iroh/) · [Build the Manjaro lab](native/) · [Compare Pixel builds](native/BOARDS.md) · [Review the boot limits](boot/) · [Check recovery](recovery/)
 
@@ -13,9 +16,9 @@ or relay. QEMU supplied the hardware. The physical Pixel ports are experimental.
   <img src="docs/screens/iroh-connected.png" width="29%" alt="Connected Iroh call with mute and timer">
 </p>
 
-The separate [SIP dialer](dialer/) can also call through a [private exchange](native/PBX-BUILD.md)
+The screenshots above show the two virtual phones. The separate [SIP dialer](dialer/) can also call through a [private exchange](native/PBX-BUILD.md)
 or directly over TLS with DTLS-SRTP media. A [PIN session](native/SEAT.md) opens
-the regular Phosh desktop. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
+the regular Phosh desktop. **This experimental build has no verified cellular data or emergency service. Keep another working phone. Do not rely on it for a hike.**
 
 ## Pixel builds
 
@@ -26,8 +29,7 @@ the regular Phosh desktop. **There is no verified phone installation, cellular d
 | [Pixel 9 Pro XL](komodo/kernel/) | Komodo baseline and [display and touch candidate](komodo/peripherals/), [both package layouts](komodo/boot/), Iroh with Akita and Husky |
 
 [Reproduce the three builds](native/BOARDS.md). The guests boot from a
-streamed root in RAM. The physical bootloader would still need multiple
-partition images. Each model has a separate device tree and loader identity.
+streamed root in RAM. The physical 8a used five images on slot B. Each model has a separate device tree and loader identity.
 
 ## Can a data plan carry a call?
 
@@ -37,10 +39,10 @@ A data plan can carry voice if the native system has a usable IP connection and 
 
 | Area | Verified | Still open |
 | --- | --- | --- |
-| [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot and sustain a session on the physical 8a. |
+| [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot without the USB host and retain changes safely across restarts. |
 | [Voice over IP](voip/) | [Direct Iroh over QUIC](iroh/) with Opus. Direct and registered calls, return calls, decline and microphone mute. G.711 and low-data Opus passed two-way speech checks. The direct test pair also passed SIP over TLS with DTLS-SRTP audio. The [guest lab](native/) also returns an echo. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
-| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. The [extracted kernel and three ramdisks](native/HANDOFF.md) reached Manjaro in QEMU without a console. All five v4 components passed separate layout and temporary AVB test-key checks. | Bootloader acceptance, a verified recovery path and hardware tests. A RAM root does not imply write-free boot. |
-| [Display](display/) and [Wi-Fi](wifi/) | An Android panel label matches the AK3B reference. Checked the experimental display tree against four stock trees. Matched the BCM4383 driver and owner firmware inventory. Tested the [USB receiver](wifi/usb-ncm/) on emulated USB hardware. | Actual panel handoff, touch, USB enumeration and Wi-Fi association with this build. |
+| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. The [extracted kernel and three ramdisks](native/HANDOFF.md) reached Manjaro in QEMU without a console. All five v4 components passed separate layout and temporary AVB test-key checks. | The unlocked 8a accepted a private owner build. Fallback after the trial and repeated autonomous boots need verification. |
+| [Display](display/) and [Wi-Fi](wifi/) | The 8a enabled a 1080 × 2400 DSI output, registered Goodix touch, served the USB link and initialized a blocked BCM4383 interface. | Wi-Fi association, reconnection and reliable sleep and wake. |
 | [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics and compiled an [EP1 capture fix](audio/capture/) separately. Linked a separate [display, audio and modem kernel](kernel/) with audio and modem board candidates disabled. [Modem userspace tests](cellular/OMAMOBILE-BUILD.md) used simulated traffic. The [SIT data helper](cellular/bearer/) routed Opus on a private test link. The [voice simulator](cellular/voice-simulation/) exercised IMS refusal. | Audio-processor startup, routing, amplifier protection, modem PCIe support, device policies, SIM registration, data, IMS and VoLTE. |
 
 The [power review](power/) covers the USB wait, early SoC temperature monitoring and remaining battery and cooling risks. The default [lab kernel](native/ram.config) leaves the internal UFS driver and modem stack out. The experimental peripheral work is compiled separately. The lab uses QEMU's virtual hardware. Stock Android having LTE would establish nothing about LTE on this Linux build.
@@ -107,7 +109,7 @@ The schema check covers the draft AoC sound-card binding only. It also validates
 
 ## Hardware acceptance
 
-Use a dedicated development unit with recoverable firmware, backed-up device data and another working phone. First establish a bootable native Linux kernel and Manjaro userspace. Test microphone input independently before powered speaker tests. Verify modem stability, SIM registration, IMS/VoLTE where required and inbound and outbound calls with intelligible two-way audio on a consenting ordinary test line. Repeat after suspend, reboot, weak-signal loss and reconnection. Ordinary calls do not verify emergency calls. Emergency-service testing requires coordination with the responsible network and authorities. Do not dial live emergency numbers as a test.
+Use a dedicated development unit with recoverable firmware, backed-up device data and another working phone. Test microphone input independently before powered speaker tests. Verify modem stability, SIM registration, IMS/VoLTE where required and inbound and outbound calls with intelligible two-way audio on a consenting ordinary test line. Repeat after suspend, reboot, weak-signal loss and reconnection. Ordinary calls do not verify emergency calls. Emergency-service testing requires coordination with the responsible network and authorities. Do not dial live emergency numbers as a test.
 
 For remote hiking, cellular coverage can disappear even with fully working firmware. Follow the [National Park Service hiking guidance](https://www.nps.gov/articles/hiking-safety.htm) on leaving a trip plan and carrying a personal locator beacon.
 

@@ -6,7 +6,8 @@ The optional [helper](akita-loader-timeout.c) gives a Pixel 8a RAM loader
 the deadline expires, it requests bootloader mode once. It cannot guarantee
 that Linux will restart or that the bootloader will honor the request.
 Keep the [recovery constraints](../recovery/) and [thermal limits](../power/)
-in view. Hardware behavior and bootloader writes are unverified.
+in view. A [physical 8a](../docs/AKITA-HARDWARE.md) recorded arming and
+disarming on two verified roots. Expiry on hardware remains untested.
 
 ## Build offline
 

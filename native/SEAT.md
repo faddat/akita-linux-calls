@@ -62,6 +62,7 @@ route change, Wi-Fi association or modem startup. Check the lock screen
 visually. On this Phosh build, the logind lock hint did not reliably reflect
 the initial passcode screen.
 
-The Akita path is untested on hardware. The virtual screenshots above do
-not establish physical display handoff, touch input, suspend, audio or
-cellular service. There is no emergency service in this lab.
+The [physical 8a](../docs/AKITA-HARDWARE.md) ran the in-guest seat command
+with a temporary lock and a separate private prompt for the operator PIN.
+The virtual screenshots above illustrate the UI. The physical test does
+not establish suspend, acoustic audio, cellular or emergency service.
