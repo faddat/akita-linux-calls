@@ -21,14 +21,21 @@ and `back-microphones` inherit it for normal recording, `VOICE` and
 soft gain between normal and voice modes. Their separate GSENet VoIP
 routes both use the `3MIC` mode label, even on Akita.
 
-The platform group indices do not establish a physical mapping for
-the mixer IDs. Husky's selector 2 remains unlocated. Neither the mode
-label nor the TDM width establishes the microphone count or EP1 PCM
-channel count. The [Akita capture candidate](../ucm2/Google/akita-capture-only/HiFi.conf)
-requests two channels at 48 kHz on EP1. Keep those parameters provisional
-and qualify Husky independently. XML route names cannot verify Linux
-controls, signal, telephony or speaker readiness. See the
-[bring-up gates](../READINESS.md).
+## What was tested on Husky
+
+The XML alone does not locate selector 2. A separate
+[Husky tap test in Omamobile #1110](https://github.com/omamobile/omamobile/pull/1110)
+identified 0 at the bottom, 2 at the top and 1 at the rear on the tested
+phone. The [Husky Linux UCM](https://github.com/omamobile/omamobile/blob/main/packages/omamobile-audio/ucm2/Google/husky/HiFi.conf)
+selects `0,2,1,-1` and requests **two** EP1 channels at 48 kHz. Its order
+differs from the Android snapshot. The number of active selectors, PCM
+channel count, TDM width and `3MIC` mode label describe different things.
+
+The [Akita candidate](../ucm2/Google/akita-capture-only/HiFi.conf) requests
+two channels at 48 kHz with `0,1,-1,-1`. Akita still needs its own physical
+mapping and Linux signal check. The EP4/EP5 entries describe telephony
+routes in Android XML. They do not supply an Iroh call audio path.
+See the [bring-up gates](../READINESS.md).
 
 ## Reproduce offline
 

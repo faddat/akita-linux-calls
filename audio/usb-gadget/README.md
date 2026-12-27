@@ -1,12 +1,12 @@
 # Optional UAC2 USB audio gadget
 
-This is an optional bridge for native Wi-Fi calls when the Pixel 8a is attached
-to a computer. Akita remains the USB peripheral. The Mac is the USB host and
-selects the phone as a class-compliant USB Audio Class 2 input/output device.
-The UAC2 ALSA card is virtual: the phone-side call app uses it for both audio
-directions, while the Mac routes it to the Mac's chosen speakers and
-microphone. This avoids requiring Akita's built-in speaker path during an
-initial VoIP milestone.
+This proposed bridge keeps Akita in peripheral mode for native Wi-Fi calls
+while a computer acts as the USB host. **Only virtual enumeration has
+passed.** Both synthetic PCM transfers failed. The existing
+[Iroh headset client](../../iroh/HEADSET.md) requires hardware on a USB
+host and rejects a phone-side UAC2 gadget. A working bridge would need a
+separate, explicitly selected virtual-card backend and a host app to route
+audio in both directions.
 
 No Mac was attached or accessed during this work. A Mac deployment still needs
 the phone's gadget to be enabled deliberately and the Mac app to choose the
@@ -16,24 +16,26 @@ privacy for any app that will use the USB input.
 
 ## Akita kernel config
 
-The shared kernel config fragments currently have gadget support and NCM:
+The [RAM config](../../native/ram.config) includes UAC2 support.
+The [kernel build](../../native/build-kernel.sh) checks for both NCM
+and UAC2, while the [loader](../../native/init) binds only NCM.
 
 | Kconfig | Current fragments | UAC2 use |
 | --- | --- | --- |
 | `CONFIG_USB_GADGET` | `y` | Linux peripheral framework |
-| `CONFIG_USB_CONFIGFS` | `y` in `omamobile.config` | Configurable composite gadget |
+| `CONFIG_USB_CONFIGFS` | `y` | Configurable composite gadget |
 | `CONFIG_USB_LIBCOMPOSITE` | `y` | Composite function framework |
 | `CONFIG_USB_CONFIGFS_NCM` | `y` | Existing USB network function |
 | `CONFIG_USB_DWC3_DUAL_ROLE` | `y` | DWC3 role support; actual role still depends on the board/PHY and runtime policy |
-| `CONFIG_SND` | `m` in arm64 defconfig | Needed for UAC2's virtual ALSA PCM |
-| `CONFIG_USB_CONFIGFS_F_UAC2` | not set | **Enable `y`** to select `USB_F_UAC2`, `USB_U_AUDIO`, and `SND_PCM` |
+| `CONFIG_SND`, `CONFIG_SND_PCM` | `y` | ALSA and PCM support |
+| `CONFIG_USB_CONFIGFS_F_UAC2` | `y` | UAC2 peripheral function for isolated tests |
 
 No separate production `CONFIG_USB_DUMMY_HCD` is required. That config is for
 the virtual test controller only. UAC2 Kconfig and configfs attributes are
 documented in the [Linux gadget testing guide](https://docs.kernel.org/usb/gadget-testing.html)
 and [USB gadget Kconfig](https://github.com/torvalds/linux/blob/master/drivers/usb/gadget/Kconfig).
 
-## Share one composite gadget with NCM
+## Proposed composite gadget with NCM
 
 Compose UAC2 and NCM under the existing gadget and the same configuration. The
 configfs shape is:
@@ -123,10 +125,3 @@ PCM transfers; `KEEP_AUDIO_TEST_FILES=1` preserves that run's files for review.
 Even with that option, the current Debian USB/IP VHCI path did not pass PCM
 transfer verification. The dummy_hcd and USB/IP results do not establish
 whether UAC2 works on Akita's DWC3 controller.
-
-For a compiled Akita support check, add `CONFIG_USB_CONFIGFS_F_UAC2=y` to the
-candidate kernel config and verify the resulting `.config` has it enabled.
-Kconfig selects `USB_F_UAC2`, `USB_U_AUDIO`, and `SND_PCM` from this option;
-the existing config already has gadget/configfs/composite and sound support.
-This is a compile-support check only, not a claim that DWC3 role setup or the
-live composite gadget has been tested.

@@ -3,8 +3,8 @@
 # Assemble a private two-guest laboratory in a disposable ARM64 Linux builder.
 set -euo pipefail
 umask 077
-if [[ ( $# != 3 && $# != 6 ) || $EUID -eq 0 || $(uname -m) != aarch64 || $(uname -s) != Linux ]]; then
-  echo "Run as an unprivileged Linux ARM64 user with sudo: $0 MANJARO KERNEL_BUILD FRESH_DIR [--owner-firmware WIFI_DIR BLUETOOTH_DIR]" >&2
+if [[ ( $# != 3 && $# != 6 && $# != 8 ) || $EUID -eq 0 || $(uname -m) != aarch64 || $(uname -s) != Linux ]]; then
+  echo "Run as an unprivileged Linux ARM64 user with sudo: $0 MANJARO KERNEL_BUILD FRESH_DIR [--owner-firmware WIFI_DIR BLUETOOTH_DIR [--regdb VERIFIED_DIR]]" >&2
   exit 1
 fi
 src=$(dirname "$(realpath "$0")")
@@ -22,7 +22,7 @@ release=$k/include/config/kernel.release
 test -s "$k/arch/arm64/boot/Image"
 test -s "$release"
 firmware=()
-if [[ $# == 6 ]]; then
+if [[ $# == 6 || $# == 8 ]]; then
   [[ $4 == --owner-firmware ]]
   firmware=("$(realpath "$5")" "$(realpath "$6")")
   dtb="$k/arch/arm64/boot/dts/exynos/google/zuma-akita.dtb"
@@ -32,6 +32,12 @@ if [[ $# == 6 ]]; then
   if grep -Eq '^CONFIG_(EXYNOS_MODEM_IF|TRUSTY|GOOGLE_GSA|CHARGER_MAX77759|CHARGER_MAX77779)=[ym]$' "$k/.config"; then
     echo 'Rejecting a different modem, audio processor or charger configuration.' >&2
     exit 1
+  fi
+  if [[ $# == 8 ]]; then
+    [[ $7 == --regdb && -d $8 && ! -L $8 ]]
+    grep -Fxq 'CONFIG_CFG80211_REQUIRE_SIGNED_REGDB=y' "$k/.config"
+    grep -Fxq 'CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS=y' "$k/.config"
+    firmware+=("$(realpath "$8")")
   fi
   echo 'Owner firmware selected. All generated files must stay private.'
 fi
@@ -51,7 +57,7 @@ for guest in one two; do
   mkdir "$lab/$guest"
   install -m 600 "$out/$guest/"{host.pub,initramfs.cpio.lz4} "$lab/$guest/"
 done
-if [[ $# == 6 ]]; then
+if [[ $# == 6 || $# == 8 ]]; then
   # The board identity is different from both QEMU identities. This leaves
   # isolated build inputs for offline packaging only, never a flash bundle.
   device=$out/board

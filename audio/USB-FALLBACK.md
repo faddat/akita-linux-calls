@@ -2,8 +2,15 @@
 
 This is the generic full-duplex fallback for a USB headset or USB-C audio
 interface that exposes both playback and capture as USB Audio Class endpoints.
-It uses Linux's `snd-usb-audio` driver and the distro's ALSA/PipeWire device
-discovery. No Akita-specific UCM profile is needed for the kernel PCM path.
+It uses Linux's `snd-usb-audio` driver. No Akita-specific UCM profile is
+needed for the kernel PCM path.
+
+The [Iroh LAN client](../iroh/HEADSET.md) uses direct ALSA. It requires one
+explicitly selected host USB Audio card with duplex device 0, subdevice 0.
+On answer it rechecks the attachment and opens `plughw:N,0,0` in each
+direction. It never selects PipeWire defaults. The generic inspector below
+can also count USB devices whose PCM numbers differ, so its result alone
+does not qualify a device for Iroh.
 
 ## Akita reachability limit
 
@@ -14,14 +21,13 @@ a verified USB host/OTG role is available, with a suitable USB-C adapter or
 powered hub if the headset needs power. Do not infer host support from the
 `snd-usb-audio` driver being present.
 
-Without USB host mode, the UCM profile in this directory remains capture-only;
-there is no safe built-in speaker output path yet. A USB audio gadget that
-exports the phone as a peripheral to a separate host is a different topology
-and is outside this fallback.
+The [UAC2 gadget study](usb-gadget/) keeps the phone in peripheral mode.
+The Iroh headset backend rejects that phone-side virtual card.
 
-## Planned kernel and power/role gates
+## Kernel and power/role gates
 
-The planned kernel config contains `CONFIG_SND_USB_AUDIO=m`, which builds the
+The [RAM kernel config](../native/ram.config) contains
+`CONFIG_SND_USB_AUDIO=m`, which builds the
 standard USB Audio/MIDI ALSA driver. It also has `CONFIG_USB_DWC3_DUAL_ROLE=y`,
 Type-C class and role-switch support, Type-C TCPM/TCPCI/MAXIM modules, gadget
 and NCM support. The DWC3 choice is dual-role rather than host-only. Those
@@ -34,6 +40,11 @@ I2C address `0x25` as undescribed. No Akita host-headset or VBUS-source runtime
 test has been done. The public Akita bring-up notes report the USB gadget and
 SSH over NCM working; that is evidence for the peripheral maintenance path,
 not the host path.
+
+An [upstream Husky test](https://github.com/omamobile/omamobile/pull/282#issuecomment-7530914644)
+enumerated a keyboard, storage and Ethernet using private kernel changes
+for role switching, VBUS and the USB2 path. That test covered a Pixel 8
+Pro and did not establish USB Audio streaming or Akita host support.
 
 The remaining hardware work is larger than selecting `host` in a sysfs file:
 the board needs a reviewed Type-C controller/role path and host-role DWC3
@@ -98,7 +109,10 @@ python3 -m unittest audio.tests.test_usb_headset_readiness -v
 - [USB Type-C Specification 2.0](https://www.usb.org/sites/default/files/USB%20Type-C%20Spec%20R2.0%20-%20August%202019.pdf): data and power roles, Type-C source behavior and VBUS requirements.
 - [Omamobile Akita notes](https://github.com/omamobile/omamobile/blob/main/device/akita/NOTES.md): published first-light report for the Akita NCM gadget and SSH path.
 
-## Select a full-duplex headset explicitly
+## Desktop applications that use PipeWire
+
+This section applies to a separate desktop installation. Skip it for the
+Iroh client and the current RAM image.
 
 Install the normal distro packages for `alsa-utils`, `alsa-ucm-conf`, PipeWire,
 and WirePlumber. Connect a class-compliant headset only after host mode is
@@ -128,7 +142,7 @@ shows both USB input and USB output before connecting.
 `alsa-ucm-conf`'s `USB-Audio` profile covers a set of known USB IDs. An
 unlisted class-compliant device can still expose ALSA playback/capture PCMs;
 its UCM lookup may report “UCM is not supported for this USB device.” The
-passive inspector below confirms endpoint presence only; it does not establish
+passive inspector above confirms endpoint presence only; it does not establish
 supported sample rates, channel counts, or formats. A later format check may
 open a PCM and belongs in a separately opted-in test plan.
 

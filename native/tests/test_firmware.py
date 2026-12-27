@@ -65,3 +65,37 @@ class Staging(unittest.TestCase):
     def test_root_refused(self):
         with self.assertRaises(ValueError):
             firmware.stage(Path("/"), self.wifi)
+
+    def make_regdb(self):
+        parent = self.base / "regdb"
+        parent.mkdir()
+        pairs = {"regulatory.db": b"test", "regulatory.db.p7s": b"signature"}
+        hashes = {n: hashlib.sha256(b).hexdigest() for n, b in pairs.items()}
+        for n, b in pairs.items():
+            (parent / n).write_bytes(b)
+        (parent / "MANIFEST.sha256").write_text("".join(f"{h}  {n}\n" for n, h in hashes.items()))
+        return parent, hashes
+
+    def test_regdb_untrusted_manifest(self):
+        parent, _ = self.make_regdb()
+        with self.assertRaisesRegex(ValueError, "Unrecognized regulatory"):
+            firmware.stage(self.root, self.wifi, self.bt, parent)
+        self.assertFalse(self.target.exists())
+
+    def test_regdb_pinned_pair(self):
+        from unittest.mock import patch
+        parent, hashes = self.make_regdb()
+        with patch.object(firmware.runpy, "run_path", return_value={"SHA256": hashes}):
+            firmware.stage(self.root, self.wifi, self.bt, parent)
+        for n, h in hashes.items():
+            self.assertEqual(hashlib.sha256((self.target / n).read_bytes()).hexdigest(), h)
+            self.assertEqual((self.target / n).stat().st_mode & 0o777, 0o644)
+        self.assertFalse((self.target / "MANIFEST.sha256").exists())
+
+    def test_regdb_linked_dir_refused(self):
+        parent, _ = self.make_regdb()
+        link = self.base / "link"
+        link.symlink_to(parent)
+        with self.assertRaises(ValueError):
+            firmware.stage(self.root, self.wifi, self.bt, link)
+        self.assertFalse(self.target.exists())

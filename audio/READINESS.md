@@ -34,12 +34,12 @@ driver's number check rejected 0 and 9 and accepted 8. No module was
 installed or loaded. The pinned build still requires 32 AoC services to
 reach its online state, including output control even on this minimal card.
 
-The local Omamobile config fragment already enables the compile modules for
-Trusty, GSA, AoC System MMU, AoC boot/rails/mailboxes/core/character device,
-and AoC ALSA; the base arm64 config supplies ALSA PCM. `CONFIG_SND_SOC_CS35L41_SPI=m`
-is present in that fragment for the full sound card but is not required by
-this minimal overlay, which has no amp codec links. Kconfig presence alone
-does not start the firmware or enable any DT node.
+The Omamobile build fragment includes the Trusty, GSA, AoC and ALSA
+drivers. Its `CONFIG_SND_SOC_CS35L41_SPI=m` is for the full sound card.
+The minimal overlay has no amp codec links. **The separate
+[RAM configuration](../native/ram.config) excludes Trusty, GSA and UFS.**
+That build lacks the internal audio boot chain and storage access to
+per-phone calibration.
 
 Capture still needs a matching Akita AoC boot chain: the GSA/Trusty path, AoC
 System MMU, all required mailboxes, AoC core and ALSA drivers, correct board
@@ -66,10 +66,9 @@ the PCM name matched to the virtual Loopback PCM and `cset` lines removed.
 The parser listed the `Mic` device; no PCM stream or ALSA control write was
 performed. Its real hardware controls remain unobserved.
 
-The current Omamobile microphone service is for the full sound card: it loads
-both CS35L41 codec drivers, keeps their outputs muted, and does not load
-speaker DSP firmware. It is not a dependency of this amp-free capture overlay
-and should not be applied to it without a matching service/profile review.
+Husky's full-card startup uses both CS35L41 codecs. Speaker calibration
+has a separate service. Neither service is suitable for this amp-free
+Akita capture overlay.
 
 The UCM path does not provide an independent mic route if the AoC/ASoC card
 fails to probe. The full sound-card description in `out/akita-sound.dtsi`
@@ -78,6 +77,32 @@ card can make the amplifier driver and SPI description part of card probe
 even when userspace selects capture only. The minimal capture overlay avoids
 that coupling for the first kernel bring-up. Keep both amplifier nodes
 disabled for this stage.
+
+## What upstream tested on Husky
+
+* [Kernel PR #313](https://github.com/omamobile/linux-omamobile/pull/313)
+  reports **94 total AoC services** and EP1 recording on the Pixel 8 Pro
+  running [12ca2feed](https://github.com/Somnius/linux-omarchy-mobile/tree/husky-aoc-tested-12ca2feed)
+  with an extra sound-card overlay. The
+  [December 17 rework](https://github.com/omamobile/linux-omamobile/pull/313#issuecomment-7795592556)
+  at this project's pin is build-tested only. The
+  [card node was still outstanding](https://github.com/omamobile/linux-omamobile/pull/313#issuecomment-7808773428).
+* [The microphone test](https://github.com/omamobile/omamobile/pull/1110)
+  identified bottom, top and rear IDs on the tested Husky. See the
+  [selector comparison](comparison/) before interpreting the two-channel
+  UCM profile.
+* [The Husky AoC notes](https://github.com/omamobile/omamobile/blob/main/device/husky/AOC-PLAN.md#L57-L65)
+  distinguish EP1 **capture** from EP1 **playback**, which stalled the AoC.
+  The reported media path used EP6 deep-buffer playback. The
+  [pinned machine driver](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/drivers/soc/google/aoc/alsa/aoc_alsa_card.c#L2035-L2049)
+  selects that playback workaround for the Husky compatible only.
+* [Husky calibration](https://github.com/omamobile/omamobile/pull/1128)
+  used per-phone records. [PR #1485](https://github.com/omamobile/omamobile/pull/1485)
+  reports protection firmware load failures on three of six boots.
+  Its retry passed mock tests, with recovery on hardware still unconfirmed.
+  [Draft #1478](https://github.com/omamobile/omamobile/pull/1478) reports
+  a silent earpiece and an unverified DSP bypass. Keep both playback
+  paths out of the Akita capture experiment.
 
 ## Owner factory vendor metadata
 
@@ -155,6 +180,48 @@ upstream installed path remains `/usr/lib/firmware/updates/aoc.bin` or
 `/usr/lib/firmware/aoc.bin`. The exact per-phone calibration input and any
 Akita-specific install-path override remain unconfirmed. No firmware bytes or
 calibration values were read.
+
+## Passive capture layout check
+
+[`tools/capture_readiness.py`](tools/capture_readiness.py) requires an
+explicit root. Test with the synthetic fixtures first. An existing trusted
+Linux tree must preserve `sys`, `proc`, sysfs links and character-device
+metadata under `dev/snd`. An ordinary copy of file contents is insufficient.
+
+```sh
+python3 -B -m unittest audio.tests.test_capture_readiness -v
+python3 -B audio/tools/capture_readiness.py --root "$SNAPSHOT"
+```
+
+The script reads only device tree, sysfs and procfs metadata. It checks
+device numbers with `lstat`, never opens a sound node, and prints no paths,
+raw counters, IDs or firmware details. Exit 1 reports the first missing or
+inconsistent stage as `blocked_at`. The disabled two-link test DT stops at
+`device_tree_enabled`. A normal tree without the minimal card stops earlier.
+
+Exit 0 means `capture_layout_observed` for this pin only. It requires all
+of the following.
+
+1. The Akita board identity, exact two-link capture card, correct AoC
+   phandles and 48 mailbox channels. The full card must be absent and
+   the known speaker SPI controller must be disabled and have no children.
+2. Enabled capture dependencies, a matching AoC platform binding and
+   zero [restart and coredump counters](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/drivers/soc/google/aoc/aoc.c#L882-L898)
+   before and after inventory.
+3. All [32 services required by this ALSA build](capture/README.md#remaining-runtime-dependencies)
+   bound to `aoc_alsa` under that AoC. This is a subset of the overall
+   service inventory. The tool checks [individual service devices](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/drivers/soc/google/aoc/aoc.c#L1401-L1428)
+   because the [summary attribute](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/drivers/soc/google/aoc/aoc.c#L983-L1025)
+   is limited to one page.
+4. Exactly one `googleakitaaocc` with the expected DT and machine driver,
+   a control node, and PCM 8 capture as its sole user PCM. Matching
+   `/proc/asound/cardN/pcm8c/info` must report `CAPTURE` and the
+   [dynamic ASoC stream ID](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/sound/soc/soc-pcm.c#L3009-L3024)
+   `EP1 capture (*)`. This requires ALSA procfs support.
+
+The result describes one observation. It cannot establish stability,
+firmware compatibility, UCM controls, microphone signal, privacy controls
+or speaker safety. No automatic firmware startup or audio test follows it.
 
 ## Read-only ALSA endpoint inspector
 

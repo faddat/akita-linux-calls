@@ -6,8 +6,8 @@ set -euo pipefail
 # The private parent remains 0700. Installed system files must also work
 # for the non-root Phosh seat when a caller uses a restrictive umask.
 umask 022
-[[ $# -ge 2 && $# -le 4 && $EUID -eq 0 && $(uname -m) = aarch64 ]] || {
-  echo "Usage as root: $0 MANJARO_DIR NEW_STAGE_DIR [PRIVATE_WIFI_DIR [PRIVATE_BT_DIR]]" >&2
+[[ $# -ge 2 && $# -le 5 && $EUID -eq 0 && $(uname -m) = aarch64 ]] || {
+  echo "Usage as root: $0 MANJARO_DIR NEW_STAGE_DIR [PRIVATE_WIFI_DIR [PRIVATE_BT_DIR [VERIFIED_REGDB_DIR]]]" >&2
   exit 1
 }
 src=$(dirname "$(realpath "$0")")

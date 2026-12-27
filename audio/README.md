@@ -7,12 +7,14 @@ minimal, disabled [`akita-capture-only.dtsi`](akita-capture-only.dtsi). The
 larger profile under `Google/akita/` matches the full-card candidate and does
 not unmute either speaker amplifier.
 
-The [offline mixer comparison](comparison/) found one active microphone
-selector on a Husky build that the Akita build left disabled. It affects
-six presets. The labels do not establish the physical microphone count.
+The [offline mixer comparison](comparison/) found a third active microphone
+selector in six Husky presets. Upstream located that microphone at the top
+of the tested Pixel 8 Pro. Akita's physical channel map is still unverified.
 
-See [READINESS.md](READINESS.md) for the AoC, firmware, probe, and speaker
-safety gates, plus a read-only ALSA topology inspector.
+The [passive capture check](READINESS.md#passive-capture-layout-check)
+matches the board, AoC service bindings and EP1 capture PCM without opening
+ALSA. The [RAM kernel configuration](../native/ram.config) excludes Trusty
+and GSA. Built-in capture cannot work in that configuration.
 
 The [offline capture check](capture/README.md) reproduces a PCM numbering
 failure in PR #313 and tests a patch for the two-link card. Unpatched EP1
@@ -40,33 +42,25 @@ The UCM file cannot create an audio card. A working native path still needs:
 2. The AoC firmware start chain through GSA and Trusty, using firmware from
    the owner's matching factory image. The vendor listing contains
    `aoc.bin`. Its install path and board-ID compatibility on Akita remain
-   unconfirmed. PR #313's
-   current rework is build tested; its reported audio boot is an earlier
-   Pixel 8 Pro tree.
-3. Linux `alsa-ucm-conf` and `alsa-utils` (`alsaucm`/`amixer`). PipeWire and
-   WirePlumber are needed for a desktop VoIP application to discover and use
-   this capture device. Use a recent UCM2 parser that supports `Syntax 6`.
-4. A matching device-side AoC firmware startup unit plus ALSA UCM2. For the
-   existing full-card UCM profile, Omamobile's microphone-only audio service
-   loads both CS35L41 codecs and keeps both amps muted; it does not load
-   speaker protection firmware or unmute them. Use the minimal capture-only
-   UCM profile with the minimal DT candidate to avoid this amp dependency
-   during first microphone-path bring-up. No service is enabled by this
-   repository.
+   unconfirmed. [The Husky reports](READINESS.md#what-upstream-tested-on-husky)
+   distinguish the tested kernel from the build-only rework.
+3. A matching startup unit for the two-link Akita DT. The upstream Husky
+   full-card service has codec dependencies that this profile omits.
+   No service is enabled here.
+4. A UCM2 parser supporting `Syntax 6` and tools such as `alsaucm` for
+   profile checks. PipeWire and WirePlumber can provide desktop discovery.
+   The current [Iroh headset client](../iroh/HEADSET.md) uses ALSA directly
+   and accepts only an explicitly selected USB device on a Linux host.
 
 An ordinary Wi-Fi VoIP call using the phone's internal speakers also needs a
 separate output profile and amplifier bring-up. Do not add or enable that path
 until the speaker protection firmware, Akita-specific tuning/calibration,
 channel-to-speaker mapping and kernel volume ceilings are verified on hardware.
-For initial capture checks, keep playback disabled. The Akita device tree is
-peripheral-only, so a USB headset or DAC is not currently available to the
-phone; see [USB-FALLBACK](USB-FALLBACK.md) for the conditions required before
-that route can be used.
-
-The [USB full-duplex fallback](USB-FALLBACK.md) uses class-compliant USB audio
-and the standard `snd-usb-audio` path. Akita is currently described as a USB-C
-peripheral, so this is not reachable from a directly attached headset until a
-verified host/OTG role is available.
+For initial capture checks, keep playback disabled. The
+[USB headset fallback](USB-FALLBACK.md) requires host mode and an independent
+maintenance path. The current Akita build uses the USB-C port as an NCM
+peripheral. The [separate UAC2 gadget study](usb-gadget/) has only verified
+virtual enumeration.
 
 ## UCM install paths
 
