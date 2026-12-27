@@ -94,6 +94,12 @@ includes packet headers. Real network usage varies with transport and
 retransmissions. See the [separate bandwidth test](../voip/#low-bandwidth-codec-comparison)
 for the comparison under a 48 kbit/s link limit.
 
+For the full keypad, build the [optional private Kamailio kit](PBX-BUILD.md)
+and add `--pbx /absolute/private/kit` to the launcher. The guests register
+two temporary accounts with each other. Tap **Call extension** once both
+screens show **SIP registered**. Each handset can call only the other
+lab extension. No provider sign-up or SIM is involved.
+
 Each guest has an isolated management link with two SSH ports bound to host
 loopback (26251 through 26254). The early Dropbear service allows only a
 size- and digest-checked root upload. The launcher first probes a forbidden

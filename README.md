@@ -2,7 +2,7 @@
 
 **Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** Both guests boot straight into Linux with systemd and Phosh. The GTK dialer uses Baresip to call the other guest directly or through a private SIP server. Two ALSA loopback cards carry different synthetic voices.
 
-[Run the two-guest lab](native/) · [Read the call tests](voip/) · [Review the boot limits](boot/) · [Check recovery constraints](recovery/)
+[Run the two-guest lab](native/) · [Try the keypad](native/PBX-BUILD.md) · [Read the call tests](voip/) · [Review the boot limits](boot/) · [Check recovery constraints](recovery/)
 
 <p>
   <img src="docs/screens/registered.png" width="29%" alt="Registered Manjaro guest with extension 1002 entered">

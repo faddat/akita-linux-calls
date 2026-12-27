@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Configure only our virtual guests, which contain no user data or physical audio.
 set -euo pipefail
-[[ $EUID == 0 && $# -ge 1 && $# -le 2 && $1 =~ ^[12]$ ]]
-mode=()
-if [[ $# == 2 ]]; then
-  [[ $2 == --low-data ]]
-  mode=(--low-data)
-fi
+[[ $EUID == 0 && $# -ge 1 && $# -le 3 && $1 =~ ^[12]$ ]]
 peer=$1
+shift
+mode=()
+for arg in "$@"; do
+  case "$arg" in
+    --low-data|--registered) mode+=("$arg") ;;
+    *) exit 2 ;;
+  esac
+done
 grep -Fxq 'virt eth0 10.0.2.15' /run/akita/transport
 grep -qw 'akita.lab=virt' /proc/cmdline
 grep -qw "akita.peer=$peer" /proc/cmdline

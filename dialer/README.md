@@ -24,6 +24,12 @@ selected local lab address with `-n`, and selects mono 8 kHz G.711 PCMU. The
 endpoint form is disabled and calls to any other destination are rejected.
 Keep that lab network blocked from outside access.
 
+For the [registered keypad lab](../native/PBX-BUILD.md), the launcher adds
+`--registered` to `--lab-peer`. Each virtual guest consumes one temporary
+account, binds its own address and registers with Kamailio at
+`10.77.0.3:5060`. The keyed destination must match the paired extension.
+The endpoint form stays hidden and a failed registration disables dialing.
+
 ## Calls, registration and mute
 
 **Low data** in the endpoint form or `--low-data` on the command line selects
