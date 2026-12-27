@@ -46,6 +46,67 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual((self.work / "Image").read_bytes(), b"kernel")
         self.assertFalse((self.work / "Image").samefile(self.board / "Image"))
 
+    def test_komodo_requires_explicit_profile_selector_and_reference(self):
+        base = ["board", "unsigned", "--unpack-bootimg", "unpack.py"]
+        device = ["--device", "komodo"]
+        selector = ["--selector", "mp.dtbo"]
+        reference = ["--reference", "CP4A.261205.008.B2"]
+        self.assertEqual(runner.parse_args(base).device, "akita")
+        args = runner.parse_args(base + device + selector + reference)
+        self.assertEqual((args.device, args.selector, args.reference),
+                         ("komodo", Path("mp.dtbo"), reference[1]))
+        for extra in (device, device + selector, device + reference, selector, reference,
+                      selector + reference, ["--device", "akita"] + selector + reference):
+            with self.subTest(extra=extra), patch("sys.stderr"), self.assertRaises(SystemExit) as exc:
+                runner.parse_args(base + extra)
+            self.assertEqual(exc.exception.code, 2)
+
+    def test_komodo_audit_rejection_stops_before_unpack(self):
+        package = self.work / "unsigned"
+        package.mkdir(mode=0o700)
+        selector = self.work / "mp.dtbo"
+        ref = "CP4A.261205.008.B2"
+        with patch("board_check.verify_board") as verify, patch.object(runner, "pin_unpacker"), \
+                patch.object(runner, "checked", side_effect=ValueError("bad selector")) as check:
+            with self.assertRaisesRegex(ValueError, "bad selector"):
+                runner.prepare(self.work, self.board, package, None,
+                               device="komodo", selector=selector, reference=ref)
+        verify.assert_called_once_with(self.board, device="komodo")
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args[1], [
+            sys.executable, NATIVE.parent / "komodo/boot/lab.py", "check",
+            "--board", self.board, "--out", package, "--selector", selector, "--reference", ref,
+        ])
+        self.assertFalse((self.work / "initrd").exists())
+
+    def test_husky_validator_and_tree_are_board_specific(self):
+        self.assertEqual(runner.DTBS["husky"], "zuma-husky.dtb")
+        with patch.object(runner, "checked") as check:
+            runner.validate_package(self.work, self.board, "unsigned", "tool", "husky",
+                                    self.work / "husky.dtbo", "CP4A.261205.008.B2")
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args[1][1], NATIVE.parent / "husky/boot/lab.py")
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            runner.parse_args(["board", "package", "--unpack-bootimg", "tool", "--device", "husky"])
+
+    def test_akita_keeps_both_static_validators(self):
+        with patch.object(runner, "checked") as check:
+            runner.validate_package(self.work, self.board, "unsigned", "unpack.py", "akita", None, None)
+        self.assertEqual([call.args[1][1] for call in check.call_args_list],
+                         [runner.BOOT / "compat/handoff.py", runner.BOOT / "validate.py"])
+
+    def test_komodo_uses_only_its_own_dtb(self):
+        tree = self.board / "zumapro-komodo.dtb"
+        tree.write_bytes(b"bad")
+        with patch.object(runner, "checked", self.decompress):
+            with self.assertRaisesRegex(ValueError, "zumapro-komodo.dtb"):
+                runner.assemble(self.work, self.board, "komodo")
+            (self.work / "Image").unlink()
+            tree.write_bytes(b"dtb")
+            (self.board / "zuma-akita.dtb").unlink()
+            runner.assemble(self.work, self.board, "komodo")
+        self.assertEqual((self.work / "initrd").read_bytes(), b"ABC")
+
     def test_reject_mismatched_components(self):
         for component in ("boot/kernel", "vendor_kernel_boot/dtb", "vendor_kernel_boot/vendor_ramdisk00"):
             source = self.work / component

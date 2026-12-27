@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Boot the unsigned Akita package's kernel and ramdisks on diskless QEMU virt."""
+"""Boot an unsigned Akita or Komodo lab kernel and ramdisks on diskless QEMU virt."""
 
 import argparse
 import filecmp
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shutil
 import signal
 import socket
@@ -23,6 +24,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 BOOT = Path(__file__).resolve().parents[1] / "boot"
+DTBS = {"akita": "zuma-akita.dtb", "komodo": "zumapro-komodo.dtb", "husky": "zuma-husky.dtb"}
 EARLY, POST = 26371, 26372
 RAMDISKS = ("vendor_boot/vendor_ramdisk00", "vendor_kernel_boot/vendor_ramdisk00", "init_boot/ramdisk")
 
@@ -47,11 +49,11 @@ def pin_unpacker(source, work):
     return target
 
 
-def assemble(work, board):
+def assemble(work, board, device="akita"):
     # Only boot bytes extracted from the package. The board files are references.
     with (work / "Image").open("xb") as image:
         checked(work, ["lz4", "-dc", "boot/kernel"], "kernel decompression", stdout=image)
-    for part, reference in (("Image", "Image"), ("vendor_kernel_boot/dtb", "zuma-akita.dtb"),
+    for part, reference in (("Image", "Image"), ("vendor_kernel_boot/dtb", DTBS[device]),
                             (RAMDISKS[1], "initramfs.cpio.lz4")):
         if not filecmp.cmp(work / part, board / reference, shallow=False):
             raise ValueError(f"Package differs from board {reference}")
@@ -61,10 +63,23 @@ def assemble(work, board):
                 shutil.copyfileobj(source, initrd)
 
 
-def prepare(work, board, package, source):
+def validate_package(work, board, package, unpacker, device, selector, reference):
+    if device in ("komodo", "husky"):
+        # The model-specific audit checks all five images against the selected reference,
+        # board and raw selector. Its vendor arguments and DTB differ from Akita.
+        checked(work, [sys.executable, BOOT.parent / device / "boot/lab.py", "check",
+                       "--board", board, "--out", package, "--selector", selector.absolute(),
+                       "--reference", reference], f"{device}/boot/lab.py check")
+    else:
+        checked(work, [sys.executable, BOOT / "compat/handoff.py", package], "boot/compat/handoff.py")
+        checked(work, [sys.executable, BOOT / "validate.py", package, "--unpack-bootimg", unpacker],
+                "boot/validate.py")
+
+
+def prepare(work, board, package, source, *, device, selector, reference):
     from board_check import verify_board
 
-    info = verify_board(board)
+    info = verify_board(board, device=device)
     if not stat.S_ISDIR(package.lstat().st_mode):
         raise ValueError("Expected a real package directory")
     for path in (package, *package.iterdir()):
@@ -73,13 +88,17 @@ def prepare(work, board, package, source):
                 or details.st_uid != os.getuid() or details.st_mode & 0o077):
             raise ValueError("Expected an owner-private package directory with regular files")
     unpacker = pin_unpacker(source, work)
-    checked(work, [sys.executable, BOOT / "compat/handoff.py", package], "boot/compat/handoff.py")
-    checked(work, [sys.executable, BOOT / "validate.py", package, "--unpack-bootimg", unpacker],
-            "boot/validate.py")
+    validate_package(work, board, package, unpacker, device, selector, reference)
     for name in ("boot", "vendor_boot", "vendor_kernel_boot", "init_boot"):
         checked(work, [sys.executable, unpacker, "--boot_img", package / f"{name}.img", "--out", name],
                 f"unpack {name}.img")
-    assemble(work, board)
+    if device in ("komodo", "husky"):
+        # Only share the LZ4 framing and arm64 RAM kernel checks across profiles.
+        compat = runpy.run_path(str(BOOT / "compat/handoff.py"))
+        for part in ("boot/kernel", *RAMDISKS):
+            compat["legacy"]((work / part).read_bytes(), part)
+        compat["kernel_config"]((board / "Image").read_bytes())
+    assemble(work, board, device)
     key_type, key = info["host_pub"].split()[:2]
     (work / "known_hosts").write_text(f"akita-handoff {key_type} {key}\n")
     (work / "client").symlink_to(board / "client")
@@ -203,15 +222,28 @@ def boot(work, board, info, accel):
                     vm.wait()
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", type=Path)
     parser.add_argument("package", type=Path)
     parser.add_argument("--unpack-bootimg", type=Path, required=True)
+    parser.add_argument("--device", choices=DTBS, default="akita")
+    parser.add_argument("--selector", type=Path, help="Komodo or Husky, raw selector overlay (.dtbo)")
+    parser.add_argument("--reference", help="Komodo or Husky, offline build reference from its lab manifest")
     parser.add_argument("--accel", choices=("hvf", "kvm", "tcg"), default=(
         "hvf" if sys.platform == "darwin" and platform.machine() == "arm64" else
         "kvm" if platform.machine() == "aarch64" and Path("/dev/kvm").exists() else "tcg"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.device in ("komodo", "husky"):
+        if args.selector is None or not args.reference:
+            parser.error(f"--device {args.device} requires --selector and --reference")
+    elif args.selector is not None or args.reference is not None:
+        parser.error("--selector and --reference require --device komodo or husky")
+    return args
+
+
+def main():
+    args = parse_args()
     os.umask(0o077)
 
     def terminate(_signum, _frame):
@@ -219,10 +251,11 @@ def main():
 
     signal.signal(signal.SIGTERM, terminate)
     board = args.board.absolute()
-    with tempfile.TemporaryDirectory(prefix="akita-handoff-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"{args.device}-handoff-") as tmp:
         work = Path(tmp)
-        info = prepare(work, board, args.package.absolute(), args.unpack_bootimg)
-        print(f"Verified board and package. Booting {work.joinpath('initrd').stat().st_size} initrd bytes "
+        info = prepare(work, board, args.package.absolute(), args.unpack_bootimg,
+                       device=args.device, selector=args.selector, reference=args.reference)
+        print(f"Verified {args.device} board and package. Booting {work.joinpath('initrd').stat().st_size} initrd bytes "
               f"on QEMU virt ({args.accel}).", flush=True)
         boot(work, board, info, args.accel)
     print("Handoff passed on QEMU virt. Pixel bootloader and hardware untested.")

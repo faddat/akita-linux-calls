@@ -42,18 +42,27 @@ for d in /sys/block/*; do
   esac
 done
 ip link set lo up
-if matches google,zuma-akita; then
-  target=akita
-  ipaddr=169.254.42.1
+if matches google,zuma-akita || matches google,zumapro-komodo || matches google,zuma-husky; then
+  # Each RAM kernel must see exactly its own board identity.
+  case "$(uname -r)" in
+    *-komodo-ram-*) board=google,zumapro-komodo; target=komodo; ipaddr=169.254.43.1 ;;
+    *-husky-ram-*) board=google,zuma-husky; target=husky; ipaddr=169.254.44.1 ;;
+    *-akita-lab*) board=google,zuma-akita; target=akita; ipaddr=169.254.42.1 ;;
+    *) stop 'unexpected kernel profile' ;;
+  esac
+  matches "$board" || stop 'device tree mismatch'
+  for found in google,zuma-akita google,zumapro-komodo google,zuma-husky; do
+    if [ "$found" != "$board" ] && matches "$found"; then stop 'ambiguous device tree'; fi
+  done
   prefix=16
   iface=usb0
   mount -t configfs configfs /sys/kernel/config
-  g=/sys/kernel/config/usb_gadget/akita
+  g=/sys/kernel/config/usb_gadget/$target
   mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409"
   echo 0x1d6b > "$g/idVendor"
   echo 0x0104 > "$g/idProduct"
   echo 'Linux' > "$g/strings/0x409/manufacturer"
-  echo 'Akita RAM lab' > "$g/strings/0x409/product"
+  echo "$target RAM lab" > "$g/strings/0x409/product"
   echo 'CDC NCM' > "$g/configs/c.1/strings/0x409/configuration"
   mkdir "$g/functions/ncm.usb0"
   ln -s "$g/functions/ncm.usb0" "$g/configs/c.1/"

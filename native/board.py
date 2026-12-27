@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Check private Akita inputs. Optional USB operations require a running lab kernel."""
+"""Check private board inputs. Optional USB operations require a running lab kernel."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,17 +13,44 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
-LOCAL = "169.254.42.2"
-REMOTE = "169.254.42.1"
-ALIAS = "akita-private-board"
+if __package__:
+    from .board_check import matches_release, verify_board
+else:
+    from board_check import matches_release, verify_board
+
+
+class Profile(NamedTuple):
+    local: str
+    remote: str
+    alias: str
+    compatible: str
+
+
+PROFILES = {
+    "akita": Profile("169.254.42.2", "169.254.42.1", "akita-private-board", "google,zuma-akita"),
+    "komodo": Profile("169.254.43.2", "169.254.43.1", "komodo-private-board", "google,zumapro-komodo"),
+    "husky": Profile("169.254.44.2", "169.254.44.1", "husky-private-board", "google,zuma-husky"),
+}
+LOCAL, REMOTE, ALIAS, _ = PROFILES["akita"]  # Existing Akita receiver fixtures.
+
 
 # Both SSH servers use the same pinned host identity. Upload and report modes
 # perform only the read-only checks below after boot. Starting Phosh is opt-in.
-REPORT = r"""
+def report_for(device: str) -> str:
+    profile = PROFILES[device]
+    others = " ".join(p.compatible for name, p in PROFILES.items() if name != device)
+    return rf"""
 set -eu
-test "$(cat /run/akita/transport)" = 'akita usb0 169.254.42.1'
-tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq google,zuma-akita
+test "$(cat /run/akita/transport)" = '{device} usb0 {profile.remote}'
+compat=$(tr '\000' '\n' </proc/device-tree/compatible)
+printf '%s\n' "$compat" | grep -Fxq {profile.compatible}
+for other in {others}; do
+    if printf '%s\n' "$compat" | grep -Fxq "$other"; then exit 69; fi
+done
+addresses=$(ip -o -4 address show dev usb0)
+test "$(printf '%s\n' "$addresses" | tr -s ' ' | cut -d ' ' -f4)" = '{profile.remote}/16'
 test "$(uname -m)" = aarch64
 test "$(cat /proc/1/comm)" = systemd
 grep -Eq '^ID="?manjaro-arm"?$' /etc/os-release
@@ -30,13 +58,16 @@ test "$(findmnt -n -o FSTYPE --mountpoint /)" = overlay
 test "$(findmnt -n -o FSTYPE --mountpoint /run)" = tmpfs
 test "$(findmnt -n -o FSTYPE --mountpoint /run/akita/lower)" = squashfs
 findmnt -n -o OPTIONS --mountpoint /run/akita/lower | tr ',' '\n' | grep -Fxq ro
-test -z "$(ip -4 route show default)"
-test -z "$(ip -6 route show default)"
+routes=$(ip -4 route show default && ip -6 route show default)
+test -z "$routes"
 for d in /sys/block/*; do
     case "$(basename "$d")" in ram*|loop*|zram*|'*') ;; *) exit 69 ;; esac
 done
-printf 'AKITA_MANJARO %s\n' "$(uname -r)"
+printf '{device.upper()}_MANJARO %s\n' "$(uname -r)"
 """
+
+
+REPORT = report_for("akita")
 
 
 def output(*args):
@@ -44,89 +75,118 @@ def output(*args):
                                    env={**os.environ, "LC_ALL": "C"})
 
 
-def mac_link(iface: str, config: str, route: str, routes: str) -> bool:
-    fields = dict(re.findall(r"^[ \t]*(\w+):[ \t]+([^\n]+)$", route, re.M))
+def mac_link(iface: str, config: str, route: str, routes: str, device="akita") -> bool:
+    profile = PROFILES[device]
+    pairs = re.findall(r"^[ \t]*(route to|\w+):[ \t]+([^\n]+)$", route, re.M)
+    fields = dict(pairs)
     flags = set(fields.get("flags", "").strip("<> ").split(","))
     addr = re.findall(r"^\s+inet\s+(\S+)\s+netmask\s+(\S+)", config, re.M)
-    return (config.startswith(iface + ":") and "UP" in config.splitlines()[0]
-            and addr == [(LOCAL, "0xffff0000")]
+    return (config.startswith(iface + ":") and re.search(r"\bUP\b", config.splitlines()[0]) is not None
+            and "status: inactive" not in config
+            and addr == [(profile.local, "0xffff0000")]
+            and len(pairs) == len(fields) and fields.get("route to", "").strip() == profile.remote
             and fields.get("interface", "").strip() == iface
             and "UP" in flags and not flags.intersection({"GATEWAY", "REJECT", "BLACKHOLE"})
             and not any(line.split()[:1] == ["default"] and iface in line.split()
                         for line in routes.splitlines()))
 
 
-def linux_link(iface: str, addrs: list, routes: list, defaults: list, driver: str) -> bool:
-    if driver != "cdc_ncm" or len(addrs) != 1 or len(routes) != 1 or defaults:
+def linux_link(iface: str, addrs: list, routes: list, defaults: list, driver: str, device="akita") -> bool:
+    profile = PROFILES[device]
+    selected = [addr for addr in addrs if addr.get("ifname") == iface]
+    link_local = [item.get("local") for addr in addrs for item in addr.get("addr_info", [])
+                  if item.get("family") == "inet" and item.get("local", "").startswith("169.254.")]
+    if (driver != "cdc_ncm" or len(selected) != 1 or len(routes) != 1 or defaults
+            or link_local != [profile.local]):
         return False
-    addr, route = addrs[0], routes[0]
+    addr, route = selected[0], routes[0]
     prefixes = [(item.get("local"), item.get("prefixlen")) for item in addr.get("addr_info", [])
                 if item.get("family") == "inet"]
     return (addr.get("ifname") == iface and "UP" in addr.get("flags", [])
-            and prefixes == [(LOCAL, 16)] and route.get("dev") == iface
-            and route.get("dst") == REMOTE and route.get("from", route.get("prefsrc")) == LOCAL
-            and not route.get("gateway") and not route.get("via"))
+            and prefixes == [(profile.local, 16)] and route.get("dev") == iface
+            and route.get("dst") == profile.remote and route.get("from", route.get("prefsrc")) == profile.local
+            and route.get("prefsrc", profile.local) == profile.local
+            and route.get("type", "unicast") == "unicast" and not route.get("gateway") and not route.get("via"))
 
 
-def require_link(iface: str):
+def require_link(iface: str, device="akita"):
     """Require a direct interface without a gateway. Never configure it here."""
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,14}", iface):
         raise ValueError("Invalid interface name")
+    profile = PROFILES[device]
+    # All loaders use the same /16. Reject a second link-local address even
+    # when the current route would happen to choose the requested interface.
     if sys.platform == "darwin":
-        ok = bool(re.fullmatch("en[0-9]+", iface)) and mac_link(
-            iface, output("ifconfig", iface), output("route", "-n", "get", REMOTE), output("netstat", "-rn"))
+        configs = output("ifconfig", "-a")
+        links = re.findall(r"^[ \t]+inet[ \t]+(169\.254\.\S+)", configs, re.M)
+        selected = [c for c in re.split(r"(?=^\S)", configs, flags=re.M) if c.startswith(iface + ":")]
+        ok = (bool(re.fullmatch("en[0-9]+", iface)) and links == [profile.local] and len(selected) == 1
+              and mac_link(iface, selected[0], output("route", "-n", "get", profile.remote),
+                           output("netstat", "-rn"), device))
     elif sys.platform.startswith("linux"):
         driver = (Path("/sys/class/net") / iface / "device/driver").resolve(strict=True).name
         ok = linux_link(
-            iface, json.loads(output("ip", "-j", "address", "show", "dev", iface)),
-            json.loads(output("ip", "-j", "route", "get", REMOTE, "from", LOCAL)),
+            iface, json.loads(output("ip", "-j", "address", "show")),
+            json.loads(output("ip", "-j", "route", "get", profile.remote, "from", profile.local)),
             [entry for family in ("-4", "-6") for entry in json.loads(
                 output("ip", "-j", family, "route", "show", "default", "dev", iface))],
-            driver)
+            driver, device)
     else:
         raise ValueError("This host can perform offline validation only")
     if not ok:
-        raise ValueError(f"Expected a direct link from {LOCAL}/16 to {REMOTE} without a default route")
+        raise ValueError(f"Expected a single direct link from {profile.local}/16 to {profile.remote} "
+                         "without a default route or competing link-local addresses")
 
 
-def ssh_args(hosts: Path, upload: bool) -> list[str]:
+def ssh_args(hosts: Path, upload: bool, device="akita") -> list[str]:
+    profile = PROFILES[device]
     if any(c in str(hosts) for c in '\n\r"\\%$'):
         raise ValueError("Unsupported temporary directory name")
-    return ["ssh", "-F", "/dev/null", "-T", "-b", LOCAL,
+    return ["ssh", "-F", "/dev/null", "-T", "-b", profile.local,
             "-p", "2222" if upload else "2223", "-i", "./client",
             "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
             "-o", "PreferredAuthentications=publickey", "-o", "StrictHostKeyChecking=yes",
             "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "GlobalKnownHostsFile=/dev/null",
-            "-o", f'UserKnownHostsFile="{hosts}"', "-o", f"HostKeyAlias={ALIAS}",
+            "-o", f'UserKnownHostsFile="{hosts}"', "-o", f"HostKeyAlias={profile.alias}",
             "-o", "CheckHostIP=no", "-o", "UpdateHostKeys=no", "-o", "ConnectTimeout=5",
             "-o", "ConnectionAttempts=1", "-o", "ClearAllForwardings=yes",
-            "-o", "ForwardAgent=no", "-o", "LogLevel=ERROR", "root@" + REMOTE,
-            "load-root" if upload else REPORT]
+            "-o", "ForwardAgent=no", "-o", "LogLevel=ERROR", "root@" + profile.remote,
+            "load-root" if upload else report_for(device)]
 
 
-def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=False):
+def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=False, device="akita"):
+    if device not in PROFILES or not matches_release(device, info["release"]):
+        raise ValueError("Board kernel release does not match the requested device")
+    if start_seat and device != "akita":
+        raise ValueError("Starting a seat is supported only on Akita")
     if upload and start_seat:
         raise ValueError("Verify the RAM boot before requesting a separate session")
     key = info["host_pub"].split()
     if len(key) < 2 or key[0] != "ssh-ed25519" or not re.fullmatch("[A-Za-z0-9+/]+=*", key[1]):
         raise ValueError("Expected a verified Ed25519 host key")
-    with tempfile.TemporaryDirectory(prefix="akita-ncm-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"{device}-ncm-") as tmp:
         hosts = Path(tmp) / "known_hosts"
-        hosts.write_text(f"{ALIAS} {key[0]} {key[1]}\n", encoding="ascii")
+        hosts.write_text(f"{PROFILES[device].alias} {key[0]} {key[1]}\n", encoding="ascii")
         kwargs = dict(cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if upload:
-            require_link(iface)
-            with (folder / "root.sqfs").open("rb") as root:
-                if os.fstat(root.fileno()).st_size != info["root_size"]:
+            # Recheck the exact file descriptor handed to SSH, including
+            # same-length replacements since the offline board check.
+            with (folder / "root.sqfs").open("rb", buffering=0) as root:
+                digest = hashlib.sha256()
+                for block in iter(lambda: root.read(1024 * 1024), b""):
+                    digest.update(block)
+                if root.tell() != info["root_size"] or digest.hexdigest() != info.get("root_sha256"):
                     raise ValueError("Root changed after verification")
-                result = subprocess.run(ssh_args(hosts, True), stdin=root, timeout=320, **kwargs)
+                root.seek(0)
+                require_link(iface, device)
+                result = subprocess.run(ssh_args(hosts, True, device), stdin=root, timeout=320, **kwargs)
             if result.returncode or result.stdout.strip() != b"AKITA_ROOT_VERIFIED":
                 raise RuntimeError("No matching integrity acknowledgement. Inspect the loader before retrying.")
             print("The loader acknowledged the root in RAM. Waiting for Manjaro.")
         deadline = time.monotonic() + (90 if upload else 0)
         while True:
-            require_link(iface)
-            report = subprocess.run(ssh_args(hosts, False), input=b"", timeout=12, **kwargs)
+            require_link(iface, device)
+            report = subprocess.run(ssh_args(hosts, False, device), input=b"", timeout=12, **kwargs)
             if report.returncode == 0:
                 break
             # Retry only startup of the second server. Never repeat the upload.
@@ -134,38 +194,49 @@ def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=F
                     or not any(x in report.stderr.lower() for x in (b"connection refused", b"timed out"))):
                 raise RuntimeError("Post-boot checks failed. Verify the link, host identity and boot state.")
             time.sleep(1)
-        if report.stdout.strip() != ("AKITA_MANJARO " + info["release"]).encode("ascii"):
+        if report.stdout.strip() != (device.upper() + "_MANJARO " + info["release"]).encode("ascii"):
             raise RuntimeError("Unexpected system or kernel release")
-        print("Verified Akita, Manjaro ARM, systemd, volatile root and no visible internal block device.")
+        print(f"Verified {device.capitalize()}, Manjaro ARM, systemd, volatile root and no visible internal block device.")
         if start_seat:
             import seat
             pin = seat.prompt()
-            require_link(iface)
-            command = ssh_args(hosts, False)
+            require_link(iface, device)
+            command = ssh_args(hosts, False, device)
             command[-1] = seat.AKITA
             result = subprocess.run(command, input=pin, timeout=100, **kwargs)
             del pin
             seat.check_started(result)
 
 
-def main():
-    from board_check import verify_board
-    parser = argparse.ArgumentParser(description=__doc__)
+class Once(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None or not values:
+            parser.error(f"Supply {option_string} once with a nonempty value")
+        setattr(namespace, self.dest, values)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("board", type=Path, help="Trusted private owner/board directory")
+    parser.add_argument("--device", choices=PROFILES, action=Once, help="Board profile (default akita)")
     operation = parser.add_mutually_exclusive_group()
-    operation.add_argument("--load-root", metavar="IFACE", help="Send the pinned root to an already running USB loader")
-    operation.add_argument("--report", metavar="IFACE", help="Check a running lab without a transfer")
-    operation.add_argument("--start-seat", metavar="IFACE",
+    operation.add_argument("--load-root", action=Once, metavar="IFACE",
+                           help="Send the pinned root to an already running USB loader")
+    operation.add_argument("--report", action=Once, metavar="IFACE", help="Check a running lab without a transfer")
+    operation.add_argument("--start-seat", action=Once, metavar="IFACE",
                            help="Prompt for a new temporary PIN and start Phosh on a running Akita RAM lab")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    device = args.device or "akita"
+    if args.start_seat and device != "akita":
+        parser.error("--start-seat is supported only on Akita")
     os.umask(0o077)
     try:
-        info = verify_board(args.board)
+        info = verify_board(args.board, device=device)
         print(f"Verified local inputs for {info['release']} ({info['root_size']} bytes of SquashFS).")
         iface = args.load_root or args.report or args.start_seat
         if iface:
             transfer(args.board.resolve(strict=True), info, iface, bool(args.load_root),
-                     start_seat=bool(args.start_seat))
+                     start_seat=bool(args.start_seat), device=device)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Stopped. {exc}") from exc
 

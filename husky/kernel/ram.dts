@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Keep the upstream Husky bootargs, CPU thermal zones and ABL carve-outs. */
+#include "zuma-husky.dts"
+
+/* Leave the UFS VCC GPIO, reset, PHY and host alone. */
+&ufs_0 { status = "disabled"; };
+&ufs_0_phy { status = "disabled"; };
+&ufs_0_fixed_vcc_reg { status = "disabled"; };
+&sysreg_ufs { status = "disabled"; };
+&pinctrl_hsi2ufs { status = "disabled"; };
+
+/* No Wi-Fi PCIe link, Bluetooth UART, GNSS SPI or NFC. */
+&wlan_pwr { status = "disabled"; };
+&pcie_1 {
+	status = "disabled";
+	pcie@0,0 {
+		wifi@0,0 {
+			status = "disabled";
+			/delete-property/ memory-region;
+		};
+	};
+};
+/delete-node/ &wifi_dma_pool;
+&pcie_1_phy { status = "disabled"; };
+&sysreg_apm { status = "disabled"; };
+&usi_apm1 { status = "disabled"; };
+&uart18 {
+	status = "disabled";
+	bluetooth { status = "disabled"; };
+};
+
+/* Leave MAX77759 (including gauge and TCPC) and the pack EEPROM alone. */
+&usi11 { status = "disabled"; };
+&hsi2c_11 {
+	status = "disabled";
+	fuel-gauge@36 {
+		status = "disabled";
+		/delete-property/ maxim,fg-model;
+		/delete-property/ maxim,fg-params;
+	};
+	pmic@66 { status = "disabled"; };
+};
+&hsi2c_9 {
+	eeprom@50 { status = "disabled"; };
+};
+
+/* The other PERIC buses drive haptics, NFC and the rear flash. */
+&cmu_peric1 { status = "disabled"; };
+&sysreg_peric1 { status = "disabled"; };
+&usi0 { status = "disabled"; };
+&hsi2c_0 { status = "disabled"; };
+&haptics { status = "disabled"; };
+&pinctrl_hsi1 { status = "disabled"; };
+&cmu_peric0 { status = "disabled"; };
+&sysreg_peric0 { status = "disabled"; };
+&usi14 { status = "disabled"; };
+&hsi2c_14 {
+	status = "disabled";
+	led-controller@63 { status = "disabled"; };
+};
+
+/* No Mali firmware in this RAM root. */
+&gpu { status = "disabled"; };
+&cmu_g3d { status = "disabled"; };
+
+#ifndef HUSKY_HK3
+/* First boot keeps the splash reservation only. No panel or touch takeover. */
+&decon0 {
+	status = "disabled";
+	/delete-property/ memory-region;
+	/delete-property/ memory-region-names;
+};
+/delete-node/ &display_pool;
+&dsi0 {
+	status = "disabled";
+	panel@0 { status = "disabled"; };
+};
+&usi2_hsi0 { status = "disabled"; };
+&spi20 {
+	status = "disabled";
+	touchscreen@0 { status = "disabled"; };
+};
+&acpm_ipc {
+	pmic-1 { status = "disabled"; };
+};
+#endif

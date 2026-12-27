@@ -1,7 +1,7 @@
 # Boot two Manjaro ARM phones in QEMU
 
-This is a diskless integration test for the Pixel 8a Linux port. Two independent
-AArch64 machines run the same Omamobile-derived Linux kernel, a Manjaro ARM
+This diskless test covers the [Pixel 8a, 8 Pro and 9 Pro XL](BOARDS.md).
+Two independent AArch64 machines each run an Omamobile-derived Linux kernel, a Manjaro ARM
 root, systemd, Phosh and the [GTK dialer](../dialer/). The guests use QEMU
 virt hardware. QEMU supplies the device tree, display, USB tablet and Ethernet.
 Each guest has a separate ALSA loopback card. The clients use a private Unix socket for their
@@ -252,7 +252,7 @@ initramfs pinned to that root. Keep the host keys private. Using the guest
 tree with QEMU tests userspace only. No command here changes an Android slot,
 signs a deployable image or launches a phone installation.
 
-Check the private set locally with Python 3.10+, OpenSSH and LZ4.
+Check the private set locally with Python 3.10+, OpenSSH, LZ4 and `fdtget`.
 
 ```sh
 python3 native/board.py /absolute/path/to/owner/board

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* The pinned #454 Komodo board carries the actual USB, touch and splash nodes. */
+#include "zumapro-komodo.dts"
+
+/* No UFS host, PHY, pin or supply management. */
+&ufs { status = "disabled"; };
+&ufs_phy { status = "disabled"; };
+&ufs_vcc { status = "disabled"; };
+&sysreg_ufs { status = "disabled"; };
+&pinctrl_hsi2ufs { status = "disabled"; };
+
+/* Preserve bootloader USB2 setup. No USB PD, gauge or charger experiments. */
+&usb_tcpc { status = "disabled"; };
+&charger { status = "disabled"; };
+&hsi2c6 {
+	status = "disabled";
+	fuel-gauge@36 { status = "disabled"; };
+};
+&usi6 { status = "disabled"; };
+
+/* No security processor, DSP, modem, wireless links or GPU. */
+&trusty { status = "disabled"; };
+&gsa { status = "disabled"; };
+&aoc { status = "disabled"; };
+&aoc_mbox_a32 { status = "disabled"; };
+&aoc_mbox_f1 { status = "disabled"; };
+&aoc_mbox_p6 { status = "disabled"; };
+&acpm_ipc {
+	pmic-2 { status = "disabled"; };
+};
+&pcie_0 { status = "disabled"; };
+&pcie_0_phy { status = "disabled"; };
+&pcie_1 { status = "disabled"; };
+&pcie_1_phy { status = "disabled"; };
+&gpu { status = "disabled"; };
+&cmu_g3d { status = "disabled"; };
+&reboot_mode { status = "disabled"; };
+
+/* Leave the torch and haptics inert. */
+&usi4 { status = "disabled"; };
+&hsi2c4 {
+	status = "disabled";
+	led-controller@63 { status = "disabled"; };
+};
+&usi9 { status = "disabled"; };
+&hsi2c9 {
+	status = "disabled";
+	haptic-driver@43 { status = "disabled"; };
+};

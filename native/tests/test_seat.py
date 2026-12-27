@@ -113,7 +113,7 @@ class PrivatePrompt(unittest.TestCase):
             self.assertEqual(seat.prompt(), b"12345678\n")
 
     def test_board_checked_before_secret(self):
-        info = {"host_pub": "ssh-ed25519 AAAA test", "release": "lab"}
+        info = {"host_pub": "ssh-ed25519 AAAA test", "release": "test-akita-lab"}
         ready = subprocess.CompletedProcess([], 0, b"AKITA_MANJARO other\n", b"")
         temp = b"58791206\n"
         with patch.object(board.subprocess, "run") as run, patch.object(board, "require_link") as check, \
@@ -124,7 +124,7 @@ class PrivatePrompt(unittest.TestCase):
             prompt.assert_not_called()
             with self.assertRaises(ValueError):
                 board.transfer(Path("."), info, "usb1", True, start_seat=True)
-            ready.stdout = b"AKITA_MANJARO lab\n"
+            ready.stdout = b"AKITA_MANJARO test-akita-lab\n"
             run.reset_mock()
             check.reset_mock()
             run.side_effect = [ready, subprocess.CompletedProcess([], 0, b"AKITA_PHOSH_STARTED\n", b"")]

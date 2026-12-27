@@ -17,7 +17,15 @@ case "$platform $iface $addr" in
       esac
     done
     ;;
-  'akita usb0 169.254.42.1') ;;
+  'akita usb0 169.254.42.1') tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq google,zuma-akita ;;
+  'komodo usb0 169.254.43.1')
+    [[ $(uname -r) == *-komodo-ram-* ]]
+    tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq google,zumapro-komodo
+    ;;
+  'husky usb0 169.254.44.1')
+    [[ $(uname -r) == *-husky-ram-* ]]
+    tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq google,zuma-husky
+    ;;
   *) exit 1 ;;
 esac
 ip -4 -o address show dev "$iface" | grep -Fq " $addr/"

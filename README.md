@@ -5,7 +5,7 @@ ran a Pixel 8a kernel and the other a Pixel 9 Pro XL kernel. The phones
 exchanged two synthetic voices over a private QUIC link with no SIP server
 or relay. QEMU supplied the hardware. The physical Pixel ports are experimental.
 
-[Try direct Iroh calling](iroh/) · [Build the Manjaro lab](native/) · [Review the boot limits](boot/) · [Check recovery](recovery/)
+[Try direct Iroh calling](iroh/) · [Build the Manjaro lab](native/) · [Compare Pixel builds](native/BOARDS.md) · [Review the boot limits](boot/) · [Check recovery](recovery/)
 
 <p>
   <img src="docs/screens/iroh-ready.png" width="29%" alt="Peer-to-peer Opus call ready in the first guest">
@@ -16,6 +16,18 @@ or relay. QEMU supplied the hardware. The physical Pixel ports are experimental.
 The separate [SIP dialer](dialer/) can also call through a [private exchange](native/PBX-BUILD.md)
 or directly over TLS with DTLS-SRTP media. A [PIN session](native/SEAT.md) opens
 the regular Phosh desktop. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
+
+## Pixel builds
+
+| Model | Offline checks and QEMU results |
+| --- | --- |
+| [Pixel 8a](native/) | Akita kernel, [display study](display/), packaged kernel and ramdisks, Iroh with Komodo |
+| [Pixel 8 Pro](husky/kernel/) | Husky MP1.0 kernel, [August and December packages](husky/boot/), Iroh with Komodo stage 1 |
+| [Pixel 9 Pro XL](komodo/kernel/) | Komodo baseline and [display and touch candidate](komodo/peripherals/), [both package layouts](komodo/boot/), Iroh with Akita and Husky |
+
+[Reproduce the three builds](native/BOARDS.md). The guests boot from a
+streamed root in RAM. The physical bootloader would still need multiple
+partition images. Each model has a separate device tree and loader identity.
 
 ## Can a data plan carry a call?
 

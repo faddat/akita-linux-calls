@@ -51,9 +51,9 @@ def keypair(directory: Path, name: str) -> tuple[Path, Path]:
     return private, public
 
 
-def refresh_sums(board: Path) -> None:
+def refresh_sums(board: Path, dtb="zuma-akita.dtb") -> None:
     lines = []
-    for name in sorted(board_check.PAYLOADS):
+    for name in sorted((board_check.PAYLOADS - {"zuma-akita.dtb"}) | {dtb}):
         digest = hashlib.sha256((board / name).read_bytes()).hexdigest()
         lines.append(f"{digest}  {name}\n")
     sums = board / "SHA256SUMS"
@@ -64,8 +64,8 @@ def refresh_sums(board: Path) -> None:
 class BoardCheckTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if shutil.which("ssh-keygen") is None or shutil.which("lz4") is None:
-            raise unittest.SkipTest("ssh-keygen and lz4 are required")
+        if not all(map(shutil.which, ("ssh-keygen", "lz4", "dtc", "fdtget"))):
+            raise unittest.SkipTest("ssh-keygen, lz4 and device tree tools are required")
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="board-check-test-")
@@ -91,12 +91,21 @@ class BoardCheckTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def _build_board(self, archive_entries=None):
+    def _build_board(self, archive_entries=None, *, device="akita", release="6.1.2-akita-lab-test",
+                     compatible=None):
+        soc = "zumapro" if device == "komodo" else "zuma"
+        for old in self.board.glob("*.dtb"):
+            old.unlink()
+        dtb = f"{soc}-{device}.dtb"
+        compatible = compatible or f'"google,{soc}-{device}", "google,{soc}"'
+        subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-o", self.board / dtb],
+                       input=('/dts-v1/; / { compatible = ' + compatible + '; };').encode(),
+                       check=True)
+        (self.board / dtb).chmod(0o600)
         (self.board / "Image").write_bytes(
             b"synthetic kernel" + b"\0" * (0x38 - len(b"synthetic kernel")) + b"ARM\x64"
-            + b"\0" * 64 + b"Linux version 6.1.2-board-test #1\0"
+            + b"\0" * 64 + f"Linux version {release} #1\0".encode()
         )
-        (self.board / "zuma-akita.dtb").write_bytes(b"\xd0\x0d\xfe\xedsynthetic-dtb")
         (self.board / "root.sqfs").write_bytes(b"hsqs" + b"synthetic squashfs bytes")
         shutil.copyfile(self.client_key, self.board / "client")
         shutil.copyfile(self.client_pub, self.board / "client.pub")
@@ -106,22 +115,52 @@ class BoardCheckTests(unittest.TestCase):
         entries = archive_entries or [
             ("./init", stat.S_IFREG | 0o755, b"synthetic init"),
             ("./etc/root.spec", stat.S_IFREG | 0o600, root_spec),
-            ("./etc/kernel.release", stat.S_IFREG | 0o600, b"6.1.2-board-test\n"),
+            ("./etc/kernel.release", stat.S_IFREG | 0o600, f"{release}\n".encode()),
             ("./etc/host", stat.S_IFREG | 0o600, self.host_key.read_bytes()),
             ("./etc/host.dropbear", stat.S_IFREG | 0o600, self.dropbear),
             ("./root/.ssh/authorized_keys", stat.S_IFREG | 0o600, self.client_pub.read_bytes()),
             ("./var/run", stat.S_IFLNK | 0o777, b"/run"),
         ]
         write_archive(self.board / "initramfs.cpio.lz4", entries)
-        for name in board_check.PAYLOADS - {"initramfs.cpio.lz4"}:
+        for name in board_check.PAYLOADS - {"initramfs.cpio.lz4", "zuma-akita.dtb"}:
             (self.board / name).chmod(0o600)
-        refresh_sums(self.board)
+        refresh_sums(self.board, dtb)
+
+    def test_each_profile_accepts_only_its_own_tree_and_release(self):
+        for device, release in (("akita", "7-akita-lab2-test"),
+                                ("husky", "7-husky-ram-test"),
+                                ("komodo", "7-komodo-ram-test"),
+                                ("komodo", "7-komodo-ram-stage1-test")):
+            with self.subTest(device=device, release=release):
+                self._build_board(device=device, release=release)
+                self.assertEqual(board_check.verify_board(self.board, device=device)["release"], release)
+                for other in board_check.PROFILES.keys() - {device}:
+                    with self.assertRaises(board_check.BoardCheckError):
+                        board_check.verify_board(self.board, device=other)
+                self._build_board(device=device, release=release,
+                                  compatible='"google,zuma-husky", "google,zuma-akita", "google,zuma"')
+                with self.assertRaisesRegex(board_check.BoardCheckError, "compatible mismatch"):
+                    board_check.verify_board(self.board, device=device)
+
+    def test_renaming_a_tree_cannot_turn_husky_into_akita(self):
+        self._build_board(compatible='"google,zuma-husky", "google,zuma"')
+        with self.assertRaisesRegex(board_check.BoardCheckError, "compatible mismatch"):
+            board_check.verify_board(self.board)
+
+    def test_unmarked_mismatched_or_ambiguous_kernel_is_rejected(self):
+        for name in ("7-unnamed", "7-komodo-ram-test", "7-akita-lab2-husky-ram-test"):
+            with self.subTest(release=name):
+                self._build_board(release=name)
+                with self.assertRaisesRegex(board_check.BoardCheckError, "does not match requested device"):
+                    board_check.verify_board(self.board)
+        with self.assertRaisesRegex(board_check.BoardCheckError, "unsupported board profile"):
+            board_check.verify_board(self.board, device="unknown")
 
     def test_valid_bundle_returns_public_metadata(self):
         result = board_check.verify_board(self.board)
         self.assertEqual(result["root_size"], (self.board / "root.sqfs").stat().st_size)
         self.assertEqual(result["root_sha256"], hashlib.sha256((self.board / "root.sqfs").read_bytes()).hexdigest())
-        self.assertEqual(result["release"], "6.1.2-board-test")
+        self.assertEqual(result["release"], "6.1.2-akita-lab-test")
         self.assertEqual(result["client_pub"], self.client_pub.read_text().strip())
         self.assertEqual(result["host_pub"], self.host_pub.read_text().strip())
         self.assertTrue(result["host_key_identity_verified"])
@@ -137,7 +176,7 @@ class BoardCheckTests(unittest.TestCase):
         entries = [
             ("./init", stat.S_IFREG | 0o755, b"synthetic init"),
             ("./etc/root.spec", stat.S_IFREG | 0o600, b"1 " + b"0" * 64 + b"\n"),
-            ("./etc/kernel.release", stat.S_IFREG | 0o600, b"6.1.2-board-test\n"),
+            ("./etc/kernel.release", stat.S_IFREG | 0o600, b"6.1.2-akita-lab-test\n"),
             ("./etc/host", stat.S_IFREG | 0o600, self.host_key.read_bytes()),
             ("./etc/host.dropbear", stat.S_IFREG | 0o600, self.dropbear),
             ("./root/.ssh/authorized_keys", stat.S_IFREG | 0o600, self.client_pub.read_bytes()),
@@ -212,7 +251,7 @@ class BoardCheckTests(unittest.TestCase):
             source.rename(target)
             os.link(target, source)
         refresh_sums(self.board)
-        self.assertEqual(board_check.verify_board(self.board)["release"], "6.1.2-board-test")
+        self.assertEqual(board_check.verify_board(self.board)["release"], "6.1.2-akita-lab-test")
 
     def test_hardlink_outside_approved_pair_is_rejected(self):
         duplicate = self.root / "client-copy"

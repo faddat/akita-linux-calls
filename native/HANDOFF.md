@@ -1,23 +1,46 @@
 # Boot the packaged kernel and ramdisks with no initial console
 
-Use a trusted private [board bundle](README.md) and its matching
-[unsigned Android-v4 package](../boot/README.md). Keep both directories and
+Use a trusted private board bundle and its matching unsigned Android-v4
+package. Keep both directories and
 their parents private and unchanged throughout the test. Run from the repository
 root with Python 3.10+, OpenSSH, `lz4`, `dtc`, `fdtget` and
 `qemu-system-aarch64` with user networking. Allow 4 GiB of guest RAM.
+
+For [Akita](README.md), use the default profile with its
+[five-image package](../boot/README.md).
 
 ```sh
 python3 native/test-handoff.py /path/to/board /path/to/unsigned \
     --unpack-bootimg /path/to/aosp-tools/system/tools/mkbootimg/unpack_bootimg.py
 ```
 
+For [Komodo](../komodo/boot/lab.py), give the raw selector overlay from the
+same kernel build and the exact offline reference recorded in the lab manifest.
+This example uses `CP4A.261205.008.B2` solely as a reference for the lab header.
+It says nothing about any handset's installed software.
+
+```sh
+python3 native/test-handoff.py /path/to/komodo/board /path/to/komodo/unsigned \
+    --device komodo --selector /path/to/komodo-m1-overlay.dtbo \
+    --reference CP4A.261205.008.B2 \
+    --unpack-bootimg /path/to/aosp-tools/system/tools/mkbootimg/unpack_bootimg.py
+```
+
+For the [Pixel 8 Pro](../husky/boot/), substitute the Husky package and
+board, `--device husky` and its own `husky-m1-overlay.dtbo`. The Akita
+profile rejects both extra flags. Komodo and Husky require both. Each
+validator checks the kernel, DTB, selector and all five images against
+the inputs and manifest. All profiles use the same virtual lab command
+line, including `akita.lab=virt` and `akita.peer=1`.
+
 Apple Silicon defaults to HVF. Linux arm64 with `/dev/kvm` defaults to KVM.
 Other hosts default to TCG. Override with `--accel hvf`, `--accel kvm` or
 `--accel tcg`. Slow emulation can exceed the receiver's 300-second upload limit.
 
-The runner checks the board, the [static handoff](../boot/compat/README.md),
-the package and the AOSP unpacker hash in `boot/toolchain.lock.json`.
-It decompresses the kernel from `boot.img` and compares it, the Akita DTB and
+The runner checks the board, the device-specific package, the
+[kernel and LZ4 framing](../boot/compat/README.md) and the AOSP unpacker
+hash in `boot/toolchain.lock.json`.
+It decompresses the kernel from `boot.img` and compares it, the selected DTB and
 the main initramfs byte for byte with the board. It concatenates the extracted
 ramdisks in order, without page padding or recompression.
 

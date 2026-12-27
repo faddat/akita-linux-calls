@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Apply to the pinned Omamobile Komodo board in the build directory only. */
+#include "zumapro-komodo.dts"
+
+/* Preserve the board's clock, power-domain, panic and suspend parameters. */
+&{/chosen} {
+	bootargs = "clk_ignore_unused pd_ignore_unused panic=10 mem_sleep_default=s2idle rdinit=/init";
+};
+
+/* Keep storage out of Linux and leave its regulator GPIO untouched. */
+&ufs { status = "disabled"; };
+&ufs_phy { status = "disabled"; };
+&ufs_vcc { status = "disabled"; };
+&sysreg_ufs { status = "disabled"; };
+&pinctrl_hsi2ufs { status = "disabled"; };
+
+/* Keep the boot framebuffer reservation. No panel timing is assumed. */
+&decon0 { status = "disabled"; };

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Offline integrity/privacy checks for a private Akita board bundle."""
+"""Offline integrity/privacy checks for a private Pixel board bundle."""
 
 from __future__ import annotations
 
@@ -17,6 +17,20 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import BinaryIO
+
+
+# Markers also select the per-device USB receiver in native/init.
+PROFILES = {
+    "akita": ("zuma", "-akita-lab"),
+    "husky": ("zuma", "-husky-ram-"),
+    "komodo": ("zumapro", "-komodo-ram-"),
+}
+
+
+def matches_release(device: str, release: str) -> bool:
+    return device in PROFILES and [
+        name for name, (_, marker) in PROFILES.items() if marker in release
+    ] == [device]
 
 
 PAYLOADS = {
@@ -96,7 +110,7 @@ def _normalize_public_key(text: bytes, label: str) -> tuple[str, str]:
     return fields[0], fields[1]
 
 
-def _read_sums(path: Path) -> dict[str, str]:
+def _read_sums(path: Path, payloads=PAYLOADS) -> dict[str, str]:
     try:
         lines = path.read_text(encoding="ascii").splitlines()
     except (OSError, UnicodeDecodeError) as exc:
@@ -109,12 +123,12 @@ def _read_sums(path: Path) -> dict[str, str]:
         digest, name = fields
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise BoardCheckError("SHA256SUMS has an invalid SHA-256 value")
-        if name not in PAYLOADS or "/" in name or name in (".", ".."):
+        if name not in payloads or "/" in name or name in (".", ".."):
             raise BoardCheckError("SHA256SUMS contains an unsafe or unknown filename")
         if name in result:
             raise BoardCheckError("SHA256SUMS contains a duplicate filename")
         result[name] = digest
-    if set(result) != PAYLOADS:
+    if set(result) != payloads:
         raise BoardCheckError("SHA256SUMS must list exactly the seven board payloads")
     return result
 
@@ -368,12 +382,18 @@ def _derive_public_from_bytes(private: bytes, expected: tuple[str, str], temp_pa
     return True
 
 
-def verify_board(path: Path) -> dict:
+def verify_board(path: Path, *, device: str = "akita") -> dict:
     """Verify one private board directory without extracting its initramfs.
 
     The returned mapping contains only root metadata and public key text; it
     never includes private key bytes or decompressed archive contents.
     """
+    if device not in PROFILES:
+        raise BoardCheckError("unsupported board profile")
+    soc = PROFILES[device][0]
+    dtb_name = f"{soc}-{device}.dtb"
+    payloads = (PAYLOADS - {"zuma-akita.dtb"}) | {dtb_name}
+    entries_expected = payloads | {"SHA256SUMS"}
     board = Path(path).expanduser().absolute()
     try:
         board_info = board.lstat()
@@ -400,15 +420,15 @@ def verify_board(path: Path) -> dict:
     except OSError as exc:
         raise BoardCheckError("board directory cannot be listed") from exc
     names = {entry.name for entry in entries}
-    if names != EXPECTED_ENTRIES or len(entries) != len(EXPECTED_ENTRIES):
+    if names != entries_expected or len(entries) != len(entries_expected):
         raise BoardCheckError("board directory must contain exactly seven payloads and SHA256SUMS")
     files: dict[str, Path] = {}
-    for name in sorted(EXPECTED_ENTRIES):
+    for name in sorted(entries_expected):
         file_path = board / name
         approved_link = board.parent / "lab" / name if name in {"Image", "root.sqfs"} else None
         _private_regular(file_path, owner=board_info.st_uid, allowed_link=approved_link)
         files[name] = file_path
-    sums = _read_sums(files["SHA256SUMS"])
+    sums = _read_sums(files["SHA256SUMS"], payloads)
     for name, expected in sums.items():
         if _sha256(files[name]) != expected:
             raise BoardCheckError(f"SHA-256 mismatch for {name}")
@@ -416,9 +436,9 @@ def verify_board(path: Path) -> dict:
         image.seek(0x38)
         if image.read(4) != b"ARM\x64":
             raise BoardCheckError("Image is not an arm64 Linux Image")
-    with files["zuma-akita.dtb"].open("rb") as dtb:
+    with files[dtb_name].open("rb") as dtb:
         if dtb.read(4) != b"\xd0\x0d\xfe\xed":
-            raise BoardCheckError("zuma-akita.dtb is not a flattened device tree")
+            raise BoardCheckError(f"{dtb_name} is not a flattened device tree")
     with files["root.sqfs"].open("rb") as root:
         if root.read(4) != b"hsqs":
             raise BoardCheckError("root.sqfs has no little-endian SquashFS v4 magic")
@@ -473,6 +493,16 @@ def verify_board(path: Path) -> dict:
     with files["Image"].open("rb") as image:
         if needle not in image.read():
             raise BoardCheckError("initramfs kernel.release does not match Image")
+    if not matches_release(device, candidate):
+        raise BoardCheckError("kernel release does not match requested device")
+    fdtget = shutil.which("fdtget")
+    if not fdtget:
+        raise BoardCheckError(f"{device} verification requires fdtget")
+    probe = subprocess.run([fdtget, "-ts", files[dtb_name], "/", "compatible"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    expected = [f"google,{soc}-{device}".encode("ascii"), f"google,{soc}".encode("ascii")]
+    if probe.returncode or probe.stdout.split() != expected:
+        raise BoardCheckError(f"{device} DTB compatible mismatch")
     release = candidate
 
     return {
@@ -489,9 +519,10 @@ def verify_board(path: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", type=Path, help="private board directory to check")
+    parser.add_argument("--device", choices=tuple(PROFILES), default="akita")
     args = parser.parse_args(argv)
     try:
-        result = verify_board(args.board)
+        result = verify_board(args.board, device=args.device)
     except BoardCheckError as exc:
         print(f"board-check: rejected ({exc})", file=sys.stderr)
         return 1
