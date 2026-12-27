@@ -7,7 +7,7 @@ umask 077
 say() { echo "akita-lab: $*"; }
 stop() {
   say "STOP: $*"
-  # No interactive shell or boot loop on failure. No slot change or reboot.
+  # No shell or slot change. A separately armed Akita timer keeps running.
   while :; do sleep 600; done
 }
 set -eu
@@ -42,6 +42,7 @@ for d in /sys/block/*; do
   esac
 done
 ip link set lo up
+timeout_pid=
 if matches google,zuma-akita || matches google,zumapro-komodo || matches google,zuma-husky; then
   # Each RAM kernel must see exactly its own board identity.
   case "$(uname -r)" in
@@ -54,6 +55,11 @@ if matches google,zuma-akita || matches google,zumapro-komodo || matches google,
   for found in google,zuma-akita google,zumapro-komodo google,zuma-husky; do
     if [ "$found" != "$board" ] && matches "$found"; then stop 'ambiguous device tree'; fi
   done
+  # Opt-in only. Cover failures while configuring USB as well as the upload.
+  if [ "$target" = akita ] && [ -x /sbin/akita-loader-timeout ]; then
+    /sbin/akita-loader-timeout &
+    timeout_pid=$!
+  fi
   prefix=16
   iface=usb0
   mount -t configfs configfs /sys/kernel/config
@@ -95,6 +101,11 @@ while [ ! -f /run/akita/ready ]; do
   kill -0 "$server" || stop 'receiver exited'
   sleep 1
 done
+# The helper exits on the same verified marker. Reap it before moving /run.
+# A refused or failed timer never blocks an authenticated handoff.
+if [ -n "$timeout_pid" ]; then
+  wait "$timeout_pid" || say 'Akita loader timeout unavailable'
+fi
 # Allow the SSH client to receive the success response before changing root.
 sleep 1
 kill "$server"

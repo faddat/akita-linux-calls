@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Arguments: root.sqfs, kernel.release, fresh private output, client public key.
+# Set AKITA_LOADER_TIMEOUT=600 only for the optional Akita bootloader request.
 set -euo pipefail
 umask 077
 src=$(dirname "$(realpath "$0")")
@@ -12,6 +13,9 @@ size=$(stat -c %s "$root")
 [[ $(wc -l < "$4") = 1 ]] && grep -q '^ssh-ed25519 ' "$4" || exit 1
 ssh-keygen -lf "$4" >/dev/null
 [[ $(cat "$2") =~ ^[A-Za-z0-9.+_-]+$ ]]
+if [[ ${AKITA_LOADER_TIMEOUT+x} ]]; then
+  "$src/check-loader-timeout.sh" "$2"
+fi
 file -L /bin/busybox | grep -q 'statically linked'
 mkdir -m 700 "$3"
 out=$(realpath "$3")
@@ -25,6 +29,13 @@ ldd /usr/sbin/dropbear | awk '/=> \//{print $3} /^[[:space:]]*\//{print $1}' | s
 test -x "$tree/lib/ld-linux-aarch64.so.1"
 install -m 755 "$src/init" "$tree/init"
 install -m 755 "$src/receive" "$tree/bin/receive"
+if [[ ${AKITA_LOADER_TIMEOUT+x} ]]; then
+  helper=$tree/sbin/akita-loader-timeout
+  cc -std=c11 -Os -Wall -Wextra -Werror -static -s \
+    "-DAKITA_RELEASE=\"$(cat "$2")\"" "$src/akita-loader-timeout.c" -o "$helper"
+  file -L "$helper" | grep -q 'statically linked'
+  chmod 755 "$helper"
+fi
 install -m 600 "$4" "$tree/root/.ssh/authorized_keys"
 install -m 600 "$2" "$tree/etc/kernel.release"
 printf '%s %s\n' "$size" "$(sha256sum "$root" | cut -d' ' -f1)" >"$tree/etc/root.spec"

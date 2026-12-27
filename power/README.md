@@ -1,6 +1,11 @@
 # Akita power and thermal review
 
-**The tethered RAM loader can wait indefinitely.** The original display kernel
+**The tethered RAM loader can wait indefinitely.** An
+[optional Akita timer](../native/LOADER-TIMEOUT.md) requests a return to
+the bootloader after 600 seconds without an authenticated root. It needs
+working reboot support, can fail to arm and does not monitor temperature.
+
+The original display kernel
 lacks its SoC thermal and battery gauge drivers during that wait. The
 [early thermal variant](../kernel/EARLY-THERMAL.md) builds the SoC sensor
 driver into the kernel. Its clock driver for CPU frequency scaling and battery
@@ -17,7 +22,7 @@ runtime was tested here. This is an offline review of the
    support are built in. The Zuma sensor driver (`gs101_acpm_tmu`) and
    MAX77759 fuel gauge driver (`max17042_battery`) are modules. The
    [initramfs recipe](../native/build-initramfs.sh) includes neither.
-   [PID 1](../native/init) waits for an upload with no overall timeout.
+   By default, [PID 1](../native/init) waits for an upload with no overall timeout.
    Its error handler also sleeps indefinitely. Neither loop is a thermal
    safeguard. Any independent firmware or hardware protection is unverified.
 2. **After switching root.** The [root packer](../native/pack-root.sh)

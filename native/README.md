@@ -231,6 +231,10 @@ performance depend on the host and remain unverified.
 
 ## Private board inputs
 
+The [optional Akita loader deadline](LOADER-TIMEOUT.md) requests a return
+to the bootloader after ten minutes without a verified root, when the live
+board and reboot support checks pass. It does not ensure recovery.
+
 For offline Akita packaging only, use the [Wi-Fi and Bluetooth staging
 tools](../wifi/) with your own matched firmware, then pass a new output
 directory. Never distribute the resulting files.
