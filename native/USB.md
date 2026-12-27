@@ -33,6 +33,35 @@ The macOS name alone cannot identify a USB driver. Both hosts require the
 selected address, a direct route and no default route on that interface.
 The tool never configures networking, boots a phone or installs images.
 
+## Existing macOS link-local address
+
+The fixed host addresses above remain the default. If macOS has already
+self-assigned a link-local IPv4 address on the isolated USB adapter, add
+`--mac-auto-link-local` to one operation with an explicit interface. For
+example, for an already running Akita lab on the example interface `en17`,
+the following requests a read-only report.
+
+```sh
+python3 native/board.py /private/akita/board --mac-auto-link-local --report en17
+```
+
+This option needs no administrator rights and changes no network settings.
+It checks the current address, which cannot establish how it was assigned.
+The selected `enN` must be up, have exactly one IPv4 address with a /16 mask,
+and own the host's only IPv4 link-local address. The source must fall in the
+[RFC 3927 range](https://www.rfc-editor.org/rfc/rfc3927.html#section-2.1)
+from `169.254.1.0` through `169.254.254.255`. All three loader addresses
+are excluded. The [macOS route lookup](https://github.com/apple-oss-distributions/network_cmds/blob/main/route.tproj/route.c)
+is scoped to the selected interface. A gateway, a different interface or a
+default route on the adapter blocks the operation.
+
+SSH binds to that source and still requires the selected board's pinned host
+key. Each connection rechecks the link, including the report after upload
+and the Akita seat request. A changed source stops the operation. Offline
+fixtures cover this mode. Physical macOS NCM behavior remains unverified.
+
+## Operations
+
 - `--load-root IFACE` rechecks the SquashFS digest on the open file, binds SSH
   to the host address and sends the root once to the pinned loader on port
   2222. The forced command accepts only `load-root`. The report runs after

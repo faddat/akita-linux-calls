@@ -83,6 +83,7 @@ Linux. For a headless full-size panel, start with `--mobile --portrait`
 instead. Control-C in the launcher ends both VMs. Keep the terminal open
 during the test.
 
+The [link simulator](WIRE.md) adds optional delay, loss and blackouts.
 For [direct Iroh calls](../iroh/), add `--iroh /path/to/akita-iroh`. This
 uses pinned endpoint IDs and Opus. A [mixed pair](pair.py) can use a
 separate kernel, root and SSH credentials for each guest.

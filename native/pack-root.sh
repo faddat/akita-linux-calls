@@ -34,5 +34,6 @@ install -Dm755 "$src/lab-ui" "$r/usr/local/bin/akita-lab-ui"
 install -Dm755 "$src/akita-dialer" "$r/usr/local/bin/akita-dialer"
 install -Dm644 "$src/akita-dialer.desktop" "$r/usr/share/applications/org.akita.Calls.desktop"
 umask 077
-mksquashfs "$r" "$3" -noappend -no-progress -comp zstd -Xcompression-level 7 -b 262144 -processors "${JOBS:-2}"
+# Refuse stale Iroh files and roll back optional additions after packing.
+python3 -I "$src/stage-iroh.py" mksquashfs "$r" "$3" -noappend -no-progress -comp zstd -Xcompression-level 7 -b 262144 -processors "${JOBS:-2}"
 sha256sum "$3"

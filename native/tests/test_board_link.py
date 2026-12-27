@@ -14,6 +14,98 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import board
 
 
+@patch.object(board.sys, "platform", "darwin")
+class MacAutoLink(unittest.TestCase):
+    config = ("en17: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+              "\tinet 169.254.83.207 netmask 0xffff0000 broadcast 169.254.255.255\n"
+              "\tstatus: active\n")
+    route = ("   route to: 169.254.42.1\ndestination: 169.254.0.0\n       mask: 255.255.0.0\n"
+             "  interface: en17\n      flags: <UP,DONE,CLONING,IFSCOPE>\n")
+
+    def test_scoped_read_only_lookup_and_static_default(self):
+        with patch.object(board, "output") as output:
+            output.side_effect = [self.config]
+            with self.assertRaises(ValueError):
+                board.require_link("en17")
+            for source in ("169.254.83.207", "169.254.1.0", "169.254.254.255"):
+                output.reset_mock()
+                output.side_effect = [self.config.replace("169.254.83.207", source), self.route,
+                                      "default 192.0.2.1 UGSc en0\n"]
+                self.assertEqual(board.require_link("en17", mac_auto_link_local=True), source)
+                self.assertEqual([call.args for call in output.call_args_list], [
+                    ("ifconfig", "-a"), ("route", "-n", "get", "-ifscope", "en17", "169.254.42.1"),
+                    ("netstat", "-rn"),
+                ])
+
+    def test_reject_reserved_addresses_peer_and_competing_links(self):
+        with patch.object(board, "output") as output:
+            for address in ("169.254.0.8", "169.254.255.4", "169.254.42.1", "169.254.44.1",
+                            "169.254.2.256", "169.254.03.3", "192.0.2.7"):
+                output.side_effect = [self.config.replace("169.254.83.207", address)]
+                with self.subTest(address=address), self.assertRaises(ValueError):
+                    board.require_link("en17", mac_auto_link_local=True)
+            output.side_effect = [self.config + self.config.replace("en17", "en18")]
+            with self.assertRaises(ValueError):
+                board.require_link("en17", mac_auto_link_local=True)
+
+    def test_reject_bad_link_or_route(self):
+        with patch.object(board, "output") as output:
+            for config in (self.config.replace("UP,", ""), self.config.replace("active", "inactive"),
+                           self.config.replace("0xffff0000", "0xffffff00"),
+                           self.config + "\tinet 192.0.2.10 netmask 0xffffff00\n"):
+                output.side_effect = [config, self.route, ""]
+                with self.assertRaises(ValueError):
+                    board.require_link("en17", mac_auto_link_local=True)
+            for route in (self.route.replace("en17", "en18"), self.route.replace("42.1", "42.1%en18"),
+                          self.route.replace("UP", "GATEWAY,UP"), self.route + "    gateway: 192.0.2.1\n",
+                          self.route.replace("UP", "REJECT"), self.route.replace("UP", "UP,BLACKHOLE")):
+                output.side_effect = [self.config, route, ""]
+                with self.assertRaises(ValueError):
+                    board.require_link("en17", mac_auto_link_local=True)
+            for route in ("default 192.0.2.1 UGSc en17", "::/0 fe80::1%en17 UGcIg en17"):
+                output.side_effect = [self.config, self.route, route]
+                with self.assertRaises(ValueError):
+                    board.require_link("en17", mac_auto_link_local=True)
+
+    def test_flag_requires_mac_and_operation(self):
+        with patch.object(board, "verify_board") as verify, contextlib.redirect_stderr(io.StringIO()):
+            args = ["board", "--mac-auto-link-local"]
+            with self.assertRaises(SystemExit):
+                board.main(args)
+            with patch.object(board.sys, "platform", "linux"):
+                with self.assertRaises(SystemExit):
+                    board.main(args + ["--report", "en17"])
+                with self.assertRaises(ValueError):
+                    board.require_link("en17", mac_auto_link_local=True)
+            verify.assert_not_called()
+
+    def test_all_ssh_stages_use_checked_source_and_pinned_identity(self):
+        import seat
+        info = {"root_size": 4, "host_pub": "ssh-ed25519 AAAA fake", "release": "test-akita-lab",
+                "root_sha256": hashlib.sha256(b"demo").hexdigest()}
+        ready = subprocess.CompletedProcess([], 0, b"AKITA_MANJARO test-akita-lab\n", b"")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(board, "output") as output, \
+                patch.object(board, "verify_board", return_value=info), patch.object(board.os, "umask"), \
+                patch.object(board.subprocess, "run") as run, patch.object(seat, "prompt", return_value=b"fixture"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            (Path(tmp) / "root.sqfs").write_bytes(b"demo")
+            output.side_effect = [self.config, self.route, ""] * 4
+            run.side_effect = [subprocess.CompletedProcess([], 0, b"AKITA_ROOT_VERIFIED\n", b""), ready, ready,
+                               subprocess.CompletedProcess([], 0, b"AKITA_PHOSH_STARTED\n", b"")]
+            for action in ("--load-root", "--start-seat"):
+                board.main([tmp, "--mac-auto-link-local", action, "en17"])
+            self.assertEqual(output.call_count, 12)
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list],
+                             ["load-root", board.REPORT, board.REPORT, seat.AKITA])
+            for call in run.call_args_list:
+                args = call.args[0]
+                self.assertEqual(args[args.index("-b") + 1], "169.254.83.207")
+                self.assertEqual(args[-2], "root@169.254.42.1")
+                self.assertIn("StrictHostKeyChecking=yes", args)
+                self.assertIn("HostKeyAlias=akita-private-board", args)
+                self.assertIn("IdentitiesOnly=yes", args)
+
+
 class HostRoutes(unittest.TestCase):
     def test_husky_addresses_are_exclusive_on_both_hosts(self):
         config = "en5: flags=1<UP>\n\tinet 169.254.44.2 netmask 0xffff0000\n"
@@ -263,7 +355,7 @@ class Transfer(unittest.TestCase):
                     board.main([str(self.path), "--device", model, flag, "usb1"])
                     verify.assert_called_with(self.path, device=model)
                     transfer.assert_called_with(self.path.resolve(), self.info, "usb1", flag == "--load-root",
-                                                start_seat=False, device=model)
+                                                start_seat=False, device=model, mac_auto_link_local=False)
 
     def test_cli_rejects_ambiguous_operations_before_board_access(self):
         with patch.object(board, "verify_board") as verify, contextlib.redirect_stderr(io.StringIO()):
@@ -280,3 +372,11 @@ class Transfer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke()
         self.run.assert_not_called()
+
+    @patch.object(board.sys, "platform", "darwin")
+    def test_mac_source_change_stops_before_report(self):
+        self.link.side_effect = ["169.254.3.4", "169.254.3.5"]
+        self.run.return_value = self.ack
+        with self.assertRaisesRegex(ValueError, "source address changed"), contextlib.redirect_stdout(io.StringIO()):
+            board.transfer(self.path, self.info, "en17", True, mac_auto_link_local=True)
+        self.assertEqual(self.run.call_count, 1)

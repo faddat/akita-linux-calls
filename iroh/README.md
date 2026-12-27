@@ -22,6 +22,10 @@ A direct call requires a working IP path. Discovery and public relays are
 off in this profile. Iroh cannot provide coverage, register a SIM for
 voice, or reach phone numbers or emergency dispatch.
 
+To build the transport and headset dialer into a private Manjaro filesystem,
+use [Iroh in the RAM root](ROOT.md). The virtual launcher provisions its
+own copy. The [link tests](../native/WIRE.md) add delay, loss and outages.
+
 ## Run the virtual phones
 
 Use a trusted [private lab build](../native/) and a Linux ARM64 helper.

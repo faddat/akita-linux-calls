@@ -79,10 +79,11 @@ def ssh_config(folder):
     (folder / "ssh_config").write_text("".join(config))
 
 
-def command(i, accel, portrait=False, windows=False, silent=False):
+def command(i, accel, portrait=False, windows=False, silent=False, *, wired=False):
     name = NAMES[i-1]
     cpu = "max" if accel == "tcg" else "host"
     server = "on" if i == 1 else "off"
+    lan = "wire.sock" if wired and i == 2 else "calls.sock"
     base = 26250 + 2*i
     display = ("cocoa" if sys.platform == "darwin" else "gtk") if windows else "none"
     panel = "1080,yres=2400" if portrait else "720,yres=1600"
@@ -99,7 +100,7 @@ def command(i, accel, portrait=False, windows=False, silent=False):
         "-netdev", "user,id=ctl,restrict=on,ipv6=off,"
         f"hostfwd=tcp:127.0.0.1:{base-1}-:2222,hostfwd=tcp:127.0.0.1:{base}-:2223",
         "-device", f"virtio-net-pci,netdev=ctl,mac=52:54:00:ab:22:0{i},addr=01",
-        "-netdev", f"stream,id=lan,addr.type=unix,addr.path=calls.sock,server={server}",
+        "-netdev", f"stream,id=lan,addr.type=unix,addr.path={lan},server={server}",
         "-device", f"virtio-net-pci,netdev=lan,mac=52:54:00:aa:77:0{i},addr=02",
         "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
         "-device", f"virtio-gpu-pci,xres={panel}", "-device", "qemu-xhci",
@@ -183,8 +184,24 @@ def mobile(name, low_data=False, registered=False, tls=False, iro=False):
     print(f"Started Phosh and the lab dialer on {name}", flush=True)
 
 
+def wire_arguments(folder, delay, loss):
+    if delay is None and loss is None:
+        return []
+    import wire
+    for path in (wire.SECOND, wire.FLAG, wire.REPORT):
+        if os.path.lexists(folder / path):
+            raise ValueError(f"Use a fresh directory for link tests. Found {path}")
+    # Check both directions before starting either VM.
+    wire.values("0" if delay is None else delay, 5000)
+    wire.values("0" if loss is None else loss, 1_000_000)
+    return [sys.executable, "-I", str(Path(wire.__file__).resolve()), "--delay-ms",
+            delay or "0", "--loss-every", loss or "0"]
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--delay-ms", metavar="MS[,MS]", help="Simulate per-direction one-way delay on the private LAN")
+    parser.add_argument("--loss-every", metavar="N[,N]", help="Drop each Nth private LAN frame in each direction")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--accel", choices=("hvf", "kvm", "tcg"), default=(
         "hvf" if sys.platform == "darwin" and platform.machine() == "arm64" else
@@ -216,8 +233,12 @@ def main():
     os.umask(0o077)
     folder = args.folder.resolve(strict=True)
     require_private(folder)
+    try:
+        wire_cmd = wire_arguments(folder, args.delay_ms, args.loss_every)
+    except (argparse.ArgumentTypeError, ValueError) as exc:
+        parser.error(str(exc))
     os.chdir(folder)
-    if any(Path(p).exists() for p in ("calls.sock", "one/qmp.sock", "two/qmp.sock")):
+    if any(os.path.lexists(p) for p in ("calls.sock", "one/qmp.sock", "two/qmp.sock")):
         raise SystemExit("Socket already present. Use a fresh working directory.")
     ssh_config(folder)
     procs = []
@@ -228,10 +249,14 @@ def main():
         for i, name in enumerate(NAMES, 1):
             Path(name, "console.log").write_bytes(b"")
             with open(f"{name}/qemu.log", "wb") as err:
-                procs.append(subprocess.Popen(command(i, args.accel, args.portrait, args.windows, args.no_console), stdin=subprocess.DEVNULL,
-                                              stdout=err, stderr=subprocess.STDOUT))
+                argv = command(i, args.accel, args.portrait, args.windows, args.no_console, wired=bool(wire_cmd))
+                procs.append(subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=err, stderr=subprocess.STDOUT))
             if i == 1:
                 wait_until(Path("calls.sock").is_socket, procs, 15, "private virtual LAN")
+                if wire_cmd:
+                    procs.append(subprocess.Popen(wire_cmd, stdin=subprocess.DEVNULL))
+                    wait_until(Path("wire.sock").is_socket, procs, 15, "virtual link simulator")
+                    print("Virtual link enabled. Aggregate counts in wire.json.", flush=True)
         limit = 240 if args.accel == "tcg" else 75
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [pool.submit(load, n, procs, limit, args.no_console) for n in NAMES]
@@ -248,8 +273,14 @@ def main():
                               [args.tls] * 2, [bool(direct)] * 2))
         print(f"Ready. Use ssh -F '{folder}/ssh_config' akita-one or akita-two.", flush=True)
         print("Power off both guests with systemctl poweroff or press Ctrl+C here.", flush=True)
-        for p in procs:
-            p.wait()
+        if wire_cmd:
+            while all(p.poll() is None for p in procs):
+                time.sleep(0.2)
+            if procs[1].poll() not in (None, 0):
+                raise SystemExit("Link simulator stopped with an error")
+        else:
+            for p in procs:
+                p.wait()
     except KeyboardInterrupt:
         pass
     finally:

@@ -8,6 +8,12 @@ if [[ ( $# != 3 && $# != 6 ) || $EUID -eq 0 || $(uname -m) != aarch64 || $(uname
   exit 1
 fi
 src=$(dirname "$(realpath "$0")")
+# Validate before creating the stage. Forward just this explicit pair across sudo.
+iroh=(-u AKITA_IROH_BINARY -u AKITA_IROH_SHA256)
+if [[ ${AKITA_IROH_BINARY+x} || ${AKITA_IROH_SHA256+x} ]]; then
+  python3 -I "$src/stage-iroh.py" --check
+  iroh+=("AKITA_IROH_BINARY=$AKITA_IROH_BINARY" "AKITA_IROH_SHA256=$AKITA_IROH_SHA256")
+fi
 base=$(realpath "$1")
 build=$(realpath "$2")
 out=$(realpath -m "$3")
@@ -35,7 +41,7 @@ mkdir -m 700 "$out"
 lab=$out/lab
 mkdir -m 700 "$lab"
 sudo "$src/stage-root.sh" "$base" "$out/stage" "${firmware[@]}"
-sudo env JOBS="${JOBS:-2}" "$src/pack-root.sh" "$out/stage" "$build" "$lab/root.sqfs"
+sudo env "${iroh[@]}" JOBS="${JOBS:-2}" "$src/pack-root.sh" "$out/stage" "$build" "$lab/root.sqfs"
 sudo chown "$(id -u):$(id -g)" "$lab/root.sqfs"
 chmod 600 "$lab/root.sqfs"
 install -m 600 "$k/arch/arm64/boot/Image" "$lab/Image"

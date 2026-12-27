@@ -7,6 +7,10 @@ minimal, disabled [`akita-capture-only.dtsi`](akita-capture-only.dtsi). The
 larger profile under `Google/akita/` matches the full-card candidate and does
 not unmute either speaker amplifier.
 
+The [offline mixer comparison](comparison/) found one active microphone
+selector on a Husky build that the Akita build left disabled. It affects
+six presets. The labels do not establish the physical microphone count.
+
 See [READINESS.md](READINESS.md) for the AoC, firmware, probe, and speaker
 safety gates, plus a read-only ALSA topology inspector.
 

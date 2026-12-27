@@ -27,6 +27,8 @@ if grep -Eq '^CONFIG_(PCIE_GS201_CP|EXYNOS_MODEM_IF|TRUSTY|GOOGLE_GSA|CHARGER_MA
   echo 'Unsupported RAM kernel configuration' >&2
   exit 1
 fi
+# The lab builder validates inherited AKITA_IROH_BINARY and AKITA_IROH_SHA256
+# together. The board and lab share that exact packed root.
 "$src/assemble-lab.sh" "$1" "$build" "$3"
 out=$(realpath "$3")
 mkdir -m 700 "$out/board"

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Exercise launcher constraints without running QEMU or SSH."""
+import argparse
 import os
 from pathlib import Path
 import sys
@@ -36,6 +37,25 @@ class LabTests(unittest.TestCase):
             self.assertIn(f"akita.peer={i}", cmd)
             self.assertIn("1080,yres=2400", cmd)
             self.assertNotIn("usb-host", cmd)
+
+    def test_wire_is_opt_in_and_only_switches_second_private_client(self):
+        self.assertEqual(lab.wire_arguments(self.root, None, None), [])
+        self.assertEqual(lab.wire_arguments(self.root, "0", None)[-4:], ["--delay-ms", "0", "--loss-every", "0"])
+        self.assertEqual(lab.wire_arguments(self.root, None, "43,37")[-1], "43,37")
+        self.assertEqual(lab.command(1, "tcg"), lab.command(1, "tcg", wired=True))
+        self.assertEqual([arg.replace("calls.sock", "wire.sock") for arg in lab.command(2, "tcg")],
+                         lab.command(2, "tcg", wired=True))
+
+    def test_wire_refuses_stale_entries_and_invalid_settings_before_boot(self):
+        for delay, loss in (("5001", None), ("", None), ("45,-1", "2"), (None, "1000001"), (None, "1,2,3")):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                lab.wire_arguments(self.root, delay, loss)
+        for name in ("wire.json", "wire.sock", "wire.off"):
+            path = self.root / name
+            path.symlink_to("nonexistent")
+            with self.assertRaises(ValueError):
+                lab.wire_arguments(self.root, None, "0")
+            path.unlink()
 
     def test_no_console_changes_only_the_kernel_console(self):
         serial = lab.command(1, "hvf")

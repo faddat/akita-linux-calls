@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -75,20 +76,35 @@ def output(*args):
                                    env={**os.environ, "LC_ALL": "C"})
 
 
-def mac_link(iface: str, config: str, route: str, routes: str, device="akita") -> bool:
+def auto_source(address: str) -> bool:
+    """RFC 3927 section 2.1 excludes the first and last /24."""
+    try:
+        ip = IPv4Address(address)
+    except ValueError:
+        return False
+    return (ip.is_link_local and 1 <= ip.packed[2] <= 254
+            and all(address != p.remote for p in PROFILES.values()))
+
+
+def mac_link(iface: str, config: str, route: str, routes: str, device="akita", *, source=None) -> bool:
     profile = PROFILES[device]
+    if source is None:
+        source = profile.local
+    elif not auto_source(source):
+        return False
     pairs = re.findall(r"^[ \t]*(route to|\w+):[ \t]+([^\n]+)$", route, re.M)
     fields = dict(pairs)
-    flags = set(fields.get("flags", "").strip("<> ").split(","))
+    flags = {flag.strip() for flag in fields.get("flags", "").strip("<> ").split(",")}
     addr = re.findall(r"^\s+inet\s+(\S+)\s+netmask\s+(\S+)", config, re.M)
     return (config.startswith(iface + ":") and re.search(r"\bUP\b", config.splitlines()[0]) is not None
             and "status: inactive" not in config
-            and addr == [(profile.local, "0xffff0000")]
-            and len(pairs) == len(fields) and fields.get("route to", "").strip() == profile.remote
+            and addr == [(source, "0xffff0000")]
+            and len(pairs) == len(fields) and "gateway" not in fields
+            and fields.get("route to", "").strip() in {profile.remote, f"{profile.remote}%{iface}"}
             and fields.get("interface", "").strip() == iface
-            and "UP" in flags and not flags.intersection({"GATEWAY", "REJECT", "BLACKHOLE"})
-            and not any(line.split()[:1] == ["default"] and iface in line.split()
-                        for line in routes.splitlines()))
+            and "UP" in flags and not flags.intersection({"GATEWAY", "REJECT", "BLACKHOLE", "LOCAL"})
+            and not any(row and row[0] in {"default", "0.0.0.0/0", "::/0"} and iface in row
+                        for row in map(str.split, routes.splitlines())))
 
 
 def linux_link(iface: str, addrs: list, routes: list, defaults: list, driver: str, device="akita") -> bool:
@@ -109,20 +125,29 @@ def linux_link(iface: str, addrs: list, routes: list, defaults: list, driver: st
             and route.get("type", "unicast") == "unicast" and not route.get("gateway") and not route.get("via"))
 
 
-def require_link(iface: str, device="akita"):
-    """Require a direct interface without a gateway. Never configure it here."""
+def require_link(iface: str, device="akita", *, mac_auto_link_local=False) -> str:
+    """Return the checked source on the selected direct link. Never configure it."""
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,14}", iface):
         raise ValueError("Invalid interface name")
+    if mac_auto_link_local and sys.platform != "darwin":
+        raise ValueError("--mac-auto-link-local requires macOS")
     profile = PROFILES[device]
+    source = profile.local
     # All loaders use the same /16. Reject a second link-local address even
     # when the current route would happen to choose the requested interface.
     if sys.platform == "darwin":
         configs = output("ifconfig", "-a")
         links = re.findall(r"^[ \t]+inet[ \t]+(169\.254\.\S+)", configs, re.M)
         selected = [c for c in re.split(r"(?=^\S)", configs, flags=re.M) if c.startswith(iface + ":")]
-        ok = (bool(re.fullmatch("en[0-9]+", iface)) and links == [profile.local] and len(selected) == 1
-              and mac_link(iface, selected[0], output("route", "-n", "get", profile.remote),
-                           output("netstat", "-rn"), device))
+        scope = ()
+        if mac_auto_link_local:
+            if len(links) != 1 or not auto_source(links[0]):
+                raise ValueError("Expected one non-reserved IPv4 link-local host address")
+            source = links[0]
+            scope = ("-ifscope", iface)
+        ok = (bool(re.fullmatch("en[0-9]+", iface)) and links == [source] and len(selected) == 1
+              and mac_link(iface, selected[0], output("route", "-n", "get", *scope, profile.remote),
+                           output("netstat", "-rn"), device, source=source))
     elif sys.platform.startswith("linux"):
         driver = (Path("/sys/class/net") / iface / "device/driver").resolve(strict=True).name
         ok = linux_link(
@@ -134,15 +159,20 @@ def require_link(iface: str, device="akita"):
     else:
         raise ValueError("This host can perform offline validation only")
     if not ok:
-        raise ValueError(f"Expected a single direct link from {profile.local}/16 to {profile.remote} "
+        raise ValueError(f"Expected a single direct link from {source}/16 to {profile.remote} "
                          "without a default route or competing link-local addresses")
+    return source
 
 
-def ssh_args(hosts: Path, upload: bool, device="akita") -> list[str]:
+def ssh_args(hosts: Path, upload: bool, device="akita", *, source=None) -> list[str]:
     profile = PROFILES[device]
+    if source is None:
+        source = profile.local
+    elif source != profile.local and (sys.platform != "darwin" or not auto_source(source)):
+        raise ValueError("Invalid SSH source address")
     if any(c in str(hosts) for c in '\n\r"\\%$'):
         raise ValueError("Unsupported temporary directory name")
-    return ["ssh", "-F", "/dev/null", "-T", "-b", profile.local,
+    return ["ssh", "-F", "/dev/null", "-T", "-b", source,
             "-p", "2222" if upload else "2223", "-i", "./client",
             "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
             "-o", "PreferredAuthentications=publickey", "-o", "StrictHostKeyChecking=yes",
@@ -154,7 +184,8 @@ def ssh_args(hosts: Path, upload: bool, device="akita") -> list[str]:
             "load-root" if upload else report_for(device)]
 
 
-def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=False, device="akita"):
+def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=False, device="akita",
+             mac_auto_link_local=False):
     if device not in PROFILES or not matches_release(device, info["release"]):
         raise ValueError("Board kernel release does not match the requested device")
     if start_seat and device != "akita":
@@ -168,6 +199,19 @@ def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=F
         hosts = Path(tmp) / "known_hosts"
         hosts.write_text(f"{PROFILES[device].alias} {key[0]} {key[1]}\n", encoding="ascii")
         kwargs = dict(cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        source = None
+
+        def verified_command(load):
+            nonlocal source
+            if not mac_auto_link_local:
+                require_link(iface, device)
+                return ssh_args(hosts, load, device)
+            current = require_link(iface, device, mac_auto_link_local=True)
+            if source is not None and source != current:
+                raise ValueError("USB source address changed during the operation")
+            source = current
+            return ssh_args(hosts, load, device, source=source)
+
         if upload:
             # Recheck the exact file descriptor handed to SSH, including
             # same-length replacements since the offline board check.
@@ -178,15 +222,13 @@ def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=F
                 if root.tell() != info["root_size"] or digest.hexdigest() != info.get("root_sha256"):
                     raise ValueError("Root changed after verification")
                 root.seek(0)
-                require_link(iface, device)
-                result = subprocess.run(ssh_args(hosts, True, device), stdin=root, timeout=320, **kwargs)
+                result = subprocess.run(verified_command(True), stdin=root, timeout=320, **kwargs)
             if result.returncode or result.stdout.strip() != b"AKITA_ROOT_VERIFIED":
                 raise RuntimeError("No matching integrity acknowledgement. Inspect the loader before retrying.")
             print("The loader acknowledged the root in RAM. Waiting for Manjaro.")
         deadline = time.monotonic() + (90 if upload else 0)
         while True:
-            require_link(iface, device)
-            report = subprocess.run(ssh_args(hosts, False, device), input=b"", timeout=12, **kwargs)
+            report = subprocess.run(verified_command(False), input=b"", timeout=12, **kwargs)
             if report.returncode == 0:
                 break
             # Retry only startup of the second server. Never repeat the upload.
@@ -198,10 +240,12 @@ def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=F
             raise RuntimeError("Unexpected system or kernel release")
         print(f"Verified {device.capitalize()}, Manjaro ARM, systemd, volatile root and no visible internal block device.")
         if start_seat:
-            import seat
+            if __package__:
+                from . import seat
+            else:
+                import seat
             pin = seat.prompt()
-            require_link(iface, device)
-            command = ssh_args(hosts, False, device)
+            command = verified_command(False)
             command[-1] = seat.AKITA
             result = subprocess.run(command, input=pin, timeout=100, **kwargs)
             del pin
@@ -219,6 +263,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("board", type=Path, help="Trusted private owner/board directory")
     parser.add_argument("--device", choices=PROFILES, action=Once, help="Board profile (default akita)")
+    parser.add_argument("--mac-auto-link-local", action="store_true",
+                        help="Use the selected macOS interface's existing IPv4 link-local address")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--load-root", action=Once, metavar="IFACE",
                            help="Send the pinned root to an already running USB loader")
@@ -227,16 +273,18 @@ def main(argv=None):
                            help="Prompt for a new temporary PIN and start Phosh on a running Akita RAM lab")
     args = parser.parse_args(argv)
     device = args.device or "akita"
+    iface = args.load_root or args.report or args.start_seat
+    if args.mac_auto_link_local and (sys.platform != "darwin" or not iface):
+        parser.error("--mac-auto-link-local requires macOS and an operation with an explicit interface")
     if args.start_seat and device != "akita":
         parser.error("--start-seat is supported only on Akita")
     os.umask(0o077)
     try:
         info = verify_board(args.board, device=device)
         print(f"Verified local inputs for {info['release']} ({info['root_size']} bytes of SquashFS).")
-        iface = args.load_root or args.report or args.start_seat
         if iface:
             transfer(args.board.resolve(strict=True), info, iface, bool(args.load_root),
-                     start_seat=bool(args.start_seat), device=device)
+                     start_seat=bool(args.start_seat), device=device, mac_auto_link_local=args.mac_auto_link_local)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Stopped. {exc}") from exc
 

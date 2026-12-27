@@ -8,6 +8,10 @@ Any missing or different profile value is blocked as unsupported or drifted.
 The default workflow is fixture-only. It does not look for or invoke adb unless
 both explicit live-read flags are supplied.
 
+The [offline Fastboot check](SLOTS.md) covers the current slot, both
+bootability flags and the target partition capacities. A slot marked
+unbootable cannot serve as the fallback even when its success bit is set.
+
 ## Fixture tests
 
 From this directory:
