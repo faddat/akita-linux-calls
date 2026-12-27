@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Invoked by systemd only after the early userspace verified this root.
+set -euo pipefail
+read -r platform iface addr </run/akita/transport
+case "$platform $iface $addr" in
+  'virt eth0 10.0.2.15')
+    # This point-to-point LAN exists between virtual guests only.
+    for param in $(cat /proc/cmdline); do
+      case "$param" in
+        akita.peer=1|akita.peer=2)
+          id=${param#*=}
+          [[ $(cat /sys/class/net/eth1/address) = "52:54:00:aa:77:0$id" ]]
+          ip link set eth1 up
+          ip address replace "10.77.0.$id/24" dev eth1
+          ;;
+      esac
+    done
+    ;;
+  'akita usb0 169.254.42.1') ;;
+  *) exit 1 ;;
+esac
+ip -4 -o address show dev "$iface" | grep -Fq " $addr/"
+test -s /run/akita/authorized_keys
+test -s /run/akita/host
+echo "akita-lab: AKITA_MANJARO $platform $(uname -r)" >/dev/console
+exec /usr/bin/sshd -D -e -f /dev/null -h /run/akita/host -p 2223 \
+    -o "ListenAddress=$addr" -o AuthorizedKeysFile=/run/akita/authorized_keys \
+    -o AuthenticationMethods=publickey -o PasswordAuthentication=no \
+    -o KbdInteractiveAuthentication=no -o UsePAM=yes -o AllowUsers=root \
+    -o PermitRootLogin=prohibit-password -o PermitEmptyPasswords=no \
+    -o "Subsystem=sftp internal-sftp" -o DisableForwarding=yes -o PermitUserEnvironment=no -o UseDNS=no

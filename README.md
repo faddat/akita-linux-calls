@@ -1,8 +1,34 @@
-# Pixel 8a native Linux calling
+# Akita Calls · Manjaro ARM for the Pixel 8a
 
-This project maps the Samsung S5300 modem, internal microphone and call audio on the Google Pixel 8a (`akita`, Tensor G3) to experimental Linux device trees. The goal is to place and receive cellular calls from native Manjaro Linux.
+**Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** The guests boot straight into Linux with systemd and Phosh. A GTK dialer controls Baresip, and two ALSA loopback cards carry different synthetic voices over a private SIP/RTP network.
 
-**Offline prototype.** The device trees compile with the new hardware disabled. No kernel has been booted with this configuration. SIM registration, microphone capture, playback and calls remain untested. Do not flash these files or rely on them for emergency communication.
+[Run the two-guest lab](native/) · [Read the call tests](voip/) · [Review the boot limits](boot/) · [Check recovery constraints](recovery/)
+
+<p>
+  <img src="docs/screens/ready.png" width="29%" alt="Manjaro guest one ready to call Bob">
+  <img src="docs/screens/incoming.png" width="29%" alt="Incoming call from Alice with Answer and Decline controls">
+  <img src="docs/screens/connected.png" width="29%" alt="Connected call with timer and End call button">
+</p>
+
+These are real screenshots from the virtual lab. Alice and Bob are test extensions. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
+
+## What works
+
+| Area | Verified | Still open |
+| --- | --- | --- |
+| [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot and sustain a session on the physical 8a. |
+| [Voice over IP](voip/) | A call, return call and decline via the actual GTK controls. Both synthetic voices reached the opposite guest. Separate Debian tests exercised an authenticated private registrar and simulated loss and delay. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
+| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. Offline tests unpack five v4 components and separately round-trip temporary copies through AOSP AVB with a disposable test key. | Bootloader acceptance, a verified recovery path and hardware tests. A RAM root does not imply write-free boot. |
+| [Display](display/) and [Wi-Fi](wifi/) | Compiled the AK3B driver objects in a separate check. Matched the baseline BCM4383 config, device tree and locally extracted firmware inventory. | On-device display, touch, radio and Wi-Fi association with this build. |
+| [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics. Built an isolated [kernel compile check](kernel/) with disabled board candidates. Tested modem userspace with simulated traffic. | Audio-processor bring-up, routing, amplifier protection, modem PCIe support, SIM registration, data, IMS and VoLTE. |
+
+The default [lab kernel](native/ram.config) leaves the internal UFS driver and modem stack out. The experimental peripheral work is compiled separately. The lab uses QEMU's virtual hardware. Stock Android having LTE would establish nothing about LTE on this Linux build.
+
+## Reproduce the checks
+
+Use the [native lab instructions](native/) to build the kernel and root, start both guests and test speech in each direction. The default lab requires no phone, credentials, carrier plan or proprietary Pixel files. Keep generated keys, firmware, device images, logs and audio local.
+
+The commands below cover the **separate offline device-tree study**. After building its fixtures, run `./run-tests.sh` for all host suites. The tests exercise synthetic data and optional local factory fixtures. They never place a call or contact a phone.
 
 ## Findings for akita MP1.0
 
@@ -16,7 +42,7 @@ The comparison uses the four base trees in the local Google factory image CP4A.2
 
 The low-level modem and separate CPIF paths cannot both own the same pins. Both are disabled. The stock shared voice region VSS_AOC has no counterpart in the draft. The [modem control source](https://github.com/Somnius/linux-omarchy-mobile/blob/058a439b372f93b3118b078fb8fb6d83588b8ae5/drivers/soc/google/cpif/modem_ctrl_s5100.c#L880-L924) has conditional handling for AoC voice. The actual kernel configuration, firmware and driver ownership of the region still need verification. The role of this region in call setup is still open.
 
-## Build and test
+## Build and test the offline study
 
 Install Python 3.10+, Clang and the Device Tree Compiler tools (`dtc`, `fdtoverlay`, `fdtput`). Run these commands from the repository root. The first command downloads pinned Linux source files to the ignored `upstream/` directory. No phone is needed.
 
@@ -66,4 +92,4 @@ For remote hiking, cellular coverage can disappear even with fully working firmw
 
 ## License and upstream work
 
-The code and device-tree adaptations are licensed under [GPL-2.0-only](LICENSE). The binding patch retains the [upstream schema’s dual licensing](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/Documentation/devicetree/bindings/sound/google,gs201-aoc-sound.yaml). The upstream sources fetched locally keep their own notices. This is an independent project. See also [Omamobile’s Pixel 8a status](https://omamobile.org/devices/akita/) and the [Zuma audio work](https://github.com/omamobile/linux-omamobile/pull/313).
+Unless a file carries its own license notice, the code and device-tree adaptations are licensed under [GPL-2.0-only](LICENSE). The binding patch retains the [upstream schema’s dual licensing](https://github.com/Somnius/linux-omarchy-mobile/blob/ed41cf3c896aed3b8a1cc0d202b944318d56d02f/Documentation/devicetree/bindings/sound/google,gs201-aoc-sound.yaml). The upstream sources fetched locally keep their own notices. This is an independent project. See also [Omamobile’s Pixel 8a status](https://omamobile.org/devices/akita/) and the [Zuma audio work](https://github.com/omamobile/linux-omamobile/pull/313).

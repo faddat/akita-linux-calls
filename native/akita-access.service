@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Private RAM lab key-only login
+After=local-fs.target systemd-udevd.service
+ConditionPathExists=/run/akita/transport
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/akita/akita-access
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

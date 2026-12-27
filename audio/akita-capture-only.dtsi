@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Compile-only Akita AoC internal-microphone candidate.
+ * No amplifier or playback link is described. Both nodes remain disabled.
+ * AoC board IDs and DAI route are source-derived candidates, not hardware
+ * validated. Do not enable without matching stock firmware and probe review.
+ */
+#include <dt-bindings/sound/google,aoc.h>
+
+&aoc {
+	google,board-id = <0x40402>;
+	google,board-rev = <0x10000>;
+	sensor-1v8-supply = <&sensor_1v8>;
+	sensor-3v3-supply = <&sensor_3v3>;
+	status = "disabled";
+};
+
+&acpm_ipc {
+	pmic-2 {
+		compatible = "samsung,s2mpg15-pmic";
+		status = "disabled";
+		regulators {
+			sensor_3v3: ldo5s {
+				regulator-name = "sensor-3v3";
+				regulator-min-microvolt = <2500000>;
+				regulator-max-microvolt = <3300000>;
+			};
+			sensor_1v8: ldo7s {
+				regulator-name = "sensor-1v8";
+				regulator-min-microvolt = <1600000>;
+				regulator-max-microvolt = <1950000>;
+			};
+		};
+	};
+};
+
+/ {
+	sound-aoc-capture {
+		compatible = "google,akita-aoc-sound", "google,zuma-aoc-sound";
+		model = "google,akita-aoc-capture-snd-card";
+		status = "disabled";
+
+		fe-ep1-tx-dai-link {
+			link-name = "EP1 capture";
+			cpu {
+				sound-dai = <&aoc AOC_PORT_EP1_CAPTURE>;
+			};
+		};
+
+		be-internal-mic-tx-dai-link {
+			link-name = "INTERNAL_MIC_TX Capture";
+			cpu {
+				sound-dai = <&aoc AOC_PORT_INTERNAL_MIC_TX>;
+			};
+		};
+	};
+};

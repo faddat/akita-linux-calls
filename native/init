@@ -1,0 +1,97 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# This init never mounts internal storage or touches the Android slot flags.
+export PATH=/bin:/sbin
+/bin/busybox --install -s /bin
+umask 077
+say() { echo "akita-lab: $*"; }
+stop() {
+  say "STOP: $*"
+  # No interactive shell or boot loop on failure. No slot change or reboot.
+  while :; do sleep 600; done
+}
+set -eu
+trap 'stop "init exited before switch_root"' EXIT
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755,nosuid,nodev,size=2048M tmpfs /run
+mkdir -m 700 /run/akita
+[ "$(uname -r)" = "$(cat /etc/kernel.release)" ] || stop 'unexpected kernel'
+compat=/proc/device-tree/compatible
+matches() { tr '\000' '\n' < "$compat" | grep -Fxq "$1"; }
+for d in /sys/block/*; do
+  case "${d##*/}" in
+    ram*|loop*|zram*|'*') ;;
+    mtdblock0)
+      # QEMU virt always advertises a synthetic, in-memory NOR bank.
+      matches linux,dummy-virt && grep -qw 'akita.lab=virt' /proc/cmdline \
+        && [ "$(cat /sys/class/mtd/mtd0/name)" = 0.flash ] || stop 'unexpected MTD'
+      blockdev --setro /dev/mtdblock0
+      ;;
+    *) stop "storage visible: ${d##*/}" ;;
+  esac
+done
+ip link set lo up
+if matches google,zuma-akita; then
+  target=akita
+  ipaddr=169.254.42.1
+  prefix=16
+  iface=usb0
+  mount -t configfs configfs /sys/kernel/config
+  g=/sys/kernel/config/usb_gadget/akita
+  mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409"
+  echo 0x1d6b > "$g/idVendor"
+  echo 0x0104 > "$g/idProduct"
+  echo 'Linux' > "$g/strings/0x409/manufacturer"
+  echo 'Akita RAM lab' > "$g/strings/0x409/product"
+  echo 'CDC NCM' > "$g/configs/c.1/strings/0x409/configuration"
+  mkdir "$g/functions/ncm.usb0"
+  ln -s "$g/functions/ncm.usb0" "$g/configs/c.1/"
+  for i in $(seq 1 30); do
+    set -- /sys/class/udc/*
+    [ -e "$1" ] && break
+    sleep 1
+  done
+  [ "$#" -eq 1 ] && [ -e "$1" ] || stop 'expected one USB device controller'
+  echo "${1##*/}" > "$g/UDC"
+elif matches linux,dummy-virt && grep -qw 'akita.lab=virt' /proc/cmdline; then
+  target=virt
+  ipaddr=10.0.2.15
+  prefix=24
+  iface=eth0
+else
+  stop 'unrecognized machine or missing lab flag'
+fi
+ip link set "$iface" up
+ip addr add "$ipaddr/$prefix" dev "$iface"
+echo "$target $iface $ipaddr" >/run/akita/transport
+cp /etc/host /run/akita/host
+cp /root/.ssh/authorized_keys /run/akita/authorized_keys
+# Only an authenticated upload is permitted. No shell, forwarding, DHCP or gateway.
+/sbin/dropbear -F -E -m -s -j -k -l "$iface" -p "$ipaddr:2222" -W 1048576 \
+  -K 10 -I 320 -c /bin/receive -P /run/receiver.pid -r /etc/host.dropbear &
+server=$!
+say "AKITA_WAITING $target $ipaddr"
+while [ ! -f /run/akita/ready ]; do
+  kill -0 "$server" || stop 'receiver exited'
+  sleep 1
+done
+# Allow the SSH client to receive the success response before changing root.
+sleep 1
+kill "$server"
+wait "$server" || :
+say 'AKITA_LOADING verified root'
+mkdir -p /run/akita/lower /run/akita/upper /run/akita/work
+chmod 0755 /run/akita/upper
+mount -t squashfs -o loop,ro,nodev /run/akita/root.sqfs /run/akita/lower
+mount -t overlay -o lowerdir=/run/akita/lower,upperdir=/run/akita/upper,workdir=/run/akita/work overlay /newroot
+[ -x /newroot/usr/lib/systemd/systemd ] || stop 'no systemd'
+for d in sys proc dev run; do
+  mount -o move "/$d" "/newroot/$d"
+done
+umask 022
+exec switch_root /newroot /usr/lib/systemd/systemd

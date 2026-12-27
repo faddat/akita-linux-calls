@@ -1,0 +1,39 @@
+{
+  "omamobile_revision": "a82ee83a248784fe6cb8bd1c4b726eae1473d6e9",
+  "aosp_sources": {
+    "mkbootimg": "platform/system/tools/mkbootimg at 4a27dd13adf9846e12d585d6fe99a375ebb58396",
+    "mkdtboimg": "platform/system/libufdt at 70c20864187df19f3e7d358ca8436f77d61a3f39"
+  },
+  "files": [
+    {
+      "path": "system/tools/mkbootimg/mkbootimg.py",
+      "url": "https://android.googlesource.com/platform/system/tools/mkbootimg/+/4a27dd13adf9846e12d585d6fe99a375ebb58396/mkbootimg.py?format=TEXT",
+      "sha256": "37d84b3d162e0bc62e36c1f4e1c63c85ea0caa9f29be023eb2f8efe006ad948c",
+      "encoding": "base64"
+    },
+    {
+      "path": "system/tools/mkbootimg/gki/generate_gki_certificate.py",
+      "url": "https://android.googlesource.com/platform/system/tools/mkbootimg/+/4a27dd13adf9846e12d585d6fe99a375ebb58396/gki/generate_gki_certificate.py?format=TEXT",
+      "sha256": "1bb1feec68a13da18d581aa2c631798f86f6bc10b55d587b2dd31446a0f8a203",
+      "encoding": "base64"
+    },
+    {
+      "path": "system/tools/mkbootimg/unpack_bootimg.py",
+      "url": "https://android.googlesource.com/platform/system/tools/mkbootimg/+/4a27dd13adf9846e12d585d6fe99a375ebb58396/unpack_bootimg.py?format=TEXT",
+      "sha256": "06b54dd9a07c5281778e29e234e76f6e3faee8bf0c904a5ef88fdee30eeed12e",
+      "encoding": "base64"
+    },
+    {
+      "path": "system/libufdt/utils/src/mkdtboimg.py",
+      "url": "https://android.googlesource.com/platform/system/libufdt/+/70c20864187df19f3e7d358ca8436f77d61a3f39/utils/src/mkdtboimg.py?format=TEXT",
+      "sha256": "81656c0e344ad2c9e7bdc6775015b38dec2bc2965d482e903fdb4dbd293110a6",
+      "encoding": "base64"
+    },
+    {
+      "path": "system/external/avb/avbtool.py",
+      "url": "https://android.googlesource.com/platform/external/avb/+/ba2dec4b035b0a3b61c5f8f8a74d86bcd450b1ee/avbtool.py?format=TEXT",
+      "sha256": "1aa6f2b462aa67aa3fdf488bee83ab517de8ad9d8228c7b45c35267ab2cf6781",
+      "encoding": "base64"
+    }
+  ]
+}

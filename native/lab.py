@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Boot two independent diskless AArch64 guests on an isolated point-to-point LAN."""
+import argparse
+import concurrent.futures
+import os
+from pathlib import Path
+import platform
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+NAMES = ("one", "two")
+MARKER = b"akita-lab: AKITA_WAITING virt 10.0.2.15"
+
+
+def require_private(folder):
+    if folder.stat().st_uid != os.getuid() or folder.stat().st_mode & 0o077:
+        raise ValueError(f"Expected own mode-0700 working directory: {folder}")
+    if any(ch in str(folder) for ch in '\n"\\%'):
+        raise ValueError("Unsafe SSH config path")
+    for name in ("Image", "root.sqfs", "client",
+                 *(f"{n}/{f}" for n in NAMES for f in ("host.pub", "initramfs.cpio.lz4"))):
+        p = folder / name
+        if not p.is_file() or p.is_symlink() or not p.stat().st_size:
+            raise ValueError(f"Missing regular lab input: {name}")
+    if stat.S_IMODE((folder / "client").stat().st_mode) & 0o077:
+        raise ValueError("The client key must be private")
+
+
+def ssh_config(folder):
+    known, config = [], []
+    for i, name in enumerate(NAMES, 1):
+        key = (folder / name / "host.pub").read_text().split()
+        if len(key) < 2 or key[0] != "ssh-ed25519":
+            raise ValueError("Expected the public key from build-initramfs.sh")
+        known.append(f"akita-{name} {key[0]} {key[1]}\n")
+        for receiver in (False, True):
+            port = 26250 + i * 2 - int(receiver)
+            alias = f"akita-{name}" + ("-load" if receiver else "")
+            config.append(f"Host {alias}\n  Port {port}\n  HostKeyAlias akita-{name}\n")
+    if known[0].split()[2] == known[1].split()[2]:
+        raise ValueError("Use separate per-machine host keys")
+    config.append(f"""Host akita-*
+  HostName 127.0.0.1
+  User root
+  IdentityFile "{folder}/client"
+  IdentitiesOnly yes
+  IdentityAgent none
+  BatchMode yes
+  ConnectTimeout 5
+  ConnectionAttempts 1
+  UserKnownHostsFile "{folder}/known_hosts"
+  GlobalKnownHostsFile /dev/null
+  StrictHostKeyChecking yes
+  CheckHostIP no
+  ClearAllForwardings yes
+  LogLevel ERROR
+""")
+    (folder / "known_hosts").write_text("".join(known))
+    (folder / "ssh_config").write_text("".join(config))
+
+
+def command(i, accel, portrait=False, windows=False):
+    name = NAMES[i-1]
+    cpu = "max" if accel == "tcg" else "host"
+    server = "on" if i == 1 else "off"
+    base = 26250 + 2*i
+    display = ("cocoa" if sys.platform == "darwin" else "gtk") if windows else "none"
+    panel = "1080,yres=2400" if portrait else "720,yres=1600"
+    panel_arg = " akita.panel=portrait" if portrait else ""
+    # No host bridges, tap devices, disks, USB passthrough, microphones or sound output.
+    return [
+        "qemu-system-aarch64", "-machine", f"virt,accel={accel}", "-cpu", cpu,
+        "-smp", "2", "-m", "4G", "-name", f"akita-{name}", "-nodefaults", "-no-reboot",
+        "-display", display, "-serial", f"file:{name}/console.log", "-monitor", "none",
+        "-qmp", f"unix:{name}/qmp.sock,server=on,wait=off",
+        "-kernel", "Image", "-initrd", f"{name}/initramfs.cpio.lz4",
+        "-append", f"console=ttyAMA0 rdinit=/init akita.lab=virt akita.peer={i} net.ifnames=0 panic=0{panel_arg}",
+        "-netdev", "user,id=ctl,restrict=on,ipv6=off,"
+        f"hostfwd=tcp:127.0.0.1:{base-1}-:2222,hostfwd=tcp:127.0.0.1:{base}-:2223",
+        "-device", f"virtio-net-pci,netdev=ctl,mac=52:54:00:ab:22:0{i},addr=01",
+        "-netdev", f"stream,id=lan,addr.type=unix,addr.path=calls.sock,server={server}",
+        "-device", f"virtio-net-pci,netdev=lan,mac=52:54:00:aa:77:0{i},addr=02",
+        "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
+        "-device", f"virtio-gpu-pci,xres={panel}", "-device", "qemu-xhci",
+        "-device", "usb-tablet", "-device", "usb-kbd",
+    ]
+
+
+def wait_until(check, procs, limit, what):
+    end = time.monotonic() + limit
+    while not check():
+        if any(p.poll() is not None for p in procs):
+            raise RuntimeError(f"QEMU stopped during {what}. See the per-guest logs.")
+        if time.monotonic() > end:
+            raise TimeoutError(f"Timed out waiting for {what}. See the per-guest logs.")
+        time.sleep(0.25)
+
+
+def ssh(name, args, **opts):
+    return subprocess.run(["ssh", "-F", "ssh_config", f"akita-{name}", *args],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, **opts)
+
+
+def load(name, procs, limit):
+    log = Path(name, "console.log")
+    wait_until(lambda: log.exists() and MARKER in log.read_bytes(), procs, limit, name + " loader")
+    loader = name + "-load"
+    # A wrong command and a truncated root must be rejected before boot can proceed.
+    probe = ssh(loader, ["uname"], input=b"", timeout=12)
+    if probe.returncode != 64:
+        raise RuntimeError(f"{name} loader command restriction failed ({probe.returncode}): {probe.stderr!r}")
+    probe = ssh(loader, ["load-root"], input=b"invalid", timeout=12)
+    if probe.returncode != 65 or b"wrong length" not in probe.stderr:
+        raise RuntimeError(f"{name} loader accepted bad input or failed: {probe.stderr!r}")
+    print(f"{name}: guest loader rejected both probes, transferring squashfs", flush=True)
+    with open("root.sqfs", "rb") as root:
+        upload = ssh(loader, ["load-root"], stdin=root, timeout=320)
+    if upload.returncode or b"AKITA_ROOT_VERIFIED" not in upload.stdout:
+        raise RuntimeError(f"{name} root transfer failed: {upload.stderr!r}")
+    print(f"{name}: root verified in guest RAM", flush=True)
+    wait_until(lambda: b"AKITA_MANJARO virt" in log.read_bytes(), procs, limit, name + " systemd")
+    check = ('set -e; grep -Eq \'^ID="?manjaro-arm"?$\' /etc/os-release; '
+             'test "$(cat /proc/1/comm)" = systemd; test "$(uname -m)" = aarch64; '
+             'test "$(findmnt -no FSTYPE /)" = overlay; test -z "$(ip route show default)"; '
+             'test -z "$(ip -6 route show default)"; test ! -e /dev/sda; test ! -e /dev/vda; '
+             'test "$(findmnt -no FSTYPE /run/akita/lower)" = squashfs; '
+             'ip -o -4 addr show dev eth1; uname -r; pacman -Q baresip phosh alsa-utils')
+    def ready():
+        response = ssh(name, [check], timeout=12)
+        Path(name, "check.log").write_bytes(response.stdout + response.stderr)
+        return response.returncode == 0
+    wait_until(ready, procs, limit, name + " private SSH and Manjaro checks")
+    print(f"{name}: verified Manjaro on overlay with no default route", flush=True)
+
+
+def mobile(name):
+    peer = NAMES.index(name) + 1
+    result = ssh(name, [f"/usr/local/bin/akita-lab-ui {peer}"], timeout=70)
+    if result.returncode:
+        raise RuntimeError(f"Mobile session failed on {name}: {result.stderr!r}")
+    print(f"Started Phosh and the lab dialer on {name}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--accel", choices=("hvf", "kvm", "tcg"), default=(
+        "hvf" if sys.platform == "darwin" and platform.machine() == "arm64" else
+        "kvm" if platform.machine() == "aarch64" and Path("/dev/kvm").exists() else "tcg"))
+    parser.add_argument("--mobile", action="store_true", help="Start Phosh and the two lab dialers")
+    parser.add_argument("--portrait", action="store_true", help="Use a 1080 x 2400 virtual panel at 3x")
+    parser.add_argument("--windows", action="store_true", help="Show the two QEMU displays")
+    args = parser.parse_args()
+    os.umask(0o077)
+    folder = args.folder.resolve(strict=True)
+    require_private(folder)
+    os.chdir(folder)
+    if any(Path(p).exists() for p in ("calls.sock", "one/qmp.sock", "two/qmp.sock")):
+        raise SystemExit("Socket already present. Use a fresh working directory.")
+    ssh_config(folder)
+    procs = []
+    def terminate(_signum, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        for i, name in enumerate(NAMES, 1):
+            Path(name, "console.log").write_bytes(b"")
+            with open(f"{name}/qemu.log", "wb") as err:
+                procs.append(subprocess.Popen(command(i, args.accel, args.portrait, args.windows), stdin=subprocess.DEVNULL,
+                                              stdout=err, stderr=subprocess.STDOUT))
+            if i == 1:
+                wait_until(Path("calls.sock").is_socket, procs, 15, "private virtual LAN")
+        limit = 240 if args.accel == "tcg" else 75
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(load, n, procs, limit) for n in NAMES]
+            for job in jobs:
+                job.result()
+            if args.mobile:
+                list(pool.map(mobile, NAMES))
+        print(f"Ready. Use ssh -F '{folder}/ssh_config' akita-one or akita-two.", flush=True)
+        print("Power off both guests with systemctl poweroff or press Ctrl+C here.", flush=True)
+        for p in procs:
+            p.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+        for p in procs:
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+
+if __name__ == "__main__":
+    main()

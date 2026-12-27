@@ -1,0 +1,135 @@
+# Boot two Manjaro ARM phones in QEMU
+
+This is a diskless integration test for the Pixel 8a Linux port. Two independent
+AArch64 machines run the same Omamobile-derived Linux kernel, a Manjaro ARM
+root, systemd, Phosh and the [GTK dialer](../dialer/). The guests use QEMU
+virt hardware. QEMU supplies the device tree, display, USB tablet and Ethernet.
+Each guest has a separate ALSA loopback card. The two clients exchange real
+SIP and RTP packets across a private Unix socket.
+
+**There is no Android userspace in these guests.** They cannot access a phone,
+host microphone, SIM, public network or emergency services. Changes to their
+root filesystems disappear when powered off. Keep all lab files private.
+The root image uses a dated [ARM package repository](../rootfs/). Do not
+bridge this lab to an untrusted network.
+
+## Build once in an ARM64 Linux VM
+
+Use a dedicated disposable Debian 13 ARM64 VM, preferably 8 cores, 12 GiB RAM
+and at least 25 GiB free. The build downloads source and packages, executes
+upstream build scripts and provisions a chroot as root. Use a normal user with
+sudo inside the VM. Do not run the build on a phone. The verified builder used
+LLVM 19, a static BusyBox, Dropbear and GNU tools.
+
+```sh
+sudo apt-get update
+sudo apt-get install git ca-certificates curl file build-essential bc bison flex \
+  clang llvm lld libelf-dev libssl-dev libcap2-bin python3 kmod device-tree-compiler \
+  busybox-static dropbear-bin openssh-client gzip lz4 zstd cpio rsync squashfs-tools \
+  util-linux xz-utils
+git clone https://github.com/faddat/akita-linux-calls.git
+repo=$(realpath akita-linux-calls)
+umask 077
+mkdir work
+cd work
+mkdir kernel
+(cd kernel && "$repo/native/fetch-kernel.sh")
+JOBS=4 "$repo/native/build-kernel.sh" "$PWD/kernel"
+sudo "$repo/rootfs/rebuild-manjaro-arm-rootfs.sh" "$PWD/manjaro" --stage all --mirror mirrorservice
+JOBS=3 "$repo/native/assemble-lab.sh" "$PWD/manjaro" "$PWD/kernel" "$PWD/private"
+(cd private/lab && sha256sum -c SHA256SUMS)
+```
+
+The [kernel fetcher](fetch-kernel.sh) pins the tarball and two config fragments.
+The [rootfs recipe](../rootfs/) pins the base image and uses pacman's package
+signature checks. Mirror contents may change. Package versions, generated keys,
+build timestamps and filesystem ordering can change the image hashes between
+runs. This is a build recipe, not a promise of byte-identical releases.
+
+The builder creates `private/lab/` with the kernel, root filesystem, two small
+initramfs archives, distinct host identities and a local SSH client key. Only
+this directory is needed to run the guests. Transfer it privately to the
+QEMU host and preserve permissions, including mode 0700 on the directory
+and 0600 on `client`. Never upload these keys, generated archives or images.
+The normal lab needs no factory image or Pixel firmware.
+
+## Run on the Mac or another QEMU host
+
+Run from a checkout on the host. Set `lab` to the absolute path of the private
+lab directory. You need Python 3.10+, OpenSSH and recent
+`qemu-system-aarch64` with the virt machine, user networking, stream sockets,
+virtio GPU, USB tablet and PNG support. The verified host used QEMU 11.1 with
+Apple Silicon HVF. The guests use 4 GiB each. ARM64 KVM and software CPU
+emulation are selectable but unverified.
+
+```sh
+lab=/absolute/private/lab
+(cd "$lab" && shasum -a 256 -c SHA256SUMS)
+python3 native/lab.py "$lab" --mobile --windows
+```
+
+Wait for both dialers. Press **Call Bob** on the first guest, **Answer** on
+the other, then **End call**. You can reverse the direction or decline.
+The audio devices are virtual, so use the speech test below to check what
+crossed the network. The windows option requires Cocoa on macOS or GTK on
+Linux. For a headless full-size panel, start with `--mobile --portrait`
+instead. Control-C in the launcher ends both VMs. Keep the terminal open
+during the test.
+
+Each guest has an isolated management link with two SSH ports bound to host
+loopback (26251 through 26254). The early Dropbear service allows only a
+size- and digest-checked root upload. The launcher first probes a forbidden
+command and a truncated file, then transfers the correct image. Linux mounts
+the SquashFS read-only under a volatile overlay, starts systemd and exposes
+a key-only root shell with forwarding disabled. The launcher checks the
+kernel, architecture, storage, network routes and packages. For inspection
+in another terminal use `ssh -F "$lab/ssh_config" akita-one` or `akita-two`.
+Use these commands only with your own private lab files.
+
+## Verify two-way speech and call controls
+
+The test taps real GTK buttons through QEMU's virtual tablet. It waits for
+incoming, ringing and connected states, plays different synthetic samples
+through each loopback card, records the far end, checks the hangup and
+verifies that every loopback PCM is closed. No physical input or sound output
+is used. The script refuses non-virtual targets and guests with default routes.
+Use a separate **new** output directory for each run. Keep evidence private.
+
+Install eSpeak NG on the host or generate the samples separately on Linux.
+Run in a second terminal from the repository with the same `lab` value.
+
+```sh
+work=$(mktemp -d)
+python3 -m venv "$work/venv"
+py="$work/venv/bin/python"
+"$py" -m pip install numpy scipy pystoi
+"$py" voip/scripts/make-stimuli.py "$work/stimuli"
+# The generator must print "yes" for the speech test.
+"$py" native/test-ui.py "$lab" "$work/outbound" --stimuli "$work/stimuli"
+"$py" native/test-ui.py "$lab" "$work/return" --caller two --stimuli "$work/stimuli"
+"$py" native/test-ui.py "$lab" "$work/declined" --decline
+```
+
+The [speech check](speech-check.py) looks for each expected dual-tone marker
+and aligns 5.6 seconds of speech with the opposite clean reference. Each
+direction must reach STOI 0.85 and normalized correlation 0.75, exceeding
+absolute local self-correlation by at least 0.5. These are engineering gates
+for two fixed synthetic clips. They cannot measure acoustic echo, a real
+microphone, radio coverage or field reliability. Full-size QMP screenshots
+can interrupt audio timing. The test takes them outside the measured speech
+window. The [network labs](../voip/) cover direct SIP, delay, jitter and loss.
+
+## Relation to a Pixel
+
+The same kernel build also produces `zuma-akita.dtb`. The actual guest
+runs with QEMU's virt tree. Its success does not validate the Pixel tree.
+The kernel omits UFS, modem and selected power drivers. The board branch of
+[init](init) is a proposed USB CDC-NCM loader. It has no demonstrated
+hardware boot. A RAM root does not make the bootloader path write-free.
+
+The [offline packager](../boot/) checks the structure of five Android v4
+components separately. `python3.12 native/test-avb.py PACKAGE_DIR AVBTOOL_PY`
+tests lab-generated components with a temporary key and the pinned AOSP
+tool in a scratch directory. The key and signed results are discarded.
+This proves neither manufacturer trust nor an install path. Review the
+[recovery constraints](../recovery/) before any hardware work.

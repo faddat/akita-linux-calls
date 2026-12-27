@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Empty akita MP1 board overlay, from Omamobile device/akita/akita-m1-overlay.dts.
+ * Copyright and provenance are retained in boot/README.md.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	board_id = <0x40406>;
+	board_rev = <0x10000>;
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ { };
+	};
+};

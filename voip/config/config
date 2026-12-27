@@ -1,0 +1,27 @@
+# Minimal user profile for the Manjaro ARM package. No HTTP, TCP control,
+# MQTT, or DBus service is enabled. Keep the account registration and firewall
+# scoped to a trusted provider/PBX.
+module_path             /usr/lib/baresip/modules
+module                  stdio.so
+module                  uuid.so
+module                  alsa.so
+module                  g711.so
+module                  opus.so
+module_app              account.so
+module_app              contact.so
+module_app              menu.so
+
+# Use the registered provider's contact mapping; restrict incoming SIP to the
+# registered server. For a trusted LAN PBX that requires direct inbound SIP,
+# remove this line and use narrow firewall rules.
+filter_registrar        udp
+audio_player            alsa,default
+audio_source            alsa,default
+audio_alert             alsa,default
+audio_srate             8000-48000
+audio_channels          1-2
+audio_level             yes
+rtcp_enable             yes
+rtcp_mux                no
+
+# Keep any provider credentials in the user's accounts file only.

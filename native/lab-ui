@@ -1,0 +1,84 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Configure only our virtual guests, which contain no user data or physical audio.
+set -euo pipefail
+[[ $EUID == 0 && $# == 1 && $1 =~ ^[12]$ ]]
+peer=$1
+grep -Fxq 'virt eth0 10.0.2.15' /run/akita/transport
+grep -qw 'akita.lab=virt' /proc/cmdline
+grep -qw "akita.peer=$peer" /proc/cmdline
+[[ $(tr -d '\000' </proc/device-tree/compatible) == linux,dummy-virt ]]
+[[ $(cat /sys/class/net/eth1/address) == "52:54:00:aa:77:0$peer" ]]
+[[ -z $(ip route show default) && -z $(ip -6 route show default) ]]
+ip -o -4 addr show dev eth1 | grep -Fq " 10.77.0.$peer/24 "
+modprobe snd-aloop pcm_substreams=2
+test -d /proc/asound/Loopback
+[[ $(grep -c '^[[:space:]]*[0-9].*\[' /proc/asound/cards) == 1 ]]
+# The test rig drives and reads device 1. The app uses the other side of both cables.
+profile=$(mktemp /run/akita/alsa.XXXXXX)
+trap 'unlink "$profile"' EXIT
+cat >"$profile" <<'ALSA'
+pcm.!default {
+  type plug
+  slave.pcm "hw:Loopback,0,0"
+}
+ctl.!default {
+  type hw
+  card Loopback
+}
+ALSA
+install -o handset -g handset -m 0600 "$profile" /home/handset/.asoundrc
+if grep -qw 'akita.panel=portrait' /proc/cmdline; then
+  install -d /etc/phosh
+  printf '[output:Virtual-1]\nmode = 1080x2400\nscale = 3\n' > /etc/phosh/phoc.ini
+else
+  install -d /etc/phosh
+  printf '[output:Virtual-1]\nmode = 720x1600\nscale = 2\n' > /etc/phosh/phoc.ini
+fi
+# This empty virtual test seat has no password and no persistent user home.
+# Use Phosh's own lab startup option, only in this guest's volatile /run.
+drop=/run/systemd/user/sm.puri.Phosh.service.d
+install -d -m 0755 "$drop"
+printf '[Service]\nExecStart=\nExecStart=/usr/lib/phosh/phosh --unlocked\n' >"$drop/akita-lab.conf"
+chmod 0644 "$drop/akita-lab.conf"
+systemctl start phosh.service
+for _ in {1..60}; do
+  [[ -S /run/user/1000/wayland-0 && -S /run/user/1000/bus ]] && break
+  sleep 0.25
+done
+if ! test -S /run/user/1000/wayland-0; then
+  echo "Phosh has no Wayland socket after 15 seconds" >&2
+  exit 1
+fi
+session=$(loginctl show-user handset -p Display --value)
+test -n "$session"
+[[ $(loginctl show-session "$session" -p Name --value) == handset ]]
+gui() {
+  runuser -u handset -- env LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus WAYLAND_DISPLAY=wayland-0 "$@"
+}
+# Keep the synthetic test session visible. This is scoped to the lab user in RAM.
+gui gsettings set org.gnome.desktop.session idle-delay 0
+gui gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled false
+# On this Phosh version ScreenSaver.GetActive indicates display blanking.
+# Wait for the actual shell's systemd readiness notification instead.
+for _ in {1..100}; do
+  gui systemctl --user is-active --quiet sm.puri.Phosh.service && break
+  sleep 0.2
+done
+gui systemctl --user is-active --quiet sm.puri.Phosh.service
+if gui systemctl --user is-active --quiet akita-calls.service; then
+  echo "Lab dialer already running"
+  exit 0
+fi
+gui systemd-run --user --collect --unit=akita-calls --setenv=WAYLAND_DISPLAY=wayland-0 \
+  --setenv=LANG=C.UTF-8 /usr/local/bin/akita-dialer --lab-peer "$peer"
+for _ in {1..60}; do
+  if journalctl -b _SYSTEMD_USER_UNIT=akita-calls.service -o cat --no-pager |
+      grep "^AKITA_STATE $peer " | tail -1 | grep -Fxq "AKITA_STATE $peer idle"; then
+    exit 0
+  fi
+  sleep 0.25
+done
+echo "Dialer did not reach idle" >&2
+exit 1

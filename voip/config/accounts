@@ -1,0 +1,11 @@
+# Add an account here before using a provider. Example only; replace all
+# values. Keep this file private (chmod 600). Never commit credentials.
+#
+# Provider registration:
+# <sip:LOGIN@SIP_DOMAIN>;auth_user=AUTH_LOGIN;auth_pass=SECRET;outbound=sip:PROXY:PORT;regint=300
+#
+# Direct peer-to-peer calls on a trusted LAN (no registrar):
+# <sip:LOCAL_USER@DEVICE_LAN_IP>;regint=0
+#
+# For TLS signaling, use the provider's supported form, for example
+# <sip:LOGIN@SIP_DOMAIN;transport=tls>;auth_user=AUTH_LOGIN;auth_pass=SECRET;outbound=sips:PROXY:5061;regint=300

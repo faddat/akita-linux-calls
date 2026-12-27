@@ -1,0 +1,14 @@
+{
+  "format": "akita-android-preflight-v1",
+  "properties": {
+    "ro.boot.bootloader": "akita-17.0-16433839",
+    "ro.boot.dtbo_idx": "18",
+    "ro.boot.flash.locked": "0",
+    "ro.boot.hardware.revision": "MP1.0",
+    "ro.boot.slot_suffix": "_b",
+    "ro.boot.verifiedbootstate": "orange",
+    "ro.build.id": "CP4A.261205.008.B2",
+    "ro.build.version.security_patch": "2026-12-05",
+    "ro.product.device": "akita"
+  }
+}

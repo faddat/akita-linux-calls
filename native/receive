@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Dropbear forces this one command. The kernel and initramfs are already in RAM.
+set -eu
+umask 077
+cd /run/akita
+[ "${SSH_ORIGINAL_COMMAND:-}" = load-root ] || exit 64
+if [ -e ready ] || ! mkdir receiving; then exit 75; fi
+trap 'rm -f receiving/part; rmdir receiving' EXIT
+read -r size digest < /etc/root.spec
+# Reject an overlong stream too, including a correct image with data appended.
+timeout 300 head -c "$((size+1))" > receiving/part || exit 65
+[ "$(wc -c < receiving/part)" -eq "$size" ] || { echo 'wrong length' >&2; exit 65; }
+printf '%s  receiving/part\n' "$digest" | sha256sum -c - >&2 || exit 65
+mv receiving/part root.sqfs
+echo 'AKITA_ROOT_VERIFIED'
+touch ready

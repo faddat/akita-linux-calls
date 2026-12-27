@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Akita Calls
+Comment=Test SIP audio with a local peer
+Icon=call-start-symbolic
+Exec=/usr/local/bin/akita-dialer
+Terminal=false
+Categories=Network;Telephony;
+StartupNotify=true
