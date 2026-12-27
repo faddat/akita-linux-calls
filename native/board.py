@@ -17,8 +17,8 @@ LOCAL = "169.254.42.2"
 REMOTE = "169.254.42.1"
 ALIAS = "akita-private-board"
 
-# Both SSH servers use the same pinned host identity. The only post-boot
-# command is a fixed read-only check. Do not change services, routes or mixers.
+# Both SSH servers use the same pinned host identity. Upload and report modes
+# perform only the read-only checks below after boot. Starting Phosh is opt-in.
 REPORT = r"""
 set -eu
 test "$(cat /run/akita/transport)" = 'akita usb0 169.254.42.1'
@@ -104,7 +104,9 @@ def ssh_args(hosts: Path, upload: bool) -> list[str]:
             "load-root" if upload else REPORT]
 
 
-def transfer(folder: Path, info: dict, iface: str, upload: bool):
+def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=False):
+    if upload and start_seat:
+        raise ValueError("Verify the RAM boot before requesting a separate session")
     key = info["host_pub"].split()
     if len(key) < 2 or key[0] != "ssh-ed25519" or not re.fullmatch("[A-Za-z0-9+/]+=*", key[1]):
         raise ValueError("Expected a verified Ed25519 host key")
@@ -135,6 +137,15 @@ def transfer(folder: Path, info: dict, iface: str, upload: bool):
         if report.stdout.strip() != ("AKITA_MANJARO " + info["release"]).encode("ascii"):
             raise RuntimeError("Unexpected system or kernel release")
         print("Verified Akita, Manjaro ARM, systemd, volatile root and no visible internal block device.")
+        if start_seat:
+            import seat
+            pin = seat.prompt()
+            require_link(iface)
+            command = ssh_args(hosts, False)
+            command[-1] = seat.AKITA
+            result = subprocess.run(command, input=pin, timeout=100, **kwargs)
+            del pin
+            seat.check_started(result)
 
 
 def main():
@@ -144,13 +155,17 @@ def main():
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--load-root", metavar="IFACE", help="Send the pinned root to an already running USB loader")
     operation.add_argument("--report", metavar="IFACE", help="Check a running lab without a transfer")
+    operation.add_argument("--start-seat", metavar="IFACE",
+                           help="Prompt for a new temporary PIN and start Phosh on a running Akita RAM lab")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         info = verify_board(args.board)
         print(f"Verified local inputs for {info['release']} ({info['root_size']} bytes of SquashFS).")
-        if args.load_root or args.report:
-            transfer(args.board.resolve(strict=True), info, args.load_root or args.report, bool(args.load_root))
+        iface = args.load_root or args.report or args.start_seat
+        if iface:
+            transfer(args.board.resolve(strict=True), info, iface, bool(args.load_root),
+                     start_seat=bool(args.start_seat))
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Stopped. {exc}") from exc
 

@@ -60,6 +60,21 @@ def newc_empty() -> bytes:
     return record + b"\0" * ((-len(record)) % 4)
 
 
+def require_legacy_lz4(path: Path) -> None:
+    # Linux's initramfs LZ4 reader expects the legacy frame, not the newer
+    # LZ4 frame format that the command-line compressor emits by default.
+    with path.open("rb") as stream:
+        if stream.read(4) != bytes.fromhex("02214c18"):
+            raise ValueError(f"{path} must use a legacy LZ4 frame (lz4 -l)")
+
+
+def write_empty_ramdisk(path: Path, lz4: str) -> None:
+    # All ramdisks must use the same encoding when passed as one initrd.
+    with path.open("xb") as out:
+        subprocess.run([lz4, "-l", "-9", "-q", "-c"], input=newc_empty(), stdout=out, check=True)
+    require_legacy_lz4(path)
+
+
 def archive_path(name: str) -> str:
     """Normalize a newc path while rejecting attempts to escape rootfs."""
     parts: list[str] = []
@@ -151,6 +166,7 @@ def check_cpio_newc(path: Path, lz4: str) -> None:
     an executable regular file. An archive containing only /sbin/init is not
     enough because the configured first process is /init.
     """
+    require_legacy_lz4(path)
     entries = cpio_entries(path, lz4)
     current = "/init"
     visited: set[str] = set()
@@ -271,7 +287,7 @@ def tool_version(command: list[str]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", required=True, type=Path, help="arm64 Linux Image or Image.lz4")
-    parser.add_argument("--initramfs", required=True, type=Path, help="LZ4-compressed newc cpio containing /init")
+    parser.add_argument("--initramfs", required=True, type=Path, help="legacy LZ4-compressed newc cpio containing /init")
     parser.add_argument("--dtb", required=True, type=Path, help="akita DTB with the zuma SOC-compatible selector")
     parser.add_argument("--out", required=True, type=Path, help="new output directory; existing paths are refused")
     parser.add_argument("--mkbootimg", required=True, type=Path, help="AOSP mkbootimg.py")
@@ -334,8 +350,8 @@ def main() -> int:
         }
         kernel_raw.unlink()
 
-        empty_cpio = staging / "empty.cpio"
-        empty_cpio.write_bytes(newc_empty())
+        empty_cpio = staging / "empty.cpio.lz4"
+        write_empty_ramdisk(empty_cpio, args.lz4)
         empty_ramdisk = {"size": empty_cpio.stat().st_size, "sha256": sha256(empty_cpio)}
         overlay_dtb = staging / "akita-m1-overlay.dtbo"
         run([args.dtc, "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(overlay_dtb), str(OVERLAY)])
@@ -368,7 +384,7 @@ def main() -> int:
             "avb": "No AVB footer or vbmeta generated. Do not treat this package as installable.",
             "ram_only": False,
             "ram_only_status": "Not established: Android v4 boot.img has no DTB field; akita fastboot-boot handling of custom vendor sidecars is unverified.",
-            "metadata": {"os_version": args.os_version, "os_patch_level": args.os_patch_level, "kernel_compression": "LZ4 legacy frame", "vendor_pagesize": "0x800", "dtbo_board_id": "0x40406", "dtbo_board_rev": "0x10000"},
+            "metadata": {"os_version": args.os_version, "os_patch_level": args.os_patch_level, "kernel_compression": "LZ4 legacy frame", "ramdisk_compression": "LZ4 legacy frame", "vendor_pagesize": "0x800", "dtbo_board_id": "0x40406", "dtbo_board_rev": "0x10000"},
             "inputs": {key: {"filename": path.name, "size": path.stat().st_size, "sha256": sha256(path)} for key, path in inputs.items()},
             "normalized_kernel": normalized_kernel,
             "empty_ramdisk": empty_ramdisk,

@@ -86,3 +86,41 @@ project-specific recovery requirements.
 This tool does not install, flash, erase, switch slots, reboot, or modify
 Android. It cannot certify a safe fallback or the compatibility of an
 experimental kernel.
+
+## Local stock archive check
+
+`check_archive.py` checks one local Akita CP4A.261205.008.B2 ZIP using only
+Python's standard library. It hashes the selected file, inspects ZIP member
+names and small build metadata, and checks member CRCs. It never extracts or
+executes archive members and does not access the network, adb, or fastboot.
+The full CRC pass can take a while on multi-gigabyte archives.
+
+```sh
+python3 check_archive.py /path/to/local-archive.zip
+```
+
+The checker recognizes a full OTA by its payload and metadata members, or a
+factory package by its nested Akita image ZIP, bootloader/radio images, scripts,
+and required partition images. It checks build metadata for `akita`,
+`CP4A.261205.008.B2`, and bootloader `akita-17.0-16433839`. It does not run
+factory scripts. The expected byte sizes currently encoded are 3,154,927,291
+for the full OTA and 3,987,945,099 for the factory package; the factory size
+was also observed on the local archive checked for this task.
+
+The checker compares the local SHA-256 with Google's published Akita checksums
+for this build: full OTA
+`a909b0144e0b771b14c8c1a37ab070a64d0569ec6bc1bc2dd6802901f6182830` and
+factory image
+`004e5f3a726f6f34bda82af28253b55c1ef608423e38d50d556df3731fe0d9da`.
+These rows were verified on Google's [full OTA listing](https://developers.google.cn/android/ota?hl=en)
+and [factory image listing](https://developers.google.cn/android/images?hl=en)
+on 2026-12-27. The checker verifies archive bytes against those digests; it
+does not separately validate Google's OTA signing key.
+
+Google says full OTA packages can restore/update a Pixel without unlocking or
+wiping, while installing a factory image erases device data and Google
+recommends the full OTA as the easier and safer option in most cases. This
+archive check performs neither operation and is not evidence that either slot
+is bootable, that AVB/rollback checks will pass, or that Android fallback is
+ready. See [Google's full OTA listing](https://developers.google.com/android/ota)
+and [factory image listing](https://developers.google.com/android/images).

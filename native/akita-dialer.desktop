@@ -7,3 +7,4 @@ Exec=/usr/local/bin/akita-dialer
 Terminal=false
 Categories=Network;Telephony;
 StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;

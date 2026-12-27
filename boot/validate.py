@@ -218,6 +218,18 @@ def main() -> int:
             if not extracted.is_file() or not record_matches(extracted, expected):
                 errors.append(f"unpacked {label} does not match its manifest input")
 
+        for path in (tmp / "vendor_boot" / "vendor_ramdisk00", initramfs, tmp / "init_boot" / "ramdisk"):
+            try:
+                packager.require_legacy_lz4(path)
+                if path == initramfs:
+                    packager.check_cpio_newc(path, args.lz4)
+                else:
+                    trailer = packager.newc_empty()
+                    if decompressed_digest(path, args.lz4) != (len(trailer), hashlib.sha256(trailer).hexdigest()):
+                        errors.append(f"{path.parent.name} must contain only an empty newc archive")
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                errors.append(f"invalid {path.parent.name} ramdisk: {exc}")
+
         if not boot_kernel.is_file() or not isinstance(normalized, dict):
             errors.append("boot.img kernel or normalized-kernel manifest record is missing")
         else:

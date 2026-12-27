@@ -110,6 +110,10 @@ kernel, architecture, storage, network routes and packages. For inspection
 in another terminal use `ssh -F "$lab/ssh_config" akita-one` or `akita-two`.
 Use these commands only with your own private lab files.
 
+To test the normal phone lock screen and home screen, use the
+[separate PIN session](SEAT.md) on a fresh boot. The automated call lab
+opens directly into the dialer and is confined to the QEMU pair.
+
 ## Verify two-way speech and call controls
 
 The test taps real GTK buttons through QEMU's virtual tablet. It waits for
@@ -157,6 +161,13 @@ runs with QEMU's virt tree. Its success does not validate the Pixel tree.
 The kernel omits UFS, modem and selected power drivers. The board branch of
 [init](init) is a proposed USB CDC-NCM loader. It has no demonstrated
 hardware boot. A RAM root does not make the bootloader path write-free.
+
+The [early USB check](check_early_usb.py) takes a built kernel output
+directory. It checks the selected Akita USB controller, its suppliers and
+built-in networking support before the root is available. The
+[packaged handoff test](HANDOFF.md) boots the extracted kernel and all
+three concatenated ramdisks with an unavailable initial console. It exercises
+both SSH stages over virtual Ethernet. QEMU supplies the device tree.
 
 The [offline packager](../boot/) checks the structure of five Android v4
 components separately. `python3.12 native/test-avb.py PACKAGE_DIR AVBTOOL_PY`

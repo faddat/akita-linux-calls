@@ -84,12 +84,24 @@ python3 boot/build.py \
 using the LZ4 legacy frame expected by this layout. An `Image.lz4` input is
 decompressed and normalized to that same legacy frame, so modern-frame input
 does not get passed through blindly. This matches Omamobile's akita v4 path,
-which applies `lz4 -l -9` to the kernel `Image`. The initramfs must be an
-LZ4-compressed newc cpio archive with `/init` resolving to a nonempty
+which applies `lz4 -l -9` to the kernel `Image`. The initramfs must be a
+legacy LZ4-compressed newc cpio archive (`lz4 -l -9`) with `/init` resolving to a nonempty
 executable regular file. A safe in-root symlink at `/init` is accepted;
 `/sbin/init` alone is not, because the configured first process is `/init`.
-The output path
-must not already exist, and its parent must be private (no group or other
+
+The two empty placeholders in `init_boot` and `vendor_boot` also use
+legacy LZ4. This intentionally differs from the upstream empty raw cpio
+placeholders. [AOSP's handoff requirements](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions#bootloader-support)
+call for consistent compression across concatenated ramdisks. With this
+kernel in QEMU, a synthetic raw/LZ4/raw sequence produced an initramfs
+decode error. The all-LZ4 sequence unpacked cleanly. An empty final archive
+can hide this problem because the earlier payload may still have supplied
+`/init`. QEMU cannot establish how Akita ABL assembles the ramdisks.
+
+See the [static handoff checks](compat/) and the [QEMU test](../native/HANDOFF.md)
+that boots the extracted kernel and concatenated ramdisks with `console=null`.
+
+The output path must not already exist, and its parent must be private (no group or other
 permissions). This keeps generated images out of the publishable source tree
 and protects lab keys that may be present in the initramfs. `--os-version`
 and `--os-patch-level` default to `17.0.0` and `2026-12`; those values match

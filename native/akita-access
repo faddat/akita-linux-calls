@@ -23,7 +23,10 @@ esac
 ip -4 -o address show dev "$iface" | grep -Fq " $addr/"
 test -s /run/akita/authorized_keys
 test -s /run/akita/host
-echo "akita-lab: AKITA_MANJARO $platform $(uname -r)" >/dev/console
+# A serial marker is useful in QEMU. No console is required for SSH.
+if [[ $platform == virt && -c /dev/console ]]; then
+  echo "akita-lab: AKITA_MANJARO $platform $(uname -r)" >/dev/console || :
+fi
 exec /usr/bin/sshd -D -e -f /dev/null -h /run/akita/host -p 2223 \
     -o "ListenAddress=$addr" -o AuthorizedKeysFile=/run/akita/authorized_keys \
     -o AuthenticationMethods=publickey -o PasswordAuthentication=no \

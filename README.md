@@ -1,6 +1,6 @@
 # Akita Calls · Manjaro ARM for the Pixel 8a
 
-**Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** Both guests boot straight into Linux with systemd and Phosh. The GTK dialer uses Baresip to call the other guest directly or through a private SIP server. Two ALSA loopback cards carry different synthetic voices.
+**Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** Both guests boot straight into Linux with systemd and Phosh. A separate [PIN session](native/SEAT.md) opens the normal home screen. The GTK dialer uses Baresip to call the other guest directly or through a private SIP server. Two ALSA loopback cards carry different synthetic voices.
 
 [Run the two-guest lab](native/) · [Try the keypad](native/PBX-BUILD.md) · [Read the call tests](voip/) · [Review the boot limits](boot/) · [Check recovery constraints](recovery/)
 
@@ -22,11 +22,11 @@ The dialer can carry voice over a working IP connection to a reachable SIP peer 
 | --- | --- | --- |
 | [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot and sustain a session on the physical 8a. |
 | [Voice over IP](voip/) | Direct and registered calls, return calls, decline and microphone mute. G.711 and low-data Opus passed two-way speech checks. The [guest lab](native/) also returns an echo. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
-| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. Offline tests unpack five v4 components and separately round-trip temporary copies through AOSP AVB with a disposable test key. | Bootloader acceptance, a verified recovery path and hardware tests. A RAM root does not imply write-free boot. |
+| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. The [extracted kernel and three ramdisks](native/HANDOFF.md) reached Manjaro in QEMU without a console. All five v4 components passed separate layout and temporary AVB test-key checks. | Bootloader acceptance, a verified recovery path and hardware tests. A RAM root does not imply write-free boot. |
 | [Display](display/) and [Wi-Fi](wifi/) | An Android panel label matches the AK3B reference. Checked the experimental display tree against four stock trees. Matched the BCM4383 driver and owner firmware inventory. Tested the [USB receiver](wifi/usb-ncm/) on emulated USB hardware. | Actual panel handoff, touch, USB enumeration and Wi-Fi association with this build. |
 | [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics. Linked a separate [display, audio and modem kernel](kernel/) with audio and modem board candidates disabled. [Modem userspace tests](cellular/OMAMOBILE-BUILD.md) used simulated traffic. | Audio-processor startup, routing, amplifier protection, modem PCIe support, device policies, SIM registration, data, IMS and VoLTE. |
 
-The default [lab kernel](native/ram.config) leaves the internal UFS driver and modem stack out. The experimental peripheral work is compiled separately. The lab uses QEMU's virtual hardware. Stock Android having LTE would establish nothing about LTE on this Linux build.
+The [power review](power/) covers the USB wait, early SoC temperature monitoring and remaining battery and cooling risks. The default [lab kernel](native/ram.config) leaves the internal UFS driver and modem stack out. The experimental peripheral work is compiled separately. The lab uses QEMU's virtual hardware. Stock Android having LTE would establish nothing about LTE on this Linux build.
 
 ## Reproduce the checks
 

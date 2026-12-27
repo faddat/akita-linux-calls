@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 python=${PYTHON:-python3}
 "$python" -m unittest -q test_port
-for suite in audio/tests boot/tests cellular/tests dialer/tests display/tests recovery/tests wifi native/tests; do
+for suite in audio/tests boot/tests cellular/tests dialer/tests display/tests recovery/tests wifi native/tests power; do
   echo "$suite"
   "$python" -m unittest discover -s "$suite" -q
 done

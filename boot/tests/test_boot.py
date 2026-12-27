@@ -36,7 +36,7 @@ def make_cpio(path: Path, entries: list[tuple[str, int, bytes]]) -> None:
     raw += cpio_record("TRAILER!!!", 0)
     source = path.with_suffix(".cpio")
     source.write_bytes(raw)
-    subprocess.run(["lz4", "-q", "-f", str(source), str(path)], check=True)
+    subprocess.run(["lz4", "-l", "-q", "-f", str(source), str(path)], check=True)
     source.unlink()
 
 
@@ -60,6 +60,22 @@ class InitramfsTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_placeholder_is_a_legacy_lz4_frame_with_only_the_newc_trailer(self):
+        path = self.root / "empty.lz4"
+        build.write_empty_ramdisk(path, "lz4")
+        self.assertEqual(path.read_bytes()[:4], bytes.fromhex("02214c18"))
+        self.assertEqual(subprocess.check_output(["lz4", "-dc", str(path)]), build.newc_empty())
+        with self.assertRaises(FileExistsError):
+            build.write_empty_ramdisk(path, "lz4")
+
+    def test_raw_newc_and_modern_lz4_initramfs_are_rejected(self):
+        raw = cpio_record("init", stat.S_IFREG | 0o755, b"executable") + cpio_record("TRAILER!!!", 0)
+        for data in [raw, subprocess.check_output(["lz4", "-q", "-c"], input=raw)]:
+            path = self.root / "rejected.lz4"
+            path.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "legacy LZ4"):
+                build.check_cpio_newc(path, "lz4")
 
     def test_executable_init_file_is_accepted(self):
         archive = self.root / "init.cpio.lz4"

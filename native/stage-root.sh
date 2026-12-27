@@ -69,6 +69,11 @@ printf '[keyfile]\nunmanaged-devices=except:type:wifi\n' >"$r/etc/NetworkManager
 install -d "$r/etc/modprobe.d"
 printf 'blacklist pcie_gs201\nblacklist brcmfmac\nblacklist phy_zuma_pcie\n' >"$r/etc/modprobe.d/akita-lab.conf"
 printf 'blacklist hci_uart\nblacklist btbcm\n' >>"$r/etc/modprobe.d/akita-lab.conf"
+# Preserve Akita's upstream MAX77759 child-driver exclusions. The core
+# and gauge remain eligible. The lab never asks to set charge limits or
+# to take over the Type-C port from the bootloader.
+printf 'blacklist %s\n' max77759_charger tcpci_maxim gpio_max77759 nvmem_max77759 \
+  >"$r/etc/modprobe.d/akita-max77759.conf"
 if [[ $# -ge 3 ]]; then
   python3 -I "$src/firmware.py" "$r" "${@:3}"
 fi
