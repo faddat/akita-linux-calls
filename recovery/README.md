@@ -94,32 +94,40 @@ experimental kernel.
 ## Local stock archive check
 
 `check_archive.py` checks one local Akita CP4A.261205.008.B2 ZIP using only
-Python's standard library. It hashes the selected file, inspects ZIP member
-names and small build metadata, and checks member CRCs. It never extracts or
-executes archive members and does not access the network, adb, or fastboot.
-The full CRC pass can take a while on multi-gigabyte archives.
+Python's standard library. It verifies the complete ZIP size and Google
+SHA-256 before reading any member contents. It checks member names and CRCs
+without extracting or executing files. No network, adb or fastboot is used.
 
 ```sh
 python3 check_archive.py /path/to/local-archive.zip
 ```
 
-The checker recognizes a full OTA by its payload and metadata members, or a
-factory package by its nested Akita image ZIP, bootloader/radio images, scripts,
-and required partition images. It checks build metadata for `akita`,
-`CP4A.261205.008.B2`, and bootloader `akita-17.0-16433839`. It does not run
-factory scripts. The expected byte sizes currently encoded are 3,154,927,291
-for the full OTA and 3,987,945,099 for the factory package; the factory size
-was also observed on the local archive checked for this task.
+| Akita archive | Bytes | Google SHA-256 reviewed on 2026-12-27 |
+| --- | ---: | --- |
+| [Full OTA](https://developers.google.cn/android/ota?hl=en#akita) | 3,154,927,291 | `a909b0144e0b771b14c8c1a37ab070a64d0569ec6bc1bc2dd6802901f6182830` |
+| [Factory](https://developers.google.cn/android/images?hl=en#akita) | 3,987,945,099 | `004e5f3a726f6f34bda82af28253b55c1ef608423e38d50d556df3731fe0d9da` |
 
-The checker compares the local SHA-256 with Google's published Akita checksums
-for this build: full OTA
-`a909b0144e0b771b14c8c1a37ab070a64d0569ec6bc1bc2dd6802901f6182830` and
-factory image
-`004e5f3a726f6f34bda82af28253b55c1ef608423e38d50d556df3731fe0d9da`.
-These rows were verified on Google's [full OTA listing](https://developers.google.cn/android/ota?hl=en)
-and [factory image listing](https://developers.google.cn/android/images?hl=en)
-on 2026-12-27. The checker verifies archive bytes against those digests; it
-does not separately validate Google's OTA signing key.
+The full OTA check requires exact [Android metadata fields](https://android.googlesource.com/platform/build/+/refs/heads/main/tools/releasetools/ota_utils.py#322)
+for `pre-device=akita`, `ota-type=AB`, the complete Android 17 release
+fingerprint, build `CP4A.261205.008.B2`, incremental `16937301` and patch
+level `2026-12-05`. Duplicate or malformed fields, an incremental source
+build requirement, or any `ota-wipe`, `ota-downgrade` or `spl-downgrade`
+field block the check.
+
+The checker reads `payload.bin` once in chunks of at most 1 MiB. Its
+[version 2 header](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/update_metadata.proto#28)
+defines where the manifest ends. The checker compares the exact byte counts
+and Base64 SHA-256 values in [`payload_properties.txt`](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/payload_generator/payload_properties.cc#85).
+`METADATA_SIZE` and `METADATA_HASH` cover the header and manifest up to the
+metadata signatures. `FILE_SIZE` and `FILE_HASH` cover the entire payload,
+including signatures. The December full OTA passed these checks locally.
+The checker confirms the certificate member exists and does not independently
+validate signatures or signing keys.
+
+For the factory package the checker inspects the nested Akita image ZIP,
+bootloader and radio images, platform scripts, required partition names,
+and board and bootloader requirements for `akita` and `akita-17.0-16433839`.
+It never runs the scripts.
 
 Google says full OTA packages can restore/update a Pixel without unlocking or
 wiping, while installing a factory image erases device data and Google

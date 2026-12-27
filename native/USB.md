@@ -38,11 +38,11 @@ The tool never configures networking, boots a phone or installs images.
 The fixed host addresses above remain the default. If macOS has already
 self-assigned a link-local IPv4 address on the isolated USB adapter, add
 `--mac-auto-link-local` to one operation with an explicit interface. For
-example, for an already running Akita lab on the example interface `en17`,
+example, for an already running Akita lab on the example interface `en9`,
 the following requests a read-only report.
 
 ```sh
-python3 native/board.py /private/akita/board --mac-auto-link-local --report en17
+python3 native/board.py /private/akita/board --mac-auto-link-local --report en9
 ```
 
 This option needs no administrator rights and changes no network settings.
@@ -57,8 +57,42 @@ default route on the adapter blocks the operation.
 
 SSH binds to that source and still requires the selected board's pinned host
 key. Each connection rechecks the link, including the report after upload
-and the Akita seat request. A changed source stops the operation. Offline
-fixtures cover this mode. Physical macOS NCM behavior remains unverified.
+and the Akita seat request. A changed source stops the operation.
+
+### Verify the USB gadget and NCM driver
+
+Use both flags below to select the [USB registry and routing table
+checks](mac_ncm.py). Substitute your private board directory and the name
+of the matching USB interface. This mode skips the scoped `route get` query
+and does not open a raw routing socket. It never falls back to the other
+mode on failure.
+
+```sh
+python3 native/board.py /private/akita/board --mac-auto-link-local --mac-usb-ncm --report en9
+```
+
+The helper requires a single matching RAM lab USB gadget. Its product name
+must match the board profile. The one Ethernet interface below
+`AppleUSBNCMData` must have the selected name in both the registry tree
+and its BSD name property. The link must be active, up and running.
+
+The direct /16 route must use the adapter's interface index. An unscoped
+/16 on the primary interface is permitted only alongside a scoped USB
+route. If a host route for the peer exists, it must be unique and direct
+on that same USB interface. A bound UDP socket checks the local endpoint
+without sending a datagram. The requested SSH operation still authenticates
+the peer against the private board's pinned key. USB descriptors alone
+cannot authenticate a handset.
+
+The read-only `--report` operation with both flags passed on a physical
+Pixel 8a running the RAM lab with a macOS host. That run did not exercise
+`--load-root` or `--start-seat` through this public option.
+
+Run the synthetic checks without contacting a handset or reading live routes.
+
+```sh
+python3 -B -m unittest discover -s native/tests -p test_mac_ncm.py
+```
 
 ## Operations
 

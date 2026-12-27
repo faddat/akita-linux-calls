@@ -125,18 +125,20 @@ def linux_link(iface: str, addrs: list, routes: list, defaults: list, driver: st
             and route.get("type", "unicast") == "unicast" and not route.get("gateway") and not route.get("via"))
 
 
-def require_link(iface: str, device="akita", *, mac_auto_link_local=False) -> str:
+def require_link(iface: str, device="akita", *, mac_auto_link_local=False, mac_usb_ncm=False) -> str:
     """Return the checked source on the selected direct link. Never configure it."""
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,14}", iface):
         raise ValueError("Invalid interface name")
     if mac_auto_link_local and sys.platform != "darwin":
         raise ValueError("--mac-auto-link-local requires macOS")
+    if mac_usb_ncm and not mac_auto_link_local:
+        raise ValueError("--mac-usb-ncm requires --mac-auto-link-local")
     profile = PROFILES[device]
     source = profile.local
     # All loaders use the same /16. Reject a second link-local address even
     # when the current route would happen to choose the requested interface.
     if sys.platform == "darwin":
-        configs = output("ifconfig", "-a")
+        configs = output("/sbin/ifconfig" if mac_usb_ncm else "ifconfig", "-a")
         links = re.findall(r"^[ \t]+inet[ \t]+(169\.254\.\S+)", configs, re.M)
         selected = [c for c in re.split(r"(?=^\S)", configs, flags=re.M) if c.startswith(iface + ":")]
         scope = ()
@@ -145,6 +147,15 @@ def require_link(iface: str, device="akita", *, mac_auto_link_local=False) -> st
                 raise ValueError("Expected one non-reserved IPv4 link-local host address")
             source = links[0]
             scope = ("-ifscope", iface)
+        if mac_usb_ncm:
+            if __package__:
+                from . import mac_ncm
+            else:
+                import mac_ncm
+            if not re.fullmatch("en[0-9]+", iface) or len(selected) != 1:
+                raise ValueError("Expected a single selected Ethernet interface")
+            mac_ncm.verify(iface, device, source, profile.remote, selected[0], output)
+            return source
         ok = (bool(re.fullmatch("en[0-9]+", iface)) and links == [source] and len(selected) == 1
               and mac_link(iface, selected[0], output("route", "-n", "get", *scope, profile.remote),
                            output("netstat", "-rn"), device, source=source))
@@ -185,7 +196,9 @@ def ssh_args(hosts: Path, upload: bool, device="akita", *, source=None) -> list[
 
 
 def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=False, device="akita",
-             mac_auto_link_local=False):
+             mac_auto_link_local=False, mac_usb_ncm=False):
+    if mac_usb_ncm and (not mac_auto_link_local or sys.platform != "darwin"):
+        raise ValueError("--mac-usb-ncm requires macOS and --mac-auto-link-local")
     if device not in PROFILES or not matches_release(device, info["release"]):
         raise ValueError("Board kernel release does not match the requested device")
     if start_seat and device != "akita":
@@ -206,7 +219,10 @@ def transfer(folder: Path, info: dict, iface: str, upload: bool, *, start_seat=F
             if not mac_auto_link_local:
                 require_link(iface, device)
                 return ssh_args(hosts, load, device)
-            current = require_link(iface, device, mac_auto_link_local=True)
+            if mac_usb_ncm:
+                current = require_link(iface, device, mac_auto_link_local=True, mac_usb_ncm=True)
+            else:
+                current = require_link(iface, device, mac_auto_link_local=True)
             if source is not None and source != current:
                 raise ValueError("USB source address changed during the operation")
             source = current
@@ -265,6 +281,8 @@ def main(argv=None):
     parser.add_argument("--device", choices=PROFILES, action=Once, help="Board profile (default akita)")
     parser.add_argument("--mac-auto-link-local", action="store_true",
                         help="Use the selected macOS interface's existing IPv4 link-local address")
+    parser.add_argument("--mac-usb-ncm", action="store_true",
+                        help="With --mac-auto-link-local, verify the USB gadget, NCM driver and routing table")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--load-root", action=Once, metavar="IFACE",
                            help="Send the pinned root to an already running USB loader")
@@ -274,6 +292,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     device = args.device or "akita"
     iface = args.load_root or args.report or args.start_seat
+    if args.mac_usb_ncm and not args.mac_auto_link_local:
+        parser.error("--mac-usb-ncm requires --mac-auto-link-local")
     if args.mac_auto_link_local and (sys.platform != "darwin" or not iface):
         parser.error("--mac-auto-link-local requires macOS and an operation with an explicit interface")
     if args.start_seat and device != "akita":
@@ -283,8 +303,10 @@ def main(argv=None):
         info = verify_board(args.board, device=device)
         print(f"Verified local inputs for {info['release']} ({info['root_size']} bytes of SquashFS).")
         if iface:
+            options = {"mac_usb_ncm": True} if args.mac_usb_ncm else {}
             transfer(args.board.resolve(strict=True), info, iface, bool(args.load_root),
-                     start_seat=bool(args.start_seat), device=device, mac_auto_link_local=args.mac_auto_link_local)
+                     start_seat=bool(args.start_seat), device=device, mac_auto_link_local=args.mac_auto_link_local,
+                     **options)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Stopped. {exc}") from exc
 
