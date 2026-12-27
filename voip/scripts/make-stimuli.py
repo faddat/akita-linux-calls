@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Create private synthetic SIP test audio (DTMF markers plus optional speech)."""
+"""Create private synthetic call test audio (DTMF markers plus optional speech)."""
+import argparse
 import io
 import math
 import pathlib
 import shutil
 import struct
 import subprocess
-import sys
 import wave
 
 
-def speech_samples(text: str, rate: int) -> list[int] | None:
+def speech_samples(text: str, rate: int, voice: str | None = None) -> list[int] | None:
     binary = shutil.which("espeak-ng")
     if not binary:
         return None
     result = subprocess.run(
-        [binary, "--stdout", "-s", "145", text],
+        [binary, "--stdout", "-s", "145", *(["-v", voice] if voice else []), text],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -33,9 +33,11 @@ def speech_samples(text: str, rate: int) -> list[int] | None:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: make-stimuli.py OUTPUT_DIR")
-    out = pathlib.Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output_dir", type=pathlib.Path)
+    parser.add_argument("--iroh", action="store_true", help="Use two voices and a direct-call script")
+    args = parser.parse_args()
+    out = args.output_dir
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     out.chmod(0o700)
     rate = 8000
@@ -43,9 +45,16 @@ def main() -> None:
         "alice": ((697, 1209), "Alice says hello. This synthetic voice is testing the private SIP call. Bob, please reply."),
         "bob": ((770, 1336), "Bob replies. The return synthetic voice is clear. The local two-way call is working."),
     }
+    voices = {}
+    if args.iroh:
+        entries = {
+            "alice": ((697, 1209), "Hi Bob. This is Alice, calling from Manjaro Linux. Can you hear me on the other phone?"),
+            "bob": ((770, 1336), "Hi Alice. I hear you clearly. Our two phones are talking directly to each other."),
+        }
+        voices = {"alice": "en-us+f3", "bob": "en-gb+m3"}
     all_speech = True
     for name, (frequencies, words) in entries.items():
-        speech = speech_samples(words, rate)
+        speech = speech_samples(words, rate, voices.get(name))
         if speech is None:
             all_speech = False
         tone = [

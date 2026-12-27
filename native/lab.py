@@ -7,13 +7,19 @@ import os
 from pathlib import Path
 import platform
 import signal
-import stat
 import subprocess
 import sys
 import time
 
 NAMES = ("one", "two")
 MARKER = b"akita-lab: AKITA_WAITING virt 10.0.2.15"
+
+
+def guest_dir(folder, name):
+    """A mixed pair carries guest two's own kernel, root and client key."""
+    if name == "two" and (folder / name / "Image").is_file():
+        return folder / name
+    return folder
 
 
 def require_private(folder):
@@ -26,8 +32,18 @@ def require_private(folder):
         p = folder / name
         if not p.is_file() or p.is_symlink() or not p.stat().st_size:
             raise ValueError(f"Missing regular lab input: {name}")
-    if stat.S_IMODE((folder / "client").stat().st_mode) & 0o077:
-        raise ValueError("The client key must be private")
+    for name in NAMES:
+        if (folder / name).is_symlink():
+            raise ValueError("Refusing linked guest directory")
+    if any(os.path.lexists(folder / "two" / x) for x in ("Image", "root.sqfs", "client", "client.pub")):
+        for filename in ("Image", "root.sqfs", "client", "client.pub"):
+            path = folder / "two" / filename
+            if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+                raise ValueError("Incomplete second guest bundle")
+    for name in NAMES:
+        key = guest_dir(folder, name) / "client"
+        if key.stat().st_mode & 0o077 or key.stat().st_uid != os.getuid():
+            raise ValueError("The client key must be private")
 
 
 def ssh_config(folder):
@@ -40,13 +56,13 @@ def ssh_config(folder):
         for receiver in (False, True):
             port = 26250 + i * 2 - int(receiver)
             alias = f"akita-{name}" + ("-load" if receiver else "")
-            config.append(f"Host {alias}\n  Port {port}\n  HostKeyAlias akita-{name}\n")
+            client = guest_dir(folder, name) / "client"
+            config.append(f'Host {alias}\n  Port {port}\n  HostKeyAlias akita-{name}\n  IdentityFile "{client}"\n')
     if known[0].split()[2] == known[1].split()[2]:
         raise ValueError("Use separate per-machine host keys")
     config.append(f"""Host akita-*
   HostName 127.0.0.1
   User root
-  IdentityFile "{folder}/client"
   IdentitiesOnly yes
   IdentityAgent none
   BatchMode yes
@@ -78,7 +94,7 @@ def command(i, accel, portrait=False, windows=False, silent=False):
         "-smp", "2", "-m", "4G", "-name", f"akita-{name}", "-nodefaults", "-no-reboot",
         "-display", display, "-serial", f"file:{name}/console.log", "-monitor", "none",
         "-qmp", f"unix:{name}/qmp.sock,server=on,wait=off",
-        "-kernel", "Image", "-initrd", f"{name}/initramfs.cpio.lz4",
+        "-kernel", str(guest_dir(Path("."), name) / "Image"), "-initrd", f"{name}/initramfs.cpio.lz4",
         "-append", f"console={console} rdinit=/init akita.lab=virt akita.peer={i} net.ifnames=0 panic=0{panel_arg}",
         "-netdev", "user,id=ctl,restrict=on,ipv6=off,"
         f"hostfwd=tcp:127.0.0.1:{base-1}-:2222,hostfwd=tcp:127.0.0.1:{base}-:2223",
@@ -125,7 +141,7 @@ def load(name, procs, limit, silent=False):
     if probe.returncode != 65 or b"wrong length" not in probe.stderr:
         raise RuntimeError(f"{name} loader accepted bad input or failed: {probe.stderr!r}")
     print(f"{name}: guest loader rejected both probes, transferring squashfs", flush=True)
-    with open("root.sqfs", "rb") as root:
+    with (guest_dir(Path("."), name) / "root.sqfs").open("rb") as root:
         upload = ssh(loader, ["load-root"], stdin=root, timeout=320)
     if upload.returncode or b"AKITA_ROOT_VERIFIED" not in upload.stdout:
         raise RuntimeError(f"{name} root transfer failed: {upload.stderr!r}")
@@ -148,14 +164,20 @@ def load(name, procs, limit, silent=False):
     print(f"{name}: verified Manjaro on overlay with no default route", flush=True)
 
 
-def mobile(name, low_data=False, registered=False, tls=False):
+def mobile(name, low_data=False, registered=False, tls=False, iro=False):
     peer = NAMES.index(name) + 1
     option = " --low-data" if low_data else ""
     if registered:
         option += " --registered"
     if tls:
         option += " --tls"
-    result = ssh(name, [f"/usr/local/bin/akita-lab-ui {peer}{option}"], timeout=70)
+    launcher = "/usr/local/bin/akita-lab-ui"
+    if iro:
+        if option:
+            raise ValueError("Iroh uses its own Opus audio and pairing")
+        launcher = "/opt/akita-iroh/lab-ui"
+        option = " --iroh"
+    result = ssh(name, [f"{launcher} {peer}{option}"], timeout=70)
     if result.returncode:
         raise RuntimeError(f"Mobile session failed on {name}: {result.stderr!r}")
     print(f"Started Phosh and the lab dialer on {name}", flush=True)
@@ -171,6 +193,7 @@ def main():
     parser.add_argument("--low-data", action="store_true", help="Use Opus only on both mobile lab phones")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--tls", action="store_true", help="Direct virtual SIP over TLS with DTLS-SRTP media")
+    mode.add_argument("--iroh", type=Path, metavar="BINARY", help="Use a trusted local Linux ARM64 Iroh binary and Opus")
     mode.add_argument("--pbx", type=Path, metavar="DIR", help="Use a trusted private Kamailio kit and two test accounts")
     parser.add_argument("--portrait", action="store_true", help="Use a 1080 x 2400 virtual panel at 3x")
     parser.add_argument("--no-console", action="store_true", help="Test the console=null RAM boot path")
@@ -178,6 +201,12 @@ def main():
     args = parser.parse_args()
     if (args.low_data or args.pbx or args.tls) and not args.mobile:
         parser.error("--low-data, --pbx and --tls require --mobile")
+    direct = None
+    if args.iroh:
+        if not args.mobile or args.low_data:
+            parser.error("--iroh requires --mobile and already selects Opus")
+        import virtual_iroh
+        direct = virtual_iroh.kit(args.iroh)
     kit = None
     if args.tls:
         import virtual_tls
@@ -212,8 +241,11 @@ def main():
                 provision(kit, ssh)
             if args.tls:
                 virtual_tls.provision(ssh)
+            if direct:
+                virtual_iroh.provision(direct, ssh)
             if args.mobile:
-                list(pool.map(mobile, NAMES, [args.low_data] * 2, [bool(kit)] * 2, [args.tls] * 2))
+                list(pool.map(mobile, NAMES, [args.low_data] * 2, [bool(kit)] * 2,
+                              [args.tls] * 2, [bool(direct)] * 2))
         print(f"Ready. Use ssh -F '{folder}/ssh_config' akita-one or akita-two.", flush=True)
         print("Power off both guests with systemctl poweroff or press Ctrl+C here.", flush=True)
         for p in procs:

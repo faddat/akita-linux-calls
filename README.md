@@ -1,27 +1,32 @@
-# Akita Calls · Manjaro ARM for the Pixel 8a
+# Akita Calls · Manjaro ARM on Pixel kernels
 
-**Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** Both guests boot straight into Linux with systemd and Phosh. A separate [PIN session](native/SEAT.md) opens the normal home screen. The GTK dialer uses Baresip to call the other guest directly or through a private SIP server. Two ALSA loopback cards carry different synthetic voices.
+**Direct Iroh calls work between two virtual Manjaro ARM phones.** One
+ran a Pixel 8a kernel and the other a Pixel 9 Pro XL kernel. The phones
+exchanged two synthetic voices over a private QUIC link with no SIP server
+or relay. QEMU supplied the hardware. The physical Pixel ports are experimental.
 
-[Run the two-guest lab](native/) · [Try the keypad](native/PBX-BUILD.md) · [Read the call tests](voip/) · [Review the boot limits](boot/) · [Check recovery constraints](recovery/)
+[Try direct Iroh calling](iroh/) · [Build the Manjaro lab](native/) · [Review the boot limits](boot/) · [Check recovery](recovery/)
 
 <p>
-  <img src="docs/screens/registered.png" width="29%" alt="Registered Manjaro guest with extension 1002 entered">
-  <img src="docs/screens/extension.png" width="29%" alt="Incoming call from extension 1001 with Answer and Decline controls">
-  <img src="docs/screens/answered.png" width="29%" alt="Connected Opus call with timer, mute and end call buttons">
+  <img src="docs/screens/iroh-ready.png" width="29%" alt="Peer-to-peer Opus call ready in the first guest">
+  <img src="docs/screens/iroh-incoming.png" width="29%" alt="Answer or decline on the second guest">
+  <img src="docs/screens/iroh-connected.png" width="29%" alt="Connected Iroh call with mute and timer">
 </p>
 
-These screenshots show a private test call between extensions 1001 and 1002. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
+The separate [SIP dialer](dialer/) can also call through a [private exchange](native/PBX-BUILD.md)
+or directly over TLS with DTLS-SRTP media. A [PIN session](native/SEAT.md) opens
+the regular Phosh desktop. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
 
 ## Can a data plan carry a call?
 
-The dialer can carry voice over a working IP connection to a reachable SIP peer or server. No SIM data session has been established under Linux on this Pixel 8a. The guest network is isolated. A working Android data plan does not establish a Linux data path, and carrier voice needs additional modem, IMS and audio integration.
+A data plan can carry voice if the native system has a usable IP connection and can reach its peer. The Iroh dialer works over a private IP link. The SIP dialer needs a reachable peer or SIP server. No SIM data session has been established under Linux on this Pixel 8a. The guest network is isolated. A working Android data plan does not establish a Linux data path, and carrier voice needs additional modem, IMS and audio integration.
 
 ## What works
 
 | Area | Verified | Still open |
 | --- | --- | --- |
 | [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot and sustain a session on the physical 8a. |
-| [Voice over IP](voip/) | Direct and registered calls, return calls, decline and microphone mute. G.711 and low-data Opus passed two-way speech checks. The direct test pair also passed SIP over TLS with DTLS-SRTP audio. The [guest lab](native/) also returns an echo. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
+| [Voice over IP](voip/) | [Direct Iroh over QUIC](iroh/) with Opus. Direct and registered calls, return calls, decline and microphone mute. G.711 and low-data Opus passed two-way speech checks. The direct test pair also passed SIP over TLS with DTLS-SRTP audio. The [guest lab](native/) also returns an echo. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
 | [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. The [extracted kernel and three ramdisks](native/HANDOFF.md) reached Manjaro in QEMU without a console. All five v4 components passed separate layout and temporary AVB test-key checks. | Bootloader acceptance, a verified recovery path and hardware tests. A RAM root does not imply write-free boot. |
 | [Display](display/) and [Wi-Fi](wifi/) | An Android panel label matches the AK3B reference. Checked the experimental display tree against four stock trees. Matched the BCM4383 driver and owner firmware inventory. Tested the [USB receiver](wifi/usb-ncm/) on emulated USB hardware. | Actual panel handoff, touch, USB enumeration and Wi-Fi association with this build. |
 | [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics and compiled an [EP1 capture fix](audio/capture/) separately. Linked a separate [display, audio and modem kernel](kernel/) with audio and modem board candidates disabled. [Modem userspace tests](cellular/OMAMOBILE-BUILD.md) used simulated traffic. The [SIT data helper](cellular/bearer/) routed Opus on a private test link. The [voice simulator](cellular/voice-simulation/) exercised IMS refusal. | Audio-processor startup, routing, amplifier protection, modem PCIe support, device policies, SIM registration, data, IMS and VoLTE. |

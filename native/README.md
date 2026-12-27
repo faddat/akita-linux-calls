@@ -4,8 +4,9 @@ This is a diskless integration test for the Pixel 8a Linux port. Two independent
 AArch64 machines run the same Omamobile-derived Linux kernel, a Manjaro ARM
 root, systemd, Phosh and the [GTK dialer](../dialer/). The guests use QEMU
 virt hardware. QEMU supplies the device tree, display, USB tablet and Ethernet.
-Each guest has a separate ALSA loopback card. The two clients exchange real
-SIP and RTP packets across a private Unix socket.
+Each guest has a separate ALSA loopback card. The clients use a private Unix socket for their
+virtual Ethernet link. They exchange either Iroh QUIC datagrams and control
+messages or SIP signaling and RTP media.
 
 **There is no Android userspace in these guests.** They cannot access a phone,
 host microphone, SIM, public network or emergency services. Changes to their
@@ -82,7 +83,11 @@ Linux. For a headless full-size panel, start with `--mobile --portrait`
 instead. Control-C in the launcher ends both VMs. Keep the terminal open
 during the test.
 
-For lower bandwidth, start a fresh pair with mono Opus on both ends.
+For [direct Iroh calls](../iroh/), add `--iroh /path/to/akita-iroh`. This
+uses pinned endpoint IDs and Opus. A [mixed pair](pair.py) can use a
+separate kernel, root and SSH credentials for each guest.
+
+For lower bandwidth with SIP, start a fresh pair with mono Opus on both ends.
 
 ```sh
 python3 native/lab.py "$lab" --mobile --windows --low-data

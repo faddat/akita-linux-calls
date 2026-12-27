@@ -6,9 +6,21 @@ set -euo pipefail
 peer=$1
 shift
 mode=()
+app=(/usr/local/bin/akita-dialer)
 for arg in "$@"; do
   case "$arg" in
     --low-data|--registered) mode+=("$arg") ;;
+    --iroh)
+      [[ $# == 1 ]]
+      kit=/opt/akita-iroh
+      [[ $(stat -c %u:%a:%s /run/akita-iroh/secret) == 1000:600:32 ]]
+      [[ $(stat -c %u:%a "$kit/peer") == 0:644 ]]
+      remote=$(cat "$kit/peer")
+      [[ $remote =~ ^[0-9a-f]{64}$ ]]
+      app=(/usr/bin/python3 -B "$kit/app.py" --binary "$kit/akita-iroh"
+        --key /run/akita-iroh/secret --peer-id "$remote"
+        --bind "10.77.0.$peer:7777" --peer-addr "10.77.0.$((3 - peer)):7777")
+      ;;
     --tls)
       test -s /usr/lib/baresip/modules/dtls_srtp.so
       for input in /run/akita-tls/self.pem /run/akita-tls/peer.crt; do
@@ -97,7 +109,7 @@ if gui systemctl --user is-active --quiet akita-calls.service; then
   exit 0
 fi
 gui systemd-run --user --collect --unit=akita-calls --setenv=WAYLAND_DISPLAY=wayland-0 \
-  --setenv=LANG=C.UTF-8 /usr/local/bin/akita-dialer "${mode[@]}" --lab-peer "$peer"
+  --setenv=LANG=C.UTF-8 "${app[@]}" "${mode[@]}" --lab-peer "$peer"
 invocation=$(gui systemctl --user show -p InvocationID --value akita-calls.service)
 [[ $invocation =~ ^[a-f0-9]{32}$ ]]
 for _ in {1..60}; do

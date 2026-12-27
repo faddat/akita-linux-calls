@@ -53,6 +53,7 @@ full-base-*
 Image
 Image.gz
 client
+!/iroh/client/
 host.dropbear
 known_hosts
 ssh_config

@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+* { font-family: 'Cantarell', sans-serif; }
+window { background: #0c1421; color: #f2f6ff; }
+scrolledwindow { background: transparent; border: none; }
+label { color: #f2f6ff; }
+label.headline { font-size: 20px; font-weight: 700; }
+label.badge {
+    color: #b0d3ff;
+    background: #182d47;
+    border: 1px solid #2a496b;
+    border-radius: 16px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+label.avatar {
+    color: #eff8ff;
+    background-image: linear-gradient(to bottom right, #446fb8, #214165);
+    border: 5px solid #253f61;
+    border-radius: 64px;
+    min-width: 108px;
+    min-height: 108px;
+    font-size: 46px;
+    font-weight: 600;
+}
+label.contact { font-size: 34px; font-weight: 700; }
+label.subtitle { color: #b4c5dc; font-size: 16px; }
+label.status { color: #9fcaff; font-size: 17px; font-weight: 600; }
+label.timer {
+    font-family: 'Source Code Pro', monospace;
+    font-size: 23px;
+    min-height: 30px;
+}
+label.meta { color: #d1dded; font-size: 14px; font-weight: 600; }
+label.scope { color: #adbed5; font-size: 13px; }
+label.footnote { color: #9eb1c9; font-size: 12px; }
+window#incoming .avatar { border-color: #9fcaff; }
+window#active .avatar { border-color: #54d7af; }
+window#active .status { color: #6be4bc; }
+window#muted .avatar { border-color: #ffcf79; }
+window#muted .status, window#error .status { color: #ffcf79; }
+
+button {
+    text-shadow: none;
+    box-shadow: none;
+    background-image: none;
+    border: 1px solid transparent;
+    border-radius: 28px;
+    font-size: 17px;
+    font-weight: 700;
+    min-height: 46px;
+    padding: 4px 12px;
+}
+button label { color: inherit; text-shadow: none; }
+button.call { color: #07271e; background: #65dfb6; }
+button.call:active { background: #41c69b; }
+button.end { color: #30080b; background: #ff747d; }
+button.end:active { background: #ed505c; }
+button.mute {
+    color: #d4e6ff;
+    background: #213650;
+    border-color: #3d5877;
+    border-radius: 15px;
+    min-width: 47px;
+    min-height: 32px;
+    padding: 3px 9px;
+    font-size: 13px;
+}
+button.mute:active { background: #3d5877; }
+window#muted button.mute { color: #362100; background: #ffcf79; border-color: #ffcf79; }
+button:disabled { color: #93aac6; background: #1a2c41; }
