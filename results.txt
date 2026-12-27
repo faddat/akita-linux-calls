@@ -1,0 +1,20 @@
+full-base-6436864.dtb 108 CPIF fields, 17 I/O nodes, 11 GPIO locations, 54 audio links, 2 amps, 17 disabled nodes
+full-base-6822358.dtb 108 CPIF fields, 17 I/O nodes, 11 GPIO locations, 54 audio links, 2 amps, 17 disabled nodes
+full-base-7207844.dtb 108 CPIF fields, 17 I/O nodes, 11 GPIO locations, 54 audio links, 2 amps, 17 disabled nodes
+full-base-7594198.dtb 108 CPIF fields, 17 I/O nodes, 11 GPIO locations, 54 audio links, 2 amps, 17 disabled nodes
+Static checks only. No kernel boot, SIM registration, microphone or call test.
+test_candidate_disabled (test_port.OfflineTests.test_candidate_disabled) ... ok
+test_all_four (test_port.PortTests.test_all_four) ... ok
+test_bad_audio_id (test_port.PortTests.test_bad_audio_id) ... ok
+test_bad_voice_link (test_port.PortTests.test_bad_voice_link) ... ok
+test_fail_closed (test_port.PortTests.test_fail_closed) ... ok
+test_voice_endpoints (test_port.PortTests.test_voice_endpoints) ... ok
+test_wrong_control_pin (test_port.PortTests.test_wrong_control_pin) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.332s
+
+OK
+Draft AoC sound-card schema accepted the candidate and rejected a missing model.
+Binding patch applies to the pinned source.
+All checks passed!
