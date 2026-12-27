@@ -94,6 +94,28 @@ includes packet headers. Real network usage varies with transport and
 retransmissions. See the [separate bandwidth test](../voip/#low-bandwidth-codec-comparison)
 for the comparison under a 48 kbit/s link limit.
 
+For encrypted direct calls, use OpenSSL with IP verification support on
+the host. The launcher's `--tls` option is exclusive with `--pbx`.
+
+```sh
+python3 native/lab.py "$lab" --mobile --windows --low-data --tls --no-console
+```
+
+Each guest [generates its own private key](virtual_tls.py) and a one-day
+server certificate in RAM. The pinned SSH sessions carry only the public
+certificates between the VMs. The host and peer validate the IP and server
+purpose. Baresip listens on TCP 5061 with SIP over TLS and negotiates
+DTLS-SRTP for audio. The dialer waits for the verified fingerprint and
+audio handshake before showing an active call. This tests TLS server
+authentication. It makes no claim about client certificate authentication.
+
+The [call test](test-ui.py) checks the SIP listeners and compares counters
+for each call to avoid counting old handshakes. Add `--require-tls` to
+reject a plain-mode pair before dialing. An answered call needs fresh
+signaling, fingerprint and audio events from both phones. Declining needs
+fresh signaling without establishing audio. `--no-console` also tests the
+two SSH stages with `console=null` and can be used on its own.
+
 For the full keypad, build the [optional private Kamailio kit](PBX-BUILD.md)
 and add `--pbx /absolute/private/kit` to the launcher. The guests register
 two temporary accounts with each other. Tap **Call extension** once both

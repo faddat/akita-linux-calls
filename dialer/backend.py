@@ -20,8 +20,22 @@ def make_config(
     directory: pathlib.Path, *, bind_host: str = "127.0.0.1",
     server_host: str = "127.0.0.1", server_port: int = 5062,
     account_user: str = "akita-test", auth_user: str = "", auth_pass: str = "",
-    lab_mode: bool = False, low_data: bool = False,
+    lab_mode: bool = False, low_data: bool = False, lab_tls: bool = False,
 ) -> None:
+    tls_options = []
+    if lab_tls:
+        pair = {"10.77.0.1": ("10.77.0.2", "1001"), "10.77.0.2": ("10.77.0.1", "1002")}
+        if (not lab_mode or auth_user or auth_pass or server_port != 5061
+                or pair.get(bind_host) != (server_host, account_user)):
+            raise ValueError("TLS test mode requires the isolated direct guest pair")
+        tls_options = [
+            "module                  dtls_srtp.so",
+            "sip_transports          tls",
+            "sip_trans_def           tls",
+            "sip_verify_server       yes",
+            "sip_cafile              /run/akita-tls/peer.crt",
+            "sip_certificate         /run/akita-tls/self.pem",
+        ]
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     rate = "48000" if low_data else "8000" if lab_mode else "8000-48000"
     opus_options = [
@@ -40,6 +54,7 @@ def make_config(
             "module                  alsa.so",
             *([] if low_data else ["module                  g711.so"]),
             "module                  opus.so",
+            *tls_options,
             "module_app              account.so",
             "module_app              menu.so",
             f"sip_listen              {bind_host}:5060",
@@ -56,11 +71,14 @@ def make_config(
     # A credential-free, unregistered local identity lets Baresip build direct
     # test calls and receive an incoming test call without a user config file.
     account_domain = server_host if auth_user else bind_host
-    account = f"<sip:{account_user}@{account_domain}>"
+    transport = ";transport=tls" if lab_tls else ""
+    account = f"<sip:{account_user}@{account_domain}{transport}>"
     if auth_user:
         account += f";auth_user={auth_user};auth_pass={auth_pass};outbound=sip:{server_host}:{server_port};regint=300"
     else:
         account += ";regint=0"
+    if lab_tls:
+        account += ";mediaenc=dtls_srtp"
     if low_data:
         # Opus SDP uses a two-channel RTP mapping even for mono speech.
         account += ";audio_codecs=opus/48000/2"
@@ -92,7 +110,7 @@ class Baresip:
     def start(self, *, bind_host: str = "127.0.0.1", server_host: str = "127.0.0.1",
               server_port: int = 5062, account_user: str = "akita-test",
               auth_user: str = "", auth_pass: str = "", lab_mode: bool = False,
-              low_data: bool = False) -> None:
+              low_data: bool = False, lab_tls: bool = False) -> None:
         with self._lifecycle_lock:
             if self.running:
                 return
@@ -112,10 +130,12 @@ class Baresip:
                 make_config(directory, bind_host=bind_host, server_host=server_host,
                             server_port=server_port, account_user=account_user,
                             auth_user=auth_user, auth_pass=auth_pass, lab_mode=lab_mode,
-                            low_data=low_data)
+                            low_data=low_data, lab_tls=lab_tls)
                 master_fd, slave_fd = pty.openpty()
                 process = subprocess.Popen(
-                    [binary, "-f", str(directory), "-n", bind_host], stdin=slave_fd,
+                    # Trace only anonymous fixed virtual peers. The UI emits
+                    # allowlisted status events, never a SIP transcript.
+                    [binary, *(["-s"] if lab_tls else []), "-f", str(directory), "-n", bind_host], stdin=slave_fd,
                     stdout=slave_fd, stderr=slave_fd, close_fds=True,
                 )
             except BaseException:

@@ -18,3 +18,15 @@ def registration_event(line: str, account: str, domain: str) -> str | None:
 def mute_event(line: str) -> bool | None:
     """Baresip 3.9 menu replies to /mute. A write to the PTY alone proves nothing."""
     return {"call muted": True, "call un-muted": False}.get(ANSI_ESCAPE.sub("", line).strip())
+
+
+def tls_event(line: str) -> str | None:
+    """Limit the direct virtual TLS test to anonymous Baresip status markers."""
+    message = ANSI_ESCAPE.sub("", line).strip()
+    if message.startswith("Via: SIP/2.0/TLS "):
+        return "signaling"
+    if message == "dtls_srtp: verified SHA-256 fingerprint OK":
+        return "fingerprint"
+    if message.startswith("dtls_srtp: ---> DTLS-SRTP complete (audio/RTP)"):
+        return "audio"
+    return None

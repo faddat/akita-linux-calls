@@ -37,6 +37,14 @@ class LabTests(unittest.TestCase):
             self.assertIn("1080,yres=2400", cmd)
             self.assertNotIn("usb-host", cmd)
 
+    def test_no_console_changes_only_the_kernel_console(self):
+        serial = lab.command(1, "hvf")
+        silent = lab.command(1, "hvf", silent=True)
+        index = serial.index("-append") + 1
+        self.assertIn("console=null ", silent[index])
+        serial[index] = serial[index].replace("console=ttyAMA0", "console=null")
+        self.assertEqual(serial, silent)
+
     def test_private_inputs_and_pinned_keys(self):
         lab.require_private(self.root)
         lab.ssh_config(self.root)

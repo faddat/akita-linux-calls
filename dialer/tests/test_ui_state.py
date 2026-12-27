@@ -122,6 +122,7 @@ class FakeBackend:
 
 def make_dialer(*, authenticated=True):
     dialer = object.__new__(UI.Dialer)
+    dialer.lab_tls = False
     dialer.lab_peer = None
     dialer.lab_extension = None
     dialer.low_data = False
@@ -154,6 +155,71 @@ def make_dialer(*, authenticated=True):
     dialer.setup_button = FakeWidget("Endpoint")
     dialer.mute_button = FakeWidget("Mute")
     return dialer
+
+
+class TestDirectTLS(unittest.TestCase):
+    CONNECTED = "1001@10.77.0.1: Call established: sip:1002@10.77.0.2:5061;transport=tls"
+    AUDIO = "dtls_srtp: ---> DTLS-SRTP complete (audio/RTP) Profile=example"
+    VERIFIED = "dtls_srtp: verified SHA-256 fingerprint OK"
+
+    def setUp(self):
+        self.printed = mock.patch("builtins.print")
+        self.printed.start()
+        self.addCleanup(self.printed.stop)
+        d = self.d = make_dialer(authenticated=False)
+        d.lab_peer = 1
+        d.lab_extension = "1002"
+        d.endpoint.update(host="10.77.0.2", port="5061", bind="10.77.0.1", account="1001")
+        d.lab_tls = True
+        d.tls_events = set()
+        d.tls_pending = False
+        d.tls_revision = 0
+        d.backend.running = True
+        d.state = "idle"
+        d.on_dial(None)
+
+    def test_fixed_transport_and_media_gate(self):
+        self.assertEqual(self.d.backend.dials, ["sip:1002@10.77.0.2:5061;transport=tls"])
+        self.d.backend_line(self.CONNECTED)
+        self.assertNotEqual(self.d.state, "active")
+        self.d.backend_line(self.VERIFIED)
+        self.d.backend_line(self.AUDIO.replace("/RTP", "/RTCP"))
+        self.assertNotEqual(self.d.state, "active")
+        self.d.backend_line(self.AUDIO)
+        self.assertEqual(self.d.state, "active")
+        self.d.media_timeout(self.d.tls_revision)
+        self.assertEqual(self.d.state, "active")
+
+    def test_reverse_event_order_and_next_call(self):
+        for line in (self.AUDIO, self.VERIFIED, self.CONNECTED):
+            self.d.backend_line(line)
+        self.assertEqual(self.d.state, "active")
+        self.d.backend_line("call: terminated")
+        self.d.on_dial(None)
+        self.d.backend_line(self.CONNECTED)
+        self.assertEqual(self.d.state, "answering")
+        self.assertEqual(self.d.tls_events, set())
+
+    def test_timeout_and_late_completion(self):
+        self.d.backend_line(self.CONNECTED)
+        prior = self.d.tls_revision
+        self.d.media_timeout(prior)
+        self.assertEqual(self.d.state, "ending")
+        self.d.backend_line(self.AUDIO)
+        self.d.backend_line(self.VERIFIED)
+        self.d.backend_line(self.CONNECTED)
+        self.assertEqual(self.d.state, "ending")
+        self.d.backend_line("call: ended")
+        self.d.on_dial(None)
+        self.d.backend_line(self.CONNECTED)
+        self.d.media_timeout(prior)
+        self.assertEqual(self.d.state, "answering")
+
+    def test_unsigned_status_is_not_confirmation(self):
+        self.d.backend_line(self.CONNECTED)
+        for line in ("dtls_srtp: could not verify remote fingerprint", "Via: SIP/2.0/UDP 10.77.0.1", self.AUDIO):
+            self.d.backend_line(line)
+        self.assertNotEqual(self.d.state, "active")
 
 
 class RegistrationUiTests(unittest.TestCase):

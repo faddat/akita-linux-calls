@@ -12,7 +12,7 @@ profile binds to loopback. **Endpoint** opens an opt-in form for a private
 SIP/PBX peer and the phone's exact private IPv4 address. The SIP socket binds
 to this address. Public destinations and several common emergency numbers
 are rejected. This blocklist cannot stop a PBX from forwarding calls. Use a
-private test server with no external routes. SIP and media here are unencrypted.
+private test server with no external routes. The loopback and private PBX modes use unencrypted SIP and media.
 Optional account credentials are held only in memory and in the mode-0600
 temporary Baresip account file, which is deleted when the app closes. No
 provider account is required for loopback tests.
@@ -29,6 +29,14 @@ For the [registered keypad lab](../native/PBX-BUILD.md), the launcher adds
 account, binds its own address and registers with Kamailio at
 `10.77.0.3:5060`. The keyed destination must match the paired extension.
 The endpoint form stays hidden and a failed registration disables dialing.
+
+The [direct TLS lab](../native/) uses `--tls` with the two fixed virtual
+peers. It requires the temporary certificate kit and rejects registered
+accounts, other addresses and credentials. The Baresip SIP trace is parsed
+in memory only in this anonymous test profile. Only event names and peer
+numbers are emitted as TLS markers. Active calls require both a verified
+SHA-256 fingerprint and a completed DTLS-SRTP audio handshake. If audio
+setup times out, the dialer hangs up.
 
 ## Calls, registration and mute
 

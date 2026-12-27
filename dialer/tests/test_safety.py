@@ -9,6 +9,36 @@ from backend import Baresip, classify_line, make_config, peer_summary
 from safety import DialTargetError, configured_target, make_target, validate_private_bind, validate_secret
 
 
+class DirectTLSProfile(unittest.TestCase):
+    @staticmethod
+    def options():
+        return dict(bind_host="10.77.0.1", server_host="10.77.0.2", server_port=5061,
+                    account_user="1001", lab_mode=True, lab_tls=True, low_data=True)
+
+    def test_tls_only_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = pathlib.Path(tmp) / "profile"
+            make_config(profile, **self.options())
+            config = (profile / "config").read_text()
+            account = (profile / "accounts").read_text()
+            for option in ("sip_transports          tls", "sip_trans_def           tls",
+                           "sip_verify_server       yes", "dtls_srtp.so",
+                           "/run/akita-tls/self.pem", "/run/akita-tls/peer.crt"):
+                self.assertIn(option, config)
+            self.assertIn(";transport=tls>", account)
+            self.assertIn(";mediaenc=dtls_srtp", account)
+            self.assertNotIn("auth_pass", account)
+
+    def test_unsupported_destinations_and_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = pathlib.Path(tmp) / "profile"
+            for patch in (dict(lab_mode=False), dict(server_host="10.77.0.3"), dict(account_user="111"),
+                          dict(auth_user="1001"), dict(server_port=5060), dict(bind_host="127.0.0.1")):
+                with self.subTest(patch=patch), self.assertRaises(ValueError):
+                    make_config(profile, **(self.options() | patch))
+                self.assertFalse(profile.exists())
+
+
 class TargetTests(unittest.TestCase):
     def test_input_cannot_switch_peers(self):
         for value in ("sip:1001@10.2.3.4:5060", "1001@127.0.0.1:5060", "sip:1001@[", "sip:10\t01@localhost"):

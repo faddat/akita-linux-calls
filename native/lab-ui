@@ -9,6 +9,13 @@ mode=()
 for arg in "$@"; do
   case "$arg" in
     --low-data|--registered) mode+=("$arg") ;;
+    --tls)
+      test -s /usr/lib/baresip/modules/dtls_srtp.so
+      for input in /run/akita-tls/self.pem /run/akita-tls/peer.crt; do
+        [[ -f $input && ! -L $input && $(stat -c %u:%a "$input") == "1000:600" ]]
+      done
+      mode+=("$arg")
+      ;;
     *) exit 2 ;;
   esac
 done

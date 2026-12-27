@@ -5,7 +5,10 @@ loads `gs101_acpm_tmu` from the root filesystem. The USB loader can wait
 indefinitely before that filesystem arrives. This variant lets the kernel
 attempt to register the four existing Zuma thermal zones during startup.
 
-**This is a compile-only experiment.** A successful build cannot establish
+**Physical thermal behavior remains untested.** The built kernel and all
+three extracted ramdisks reached Manjaro ARM in [QEMU](../native/HANDOFF.md)
+with no initial console. A second run with two VMs passed encrypted direct
+Opus calls, decline, mute, unmute and echo. QEMU used its virtual tree. A successful build cannot establish
 that the driver binds, the sensors report valid temperatures, a cooling
 device responds, or shutdown works. The battery and USB connector remain
 outside those four zones. See the [power review](../power/README.md) for

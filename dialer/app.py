@@ -9,7 +9,7 @@ import threading
 import time
 
 from backend import Baresip, classify_line, peer_summary
-from call_events import mute_event, registration_event
+from call_events import mute_event, registration_event, tls_event
 from safety import (
     DEFAULT_HOST, DEFAULT_PORT, DialTargetError, configured_target, make_target,
     validate_account, validate_private_bind, validate_secret,
@@ -58,8 +58,14 @@ button:disabled { color: #81999e; background: #17292d; border-color: #214044; }
 
 
 class Dialer(Gtk.Application):
-    def __init__(self, lab_peer=None, low_data=False, virtual_password=None):
+    def __init__(self, lab_peer=None, low_data=False, virtual_password=None, lab_tls=False):
         super().__init__(application_id="org.akita.Calls")
+        if lab_tls and (lab_peer not in (1, 2) or virtual_password):
+            raise ValueError("TLS lab is for direct virtual peers only")
+        self.lab_tls = lab_tls
+        self.tls_events = set()
+        self.tls_pending = False
+        self.tls_revision = 0
         self.lab_peer = lab_peer
         self.low_data = low_data
         self.backend = Baresip(lambda line: GLib.idle_add(self.backend_line, line))
@@ -80,7 +86,7 @@ class Dialer(Gtk.Application):
             bind_host = f"10.77.0.{lab_peer}"
             peer_number = 2 if lab_peer == 1 else 1
             self.endpoint = {
-                "enabled": True, "host": f"10.77.0.{peer_number}", "port": "5060",
+                "enabled": True, "host": f"10.77.0.{peer_number}", "port": "5061" if lab_tls else "5060",
                 "bind": bind_host, "account": f"100{lab_peer}", "auth_user": "", "auth_pass": "",
             }
             if virtual_password:
@@ -177,7 +183,8 @@ class Dialer(Gtk.Application):
             main.pack_start(self.timer_label, False, False, 0)
             outer.pack_start(main, True, True, 0)
             media = "Opus  ·  16 kbit/s target" if self.low_data else "G.711  ·  8 kHz"
-            outer.pack_start(label(f"Isolated SIP call  ·  {media}", "meta"), False, False, 0)
+            profile = "TLS + SRTP" if self.lab_tls else "Isolated SIP call"
+            outer.pack_start(label(f"{profile}  ·  {media}", "meta"), False, False, 0)
             self.peer_label.set_margin_bottom(14)
             outer.pack_start(self.peer_label, False, False, 0)
         else:
@@ -235,7 +242,7 @@ class Dialer(Gtk.Application):
                     bind_host=settings["bind"], server_host=settings["host"],
                     server_port=int(settings["port"]), account_user=settings["account"],
                     auth_user=settings["auth_user"], auth_pass=settings["auth_pass"],
-                    lab_mode=self.lab_peer is not None, low_data=self.low_data,
+                    lab_mode=self.lab_peer is not None, low_data=self.low_data, lab_tls=self.lab_tls,
                 )
             else:
                 self.backend.start(low_data=self.low_data)
@@ -411,6 +418,8 @@ class Dialer(Gtk.Application):
                 if self.entry.get_text().strip() != self.lab_extension:
                     raise DialTargetError(f"Lab mode can call only extension {self.lab_extension} on its paired VM.")
                 uri = make_target(self.lab_extension, self.endpoint["host"], int(self.endpoint["port"]))
+                if self.lab_tls:
+                    uri += ";transport=tls"
             else:
                 uri = configured_target(self.entry.get_text(), self.endpoint["host"], int(self.endpoint["port"]))
             self.backend.dial(uri)
@@ -465,7 +474,26 @@ class Dialer(Gtk.Application):
     def on_entry_changed(self, _entry):
         self.set_buttons()
 
+    def media_timeout(self, revision):
+        if self.tls_pending and self.tls_revision == revision and self.state == "answering":
+            self.on_hangup(None)
+            self.status_label.set_text("Audio setup timed out")
+        return False
+
+    def media_verified(self):
+        return {"fingerprint", "audio"} <= self.tls_events
+
     def backend_line(self, line):
+        if self.lab_tls:
+            event = tls_event(line)
+            if event:
+                print(f"AKITA_TLS {self.lab_peer} {event}", flush=True)
+                if self.state in ("incoming", "calling", "ringing", "answering"):
+                    self.tls_events.add(event)
+                    if self.tls_pending and self.media_verified():
+                        self.tls_pending = False
+                        self.set_state("active", "Connected", "DTLS-SRTP")
+                return
         if self.endpoint["auth_user"]:
             registration = registration_event(line, self.endpoint["account"], self.endpoint["host"])
             if registration is not None:
@@ -490,6 +518,16 @@ class Dialer(Gtk.Application):
                 self.setup_dialog.response(Gtk.ResponseType.CANCEL)
             self.set_state("incoming", "Incoming call", peer_summary(line))
         elif state == "active":
+            if self.lab_tls:
+                if self.state not in ("incoming", "calling", "ringing", "answering"):
+                    return
+                # The SIP answer can precede the DTLS media handshake.
+                if not self.media_verified():
+                    if not self.tls_pending:
+                        self.tls_pending = True
+                        self.set_state("answering", "Connecting audio…", self.peer_label.get_text())
+                        GLib.timeout_add_seconds(12, self.media_timeout, self.tls_revision)
+                    return
             if self.state != "active":
                 self.set_state("active", "Connected", peer_summary(line))
         elif state == "idle" and self.state in ("active", "incoming", "calling", "ringing", "answering", "ending"):
@@ -507,6 +545,10 @@ class Dialer(Gtk.Application):
     def set_state(self, state, title, peer):
         previous = self.state
         self.state = state
+        if self.lab_tls and state in ("calling", "incoming", "idle", "error", "ending", "starting"):
+            self.tls_revision += 1
+            self.tls_pending = False
+            self.tls_events.clear()
         if self.lab_peer:
             # Lab confirmation uses only the state, never addresses or account data.
             event = "registering" if (state == "idle" and self.endpoint["auth_user"]
@@ -529,7 +571,8 @@ class Dialer(Gtk.Application):
             if self.lab_peer and not self.endpoint["auth_user"] and state != "error":
                 if state == "idle" and title != "Call ended":
                     title = "Ready to call"
-                peer = "Virtual audio on a private network"
+                peer = ("DTLS-SRTP  ·  Virtual audio" if self.lab_tls and state == "active"
+                        else "Virtual audio on a private network")
             self.status_label.set_text(title)
             self.peer_label.set_text(peer)
             self.set_buttons()
@@ -571,13 +614,17 @@ if __name__ == "__main__":
     parser.add_argument("--lab-peer", type=int, choices=(1, 2), metavar="{1,2}",
                         help="opt into the isolated 10.77.0.1/10.77.0.2 lab pair")
     parser.add_argument("--low-data", action="store_true", help="Use mono Opus with a 16 kbit/s payload target")
-    parser.add_argument("--registered", action="store_true", help="Use this virtual guest's one-run SIP account")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tls", action="store_true", help="Direct virtual TLS and DTLS-SRTP profile")
+    mode.add_argument("--registered", action="store_true", help="Use this virtual guest's one-run SIP account")
     args = parser.parse_args()
+    if args.tls and args.lab_peer is None:
+        parser.error("--tls requires --lab-peer")
     password = None
     if args.registered:
         if args.lab_peer is None:
             parser.error("--registered requires --lab-peer")
         from virtual_account import read_password
         password = read_password(args.lab_peer)
-    app = Dialer(args.lab_peer, args.low_data, password)
+    app = Dialer(args.lab_peer, args.low_data, password, args.tls)
     raise SystemExit(app.run([sys.argv[0]]))

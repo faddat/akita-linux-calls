@@ -18,7 +18,7 @@ import time
 import wave
 
 from lab import NAMES, require_private, ssh_config
-from lab_call import CLOSED, PROBE, STATE, expect, remote, snapshot, tap
+from lab_call import CLOSED, PROBE, STATE, check_tls_progress, expect, remote, snapshot, tap, tls_status
 
 HERE = Path(__file__).resolve().parent
 PARTIES = {"one": "alice", "two": "bob"}
@@ -49,13 +49,16 @@ def prepare(stimuli, folder):
         shutil.copyfile(sample, folder / "stimuli" / sample.name)
 
 
-def run(out, caller, decline):
+def run(out, caller, decline, require_tls=False):
     callee = next(n for n in NAMES if n != caller)
     panels = {}
     for name in NAMES:
         expect(name, "idle")
         remote(name, CLOSED)
         panels[name] = snapshot(name, out, "ready")
+    baseline = {name: tls_status(name, require_tls) for name in NAMES}
+    if len({v is None for v in baseline.values()}) != 1:
+        raise RuntimeError("Guest TLS modes differ")
     tap(caller, panels[caller])
     expect(callee, "incoming")
     expect(caller, "ringing")
@@ -86,6 +89,7 @@ def run(out, caller, decline):
         expect(name, "idle")
         remote(name, CLOSED)
         snapshot(name, out, "ended")
+        check_tls_progress(name, baseline[name], decline)
     print("Both guests idle, all loopback streams closed.", flush=True)
 
 
@@ -93,6 +97,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("lab", type=Path)
     ap.add_argument("out", type=Path, help="New private output folder")
+    ap.add_argument("--require-tls", action="store_true", help="Reject a plain test pair before dialing")
     ap.add_argument("--caller", choices=NAMES, default="one")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--decline", action="store_true")
@@ -109,7 +114,7 @@ def main():
         prepare(args.stimuli, out)
     os.chdir(lab)
     ssh_config(lab)
-    run(out, args.caller, args.decline)
+    run(out, args.caller, args.decline, args.require_tls)
     if args.stimuli:
         scores = subprocess.check_output([sys.executable, HERE / "speech-check.py", out], text=True)
         (out / "scores.json").write_text(scores)

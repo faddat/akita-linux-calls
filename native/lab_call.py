@@ -34,6 +34,10 @@ def audio_probe(*, raw_tones=False):
     duration = 5 if raw_tones else 14
     return f"""
 for d in c p; do
+    for attempt in {{1..30}}; do
+        grep -qw RUNNING /proc/asound/Loopback/pcm0$d/sub0/status && break
+        sleep 0.1
+    done
     grep -qw RUNNING /proc/asound/Loopback/pcm0$d/sub0/status
 done
 exec runuser -u handset -- bash -ec '
@@ -106,3 +110,52 @@ def tap(name, size, fraction=0.5):
     if scale is None:
         raise ValueError(f"Unsupported virtual panel {size}. Use lab.py --mobile --portrait.")
     control(name, "--tap", round(w*fraction), h-92*scale)
+
+
+TLS_STATUS = r"""
+if ! test -d /run/akita-tls; then
+    echo plain
+    exit 0
+fi
+test -s /run/akita-tls/peer.crt
+test -s /run/akita-tls/self.pem
+ss -H -lntu | awk -v ip="10.77.0.$id:5061" '
+    $5 ~ /:506[01]$/ {
+        if ($1 == "tcp" && $2 == "LISTEN" && $5 == ip) ok++
+        else bad++
+    }
+    END {exit !(ok == 1 && !bad)}'
+journalctl -b _SYSTEMD_USER_UNIT=akita-calls.service -o cat --no-pager |
+    awk -v peer="$id" '
+        NF == 3 && $1 == "AKITA_TLS" && $2 == peer {count[$3]++}
+        END {print count["signaling"]+0, count["fingerprint"]+0, count["audio"]+0}'
+"""
+
+
+def tls_status(name, require=False):
+    """Only retrieve the guest's counters for this boot, never the SIP trace."""
+    summary = remote(name, TLS_STATUS).strip()
+    if summary == b"plain":
+        if require:
+            raise RuntimeError(f"{name} has no TLS certificate kit")
+        return None
+    fields = summary.split()
+    if len(fields) != 3 or not all(f.isdigit() and len(f) <= 12 for f in fields):
+        raise RuntimeError(f"{name} returned an invalid TLS summary")
+    return tuple(map(int, fields))
+
+
+def check_tls_progress(name, previous, declined):
+    if previous is None:
+        return
+    current = tls_status(name, require=True)
+    if current[0] <= previous[0]:
+        raise RuntimeError(f"{name} missing fresh SIP-over-TLS event")
+    if declined:
+        if current[2] != previous[2]:
+            raise RuntimeError(f"{name} established unexpected audio on decline")
+        print(f"{name} TLS signaling, no audio on decline", flush=True)
+    else:
+        if current[1] <= previous[1] or current[2] <= previous[2]:
+            raise RuntimeError(f"{name} missing fresh DTLS fingerprint or SRTP audio event")
+        print(f"{name} TLS signaling, verified fingerprint and DTLS-SRTP audio", flush=True)
