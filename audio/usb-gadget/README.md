@@ -74,12 +74,27 @@ During first bring-up, use only generated test tones and a null sink/source.
 
 ## Virtual test result and boundary
 
-The Debian 13 ARM64 VM has `CONFIG_USB_CONFIGFS_F_UAC2=y` and UAC2/NCM modules.
-Binding a UAC2+NCM configfs gadget to `dummy_hcd` failed at UAC2 endpoint
-allocation (`afunc_bind`, `-ENODEV`). Linux's `dummy_hcd` source says its
-emulation does not include isochronous endpoints, which UAC2 requires.
+The Debian 13 ARM64 builder VM has `CONFIG_USB_CONFIGFS_F_UAC2=y` and UAC2/NCM
+modules. I repeated the bind attempt using a configfs UAC2+NCM gadget inside
+new private network and mount namespaces. The test script accepted only a
+loopback interface and no default routes, enabled no PCM stream, and removed
+its gadget and modules at exit. Binding failed at UAC2 function setup. The
+kernel log reported `afunc_bind:1251 Error!` and UDC start `-19` (`ENODEV`).
+Linux `dummy_hcd` source explicitly says its emulation does not include
+isochronous endpoints, which UAC2 requires. The repeatable bind check is
+[`test-dummy-hcd-uac2.sh`](test-dummy-hcd-uac2.sh); run it only in an isolated
+VM namespace:
 
-Then the same composite gadget was exported and attached over USB/IP using a
+```sh
+sudo unshare -n -m -- ./test-dummy-hcd-uac2.sh
+```
+
+Separately, a Wi-Fi lab run in a different disposable VM clone passed an
+NCM-only dummy_hcd test: static link-local addresses, ping, and a 2 MiB TCP
+SHA-256 transfer in private network namespaces. It did not include UAC2 and
+does not establish a combined gadget audio data path.
+
+The same composite gadget was also exported and attached over USB/IP using a
 private network namespace with loopback as its only interface. Enumeration
 passed: the USB host side created a UAC2 ALSA card with playback and capture
 PCMs, and an NCM interface. The test never assigned an NCM address or sent
@@ -90,7 +105,8 @@ logged repeated `usb usb1: Not yet implemented`; source inspection traced this
 message to `vhci_get_frame_number()` returning 0 in Linux 6.12. This is
 suggestive of a VHCI isochronous scheduling limitation, but it is not
 established as the sole cause. Treat this run as composite enumeration
-evidence only, not as a working audio data-path test.
+evidence only, not as a working audio data-path test. `snd-aloop` verifies
+local ALSA routing only; it cannot substitute for USB isochronous transport.
 
 The test script is [`test-usbip-loopback.sh`](test-usbip-loopback.sh). Run it
 only inside a private network namespace, for example:

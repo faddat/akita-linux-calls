@@ -148,3 +148,9 @@ call control and LE accessories are therefore unavailable in this config.
 Bluetooth A2DP has not been established by the
 upstream Akita report. These static checks do not prove that the modules bind
 or that radio operation works on a phone.
+
+The configfs NCM link has a separate fully virtual check in
+[wifi/usb-ncm](usb-ncm/README.md). It matched the Akita init descriptor and
+passed a namespaced ping plus generated-file SHA-256 transfer over Linux NCM
+on `dummy_hcd`. This validates the Linux gadget/network path while leaving
+the Akita DWC3 and physical USB-C path untested.

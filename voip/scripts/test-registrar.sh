@@ -1,11 +1,12 @@
 #!/bin/sh
 # Authenticated Kamailio registrar/proxy + two Baresip users in a private veth lab.
-# Run only in the disposable Debian ARM64 builder; no default routes are created.
+# Run on a disposable Debian ARM64 Linux host; no default routes are created.
 set -eu
 umask 077
 
-lab=${VOIP_LAB_DIR:-/work/voip/registrar}
-root=${KAMAILIO_ROOT:-/work/voip/pbx-root}
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}
+lab=${VOIP_LAB_DIR:-$state_dir/akita-voip/registrar}
+root=${KAMAILIO_ROOT:-$state_dir/akita-voip/pbx-root}
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ip=/usr/sbin/ip
 baresip=/usr/bin/baresip
@@ -14,7 +15,7 @@ modules="$root/usr/lib/aarch64-linux-gnu/kamailio/modules"
 for path in "$ip" "$baresip" "$kamailio" "$modules/auth_db.so" "$modules/db_sqlite.so"; do
   [ -e "$path" ] || { echo "Missing prerequisite: $path" >&2; exit 2; }
 done
-sudo -n true || { echo 'Passwordless sudo is required in the private builder.' >&2; exit 2; }
+sudo -n true || { echo 'Passwordless sudo is required for temporary network namespaces.' >&2; exit 2; }
 
 run_id="registrar-$(date +%Y%m%d%H%M%S)-$$"
 run_dir="$lab/results/$run_id"

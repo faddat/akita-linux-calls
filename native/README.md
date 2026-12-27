@@ -13,6 +13,12 @@ root filesystems disappear when powered off. Keep all lab files private.
 The root image uses a dated [ARM package repository](../rootfs/). Do not
 bridge this lab to an untrusted network.
 
+<p>
+  <img src="../docs/screens/ready.png" width="29%" alt="First lab guest ready to call Bob">
+  <img src="../docs/screens/incoming.png" width="29%" alt="Second guest receiving Alice's call">
+  <img src="../docs/screens/connected.png" width="29%" alt="Call in progress on the direct SIP link">
+</p>
+
 ## Build once in an ARM64 Linux VM
 
 Use a dedicated disposable Debian 13 ARM64 VM, preferably 8 cores, 12 GiB RAM
@@ -76,6 +82,18 @@ Linux. For a headless full-size panel, start with `--mobile --portrait`
 instead. Control-C in the launcher ends both VMs. Keep the terminal open
 during the test.
 
+For lower bandwidth, start a fresh pair with mono Opus on both ends.
+
+```sh
+python3 native/lab.py "$lab" --mobile --windows --low-data
+```
+
+The Opus audio target is 16 kbit/s. The virtual Ethernet interfaces carried
+about 41 kbit/s in each direction during a ten-second call sample. That
+includes packet headers. Real network usage varies with transport and
+retransmissions. See the [separate bandwidth test](../voip/#low-bandwidth-codec-comparison)
+for the comparison under a 48 kbit/s link limit.
+
 Each guest has an isolated management link with two SSH ports bound to host
 loopback (26251 through 26254). The early Dropbear service allows only a
 size- and digest-checked root upload. The launcher first probes a forbidden
@@ -108,7 +126,14 @@ py="$work/venv/bin/python"
 "$py" native/test-ui.py "$lab" "$work/outbound" --stimuli "$work/stimuli"
 "$py" native/test-ui.py "$lab" "$work/return" --caller two --stimuli "$work/stimuli"
 "$py" native/test-ui.py "$lab" "$work/declined" --decline
+"$py" native/test-mute.py "$lab"
 ```
+
+The mute test measures an independent tone in each direction before, during
+and after a tap on **Mute**. The far end must fall by at least 40 dB, the
+reverse path must remain audible in the captured samples and both directions
+must return after **Unmute**. This control silences transmitted samples.
+Local capture stays open during a muted call. Ending the call closes it.
 
 The [speech check](speech-check.py) looks for each expected dual-tone marker
 and aligns 5.6 seconds of speech with the opposite clean reference. Each
@@ -133,3 +158,74 @@ tests lab-generated components with a temporary key and the pinned AOSP
 tool in a scratch directory. The key and signed results are discarded.
 This proves neither manufacturer trust nor an install path. Review the
 [recovery constraints](../recovery/) before any hardware work.
+
+## Echo a test voice
+
+With both lab dialers idle, send synthetic audio from the first guest, through
+the second guest's receive and transmit path, then back to the first guest.
+
+```sh
+"$py" native/echo.py "$lab" --stimuli "$work/stimuli"
+```
+
+A separate optional mode uses your computer's **default input and output**.
+Use a headset at low volume. Run only on your own isolated virtual guests.
+This mode requires a 48 kHz mono-capable input and output. After you type
+`TALK` in the terminal it can open the microphone, stream 12 seconds of speech
+through the local guests and play the return audio. It does not create
+recordings. Keep other people out of microphone range unless they consent.
+
+```sh
+"$py" -m pip install sounddevice soxr
+"$py" native/echo.py "$lab" --live-headset
+```
+
+The live adapter has been exercised with simulated 48 kHz audio in place of
+physical devices. Actual microphone permissions, hardware routing and headset
+performance depend on the host and remain unverified.
+
+## Private board inputs
+
+For offline Akita packaging only, use the [Wi-Fi and Bluetooth staging
+tools](../wifi/) with your own matched firmware, then pass a new output
+directory. Never distribute the resulting files.
+
+```sh
+JOBS=3 "$repo/native/assemble-lab.sh" "$PWD/manjaro" "$PWD/kernel" "$PWD/owner" \
+  --owner-firmware /path/to/staged-wifi /path/to/staged-bluetooth
+```
+
+The script checks the board compatible and the kernel's storage and modem
+settings. It checks the staged digests and admits five named files into
+the private root. The manifests establish consistency with the staged
+files, not vendor authentication. Wi-Fi and Bluetooth auto-loading is
+suppressed. The normal network services remain masked. Opening a login or
+running a status command does not request radio activation.
+
+`owner/lab/` is the two-guest test setup. `owner/board/` has the same root,
+a separate SSH client and host identity, an Akita tree, the kernel and an
+initramfs pinned to that root. Keep the host keys private. Using the guest
+tree with QEMU tests userspace only. No command here changes an Android slot,
+signs a deployable image or launches a phone installation.
+
+Check the private set locally with Python 3.10+, OpenSSH and LZ4.
+
+```sh
+python3 native/board.py /absolute/path/to/owner/board
+```
+
+The [checker](board_check.py) validates file permissions, manifest hashes,
+the kernel release, the root digest and byte length inside the compressed
+initramfs, and the SSH identities for both servers. The board and parent
+directories must be private. The manifest protects against accidental
+mix-ups. Trust only inputs you built yourself.
+
+The optional `--load-root IFACE` mode requires an **already running** Akita
+lab kernel and the matching RAM loader. It expects an isolated USB link with
+the host at `169.254.42.2/16`, a direct route to `169.254.42.1` and no
+default route on that interface. It authenticates the pinned server, sends
+only the bound SquashFS to port 2222 and waits for the read-only checks on
+port 2223. The `--report IFACE` mode runs only those checks. The tool cannot
+start this kernel, configure the host link, change slots or install Linux.
+The [dummy USB test](../wifi/usb-ncm/) covers a synthetic upload on Linux.
+Physical USB and the post-boot report on Akita remain unverified.

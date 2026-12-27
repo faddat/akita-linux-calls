@@ -46,6 +46,23 @@ class TargetTests(unittest.TestCase):
 
 
 class BackendTests(unittest.TestCase):
+    def test_low_data_only_offers_opus_with_mono_cbr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = pathlib.Path(tmp) / "profile"
+            make_config(profile, bind_host="10.77.0.1", server_host="10.77.0.2",
+                        server_port=5060, account_user="1001", lab_mode=True, low_data=True)
+            config = (profile / "config").read_text()
+            account = (profile / "accounts").read_text()
+            self.assertIn("opus.so", config)
+            self.assertNotIn("g711.so", config)
+            self.assertIn("audio_codecs=opus/48000/2", account)
+            self.assertNotIn("PCMU", account)
+            self.assertIn("opus_bitrate            16000", config)
+            self.assertIn("opus_cbr                yes", config)
+            self.assertIn("opus_stereo             no", config)
+            self.assertIn("opus_sprop_stereo       no", config)
+            self.assertIn("audio_channels          1\n", config)
+
     def test_decline_and_remote_busy(self):
         self.assertEqual(classify_line("\r\rsip:1002@10.77.0.2:5060: session closed: 486 Busy Here"), "idle")
         self.assertEqual(classify_line("call: rejecting incoming call from sip:1001@10.77.0.1 (486 Busy Here)"), "idle")

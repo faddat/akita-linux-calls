@@ -1,10 +1,11 @@
 #!/bin/sh
-# Run only inside the private Debian ARM64 builder. All test traffic lives in
+# Run on a Linux host. All test traffic lives in
 # two temporary namespaces joined by a veth pair with no default routes.
 set -eu
 umask 077
 
-lab=${VOIP_LAB_DIR:-/work/voip/resilience}
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}
+lab=${VOIP_LAB_DIR:-$state_dir/akita-voip/resilience}
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 generator="$script_dir/make-stimuli.py"
 validator="$script_dir/validate-netem.py"
@@ -15,7 +16,7 @@ baresip=/usr/bin/baresip
 for path in "$ip" "$tc" "$baresip" "$generator" "$validator"; do
   [ -x "$path" ] || { echo "Required executable missing: $path" >&2; exit 2; }
 done
-sudo -n true || { echo 'Passwordless sudo is required in the private builder.' >&2; exit 2; }
+sudo -n true || { echo 'Passwordless sudo is required for temporary network namespaces.' >&2; exit 2; }
 
 run_id="netem-$(date +%Y%m%d%H%M%S)-$$"
 run_dir="$lab/results/$run_id"

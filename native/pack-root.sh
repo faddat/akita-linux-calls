@@ -25,6 +25,7 @@ for script in "$src"/../dialer/*.py; do
   install -Dm644 "$script" "$r/usr/local/lib/akita/dialer/$(basename "$script")"
 done
 install -Dm755 "$src/../audio/tools/alsa_readiness.py" "$r/usr/local/bin/akita-audio-status"
+install -Dm755 "$src/../audio/tools/usb_headset_readiness.py" "$r/usr/local/bin/akita-headset-status"
 install -Dm755 "$src/../display/diagnose.py" "$r/usr/local/bin/akita-display-status"
 install -Dm755 "$src/../cellular/readiness.py" "$r/usr/local/bin/akita-cellular-status"
 install -Dm755 "$src/../wifi/akita_wifi.py" "$r/usr/local/bin/akita-wifi-status"

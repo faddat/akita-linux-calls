@@ -9,6 +9,7 @@ import threading
 import time
 
 from backend import Baresip, classify_line, peer_summary
+from call_events import mute_event, registration_event
 from safety import (
     DEFAULT_HOST, DEFAULT_PORT, DialTargetError, configured_target, make_target,
     validate_account, validate_private_bind, validate_secret,
@@ -24,7 +25,8 @@ CSS = b"""
 window { background: #0a1619; color: #f1fbf7; }
 scrolledwindow { background: transparent; border: none; }
 window.dialog, .dialog { background: #102125; color: #f1f5f2; }
-window.dialog label, .dialog label { color: #f1f5f2; }
+window.dialog button label { color: inherit; }
+window.dialog checkbutton { min-height: 30px; }
 window.dialog entry, .dialog entry { font-size: 15px; padding: 8px; }
 label { color: #edf8f7; }
 label.headline { font-size: 20px; font-weight: 700; }
@@ -48,6 +50,7 @@ button.key { font-size: 23px; border-radius: 18px; min-height: 40px; }
 button.call, button.answer { background: #57e0b2; border-color: #57e0b2; color: #082820; border-radius: 26px; min-height: 46px; }
 button.call:active, button.answer:active { background: #3ac89e; }
 button.small { font-size: 12px; min-height: 28px; padding: 3px 9px; }
+button.silenced { background: #ffcc76; color: #351e00; border-color: #ffcc76; }
 button.end { background: #f4555e; border-color: #f4555e; color: #1e0608; border-radius: 26px; min-height: 46px; }
 button.end:active { background: #d23a45; }
 button:disabled { color: #81999e; background: #17292d; border-color: #214044; }
@@ -55,11 +58,17 @@ button:disabled { color: #81999e; background: #17292d; border-color: #214044; }
 
 
 class Dialer(Gtk.Application):
-    def __init__(self, lab_peer=None):
+    def __init__(self, lab_peer=None, low_data=False):
         super().__init__(application_id="org.akita.Calls")
         self.lab_peer = lab_peer
+        self.low_data = low_data
         self.backend = Baresip(lambda line: GLib.idle_add(self.backend_line, line))
         self.state = "starting"
+        self.registration = None
+        self.mute_pending = False
+        self.mute_revision = 0
+        self.last_health = False
+        self.setup_dialog = None
         self.call_started_at = None
         self.timer_label = None
         self.window = None
@@ -128,6 +137,9 @@ class Dialer(Gtk.Application):
         self.endpoint_badge = label(f"LAB  /  100{self.lab_peer}" if lab else "LOCAL", "badge")
         header.pack_start(self.endpoint_badge, False, False, 0)
         self.setup_button = button("Endpoint", "small", self.open_endpoint_setup)
+        self.mute_button = button("Mute", "small", self.on_mute)
+        self.mute_button.set_tooltip_text("Silence outgoing audio. Capture stays open during the call.")
+        header.pack_end(self.mute_button, False, False, 0)
         if not lab:
             header.pack_end(self.setup_button, False, False, 0)
         outer.pack_start(header, False, False, 0)
@@ -159,7 +171,8 @@ class Dialer(Gtk.Application):
             main.pack_start(self.status_label, False, False, 0)
             main.pack_start(self.timer_label, False, False, 0)
             outer.pack_start(main, True, True, 0)
-            outer.pack_start(label("Isolated SIP call  ·  G.711  ·  8 kHz", "meta"), False, False, 0)
+            media = "Opus  ·  16 kbit/s target" if self.low_data else "G.711  ·  8 kHz"
+            outer.pack_start(label(f"Isolated SIP call  ·  {media}", "meta"), False, False, 0)
             self.peer_label.set_margin_bottom(14)
             outer.pack_start(self.peer_label, False, False, 0)
         else:
@@ -206,6 +219,7 @@ class Dialer(Gtk.Application):
         self.window.show_all()
         self.set_buttons()
         self.call_button.grab_focus()
+        GLib.timeout_add_seconds(1, self.check_line)
         threading.Thread(target=self.start_backend, daemon=True).start()
 
     def start_backend(self):
@@ -216,53 +230,77 @@ class Dialer(Gtk.Application):
                     bind_host=settings["bind"], server_host=settings["host"],
                     server_port=int(settings["port"]), account_user=settings["account"],
                     auth_user=settings["auth_user"], auth_pass=settings["auth_pass"],
-                    lab_mode=self.lab_peer is not None,
+                    lab_mode=self.lab_peer is not None, low_data=self.low_data,
                 )
-                title = f"Lab peer {self.lab_peer} ready" if self.lab_peer else "Private Wi-Fi line ready"
-                description = f"Paired extension {self.lab_extension} ready" if self.lab_peer else "Enter a SIP extension"
-                GLib.idle_add(self.set_state, "idle", title, description)
             else:
-                self.backend.start()
-                GLib.idle_add(self.set_state, "idle", "Local test line ready", "Enter an extension to dial")
+                self.backend.start(low_data=self.low_data)
+            GLib.idle_add(self.line_started)
         except Exception as exc:
-            GLib.idle_add(self.set_state, "error", "Baresip unavailable", str(exc))
+            GLib.idle_add(self.line_start_failed, str(exc))
+
+    def line_start_failed(self, message):
+        self.last_health = False
+        self.registration = None
+        return self.set_state("error", "Baresip unavailable", message)
+
+    def line_started(self):
+        self.last_health = True
+        if self.state != "starting":
+            return False
+        if self.endpoint["auth_user"]:
+            self.show_registration()
+        elif self.endpoint["enabled"]:
+            title = f"Lab peer {self.lab_peer} ready" if self.lab_peer else "Private SIP line ready"
+            description = f"Paired extension {self.lab_extension} ready" if self.lab_peer else "Enter a SIP extension"
+            self.set_state("idle", title, description)
+        else:
+            self.set_state("idle", "Local test line ready", "Enter an extension to dial")
+        return False
+
+    def check_line(self):
+        if self.last_health and self.state != "starting" and not self.backend.running:
+            self.last_health = False
+            self.registration = None
+            self.set_state("error", "SIP process stopped", "Restart the dialer" if self.lab_peer else "Open Endpoint to reconnect")
+        return True
+
+    def show_registration(self):
+        if self.registration == "registered":
+            self.set_state("idle", "SIP registered", "Enter an extension to dial")
+        elif self.registration == "failed":
+            self.set_state("error", "Registration failed", "Check the endpoint and login")
+        else:
+            self.set_state("idle", "Registering…", "Waiting for the SIP server")
 
     def open_endpoint_setup(self, _button):
         if self.lab_peer is not None:
             return
         dialog = Gtk.Dialog(title="SIP endpoint", transient_for=self.window, modal=True)
         dialog.set_decorated(False)
-        dark = Gdk.RGBA()
-        dark.parse("#101513")
-        ink = Gdk.RGBA()
-        ink.parse("#f1f5f2")
-        dialog.override_background_color(Gtk.StateFlags.NORMAL, dark)
-        dialog.override_color(Gtk.StateFlags.NORMAL, ink)
-        actions = dialog.get_action_area()
-        actions.override_background_color(Gtk.StateFlags.NORMAL, dark)
-        actions.override_color(Gtk.StateFlags.NORMAL, ink)
+        dialog.get_style_context().add_class("dialog")
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Apply", Gtk.ResponseType.OK)
-        dialog.set_default_size(340, 540)
+        apply_button = dialog.add_button("Apply", Gtk.ResponseType.OK)
+        apply_button.get_style_context().add_class("call")
+        dialog.set_default_size(340, min(684, max(500, self.window.get_allocated_height() - 24)))
         dialog.set_size_request(320, 420)
         box = dialog.get_content_area()
-        box.override_background_color(Gtk.StateFlags.NORMAL, dark)
-        box.override_color(Gtk.StateFlags.NORMAL, ink)
-        box.set_border_width(18)
-        box.set_spacing(12)
+        box.set_border_width(14)
+        box.set_spacing(9)
         dialog_title = Gtk.Label(label="SIP endpoint", xalign=0)
         dialog_title.get_style_context().add_class("headline")
         box.pack_start(dialog_title, False, False, 0)
-        enable = Gtk.CheckButton(label="Enable private Wi-Fi SIP endpoint")
+        enable = Gtk.CheckButton(label="Use a private SIP peer")
         enable.set_active(self.endpoint["enabled"])
-        enable.override_color(Gtk.StateFlags.NORMAL, ink)
         box.pack_start(enable, False, False, 0)
+        low_data = Gtk.CheckButton(label="Low data · Opus only, 16 kbit/s")
+        low_data.set_active(self.low_data)
+        box.pack_start(low_data, False, False, 0)
         hint = Gtk.Label(
-            label="This opt-in binds SIP only to the private address you enter.\n"
-                  "Public and non-local remote hosts are blocked.", xalign=0
+            label="Use a trusted network. Both ends need Opus for low-data calls.", xalign=0
         )
+        hint.set_line_wrap(True)
+        hint.set_max_width_chars(34)
         hint.get_style_context().add_class("muted")
-        hint.override_color(Gtk.StateFlags.NORMAL, Gdk.RGBA(0.60, 0.66, 0.63, 1.0))
         box.pack_start(hint, False, False, 0)
 
         grid = Gtk.Grid(row_spacing=10, column_spacing=12)
@@ -270,37 +308,47 @@ class Dialer(Gtk.Application):
         fields = (
             ("Remote host", "host", "10.77.0.2 or .local"),
             ("Remote port", "port", "5060"),
-            ("Phone's Wi-Fi IP", "bind", "10.77.0.1"),
+            ("This phone’s IP", "bind", "10.77.0.1"),
             ("SIP account", "account", "extension or login"),
             ("Auth user (optional)", "auth_user", ""),
             ("Password (optional)", "auth_pass", ""),
         )
-        self._setup_fields = {}
+        setup_fields = {}
         for row, (label, key, placeholder) in enumerate(fields):
             caption = Gtk.Label(label=label, xalign=0)
-            caption.override_color(Gtk.StateFlags.NORMAL, ink)
             entry = Gtk.Entry()
+            caption.set_mnemonic_widget(entry)
+            entry.get_accessible().set_name(label)
             entry.set_placeholder_text(placeholder)
             entry.set_text(self.endpoint[key])
             entry.set_width_chars(12)
             entry.set_hexpand(True)
             if key == "auth_pass":
                 entry.set_visibility(False)
+                entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+                entry.set_max_length(128)
+            elif key == "port":
+                entry.set_input_purpose(Gtk.InputPurpose.DIGITS)
+                entry.set_max_length(5)
+            else:
+                entry.set_input_hints(Gtk.InputHints.NO_SPELLCHECK)
             grid.attach(caption, 0, row, 1, 1)
             grid.attach(entry, 1, row, 1, 1)
-            self._setup_fields[key] = entry
+            setup_fields[key] = entry
         form_scroll = Gtk.ScrolledWindow()
         form_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         form_scroll.set_shadow_type(Gtk.ShadowType.NONE)
         form_scroll.add(grid)
         box.pack_start(form_scroll, True, True, 0)
+        self.setup_dialog = dialog
         dialog.show_all()
         response = dialog.run()
-        if response == Gtk.ResponseType.OK:
+        self.setup_dialog = None
+        if response == Gtk.ResponseType.OK and self.state in ("idle", "error"):
             try:
                 enabled = enable.get_active()
                 settings = {key: entry.get_text() if key == "auth_pass" else entry.get_text().strip()
-                            for key, entry in self._setup_fields.items()}
+                            for key, entry in setup_fields.items()}
                 if enabled:
                     make_target("1002", settings["host"], int(settings["port"]))
                     settings["bind"] = validate_private_bind(settings["bind"])
@@ -315,14 +363,14 @@ class Dialer(Gtk.Application):
                 else:
                     settings = dict(host=DEFAULT_HOST, port=str(DEFAULT_PORT), bind=DEFAULT_HOST,
                                     account="akita-test", auth_user="", auth_pass="")
+                self.low_data = low_data.get_active()
                 self.endpoint = {**settings, "enabled": enabled}
+                self.registration = None
                 dialog.destroy()
-                self.endpoint_badge.set_text("WI-FI SIP" if enabled else "LOCAL TEST")
-                self.scope_label.set_text(
-                    "Private Wi-Fi peer  ·  endpoint opt-in" if enabled
-                    else "Private SIP extension  ·  loopback only"
-                )
-                self.call_button.set_label("Call private SIP extension" if enabled else "Call local extension")
+                self.endpoint_badge.set_text("SIP" if enabled else "LOCAL")
+                scope = "Private peer" if enabled else "Loopback only"
+                self.scope_label.set_text(scope + ("  ·  Opus 16 kbit/s" if self.low_data else "  ·  SIP"))
+                self.call_button.set_label("Call extension" if enabled else "Call local extension")
                 self.set_state("starting", "Restarting SIP line…", "Applying endpoint settings")
                 threading.Thread(target=self.restart_backend, daemon=True).start()
             except (DialTargetError, ValueError) as exc:
@@ -350,6 +398,8 @@ class Dialer(Gtk.Application):
         self.entry.set_position(-1)
 
     def on_dial(self, _button):
+        if self.endpoint["auth_user"] and self.registration != "registered":
+            return
         try:
             if self.lab_extension is not None:
                 if self.entry.get_text().strip() != self.lab_extension:
@@ -358,7 +408,7 @@ class Dialer(Gtk.Application):
             else:
                 uri = configured_target(self.entry.get_text(), self.endpoint["host"], int(self.endpoint["port"]))
             self.backend.dial(uri)
-            self.set_state("calling", "Calling lab peer…" if self.lab_peer else "Calling local extension…", peer_summary(uri))
+            self.set_state("calling", "Calling lab peer…" if self.lab_peer else "Calling extension…", peer_summary(uri))
         except (DialTargetError, RuntimeError) as exc:
             self.set_state("error", "Call not started", str(exc))
 
@@ -368,6 +418,27 @@ class Dialer(Gtk.Application):
             self.set_state("answering", "Answering…", self.peer_label.get_text())
         except RuntimeError as exc:
             self.set_state("error", "Unable to answer", str(exc))
+
+    def on_mute(self, _button):
+        if self.state != "active" or self.mute_pending:
+            return
+        self.mute_pending = True
+        self.mute_revision += 1
+        self.mute_button.set_sensitive(False)
+        self.mute_button.set_label("Wait…")
+        try:
+            self.backend.command("/mute")
+        except RuntimeError:
+            self.mute_timeout(self.mute_revision)
+            return
+        GLib.timeout_add_seconds(3, self.mute_timeout, self.mute_revision)
+
+    def mute_timeout(self, revision):
+        if self.state == "active" and self.mute_pending and self.mute_revision == revision:
+            # The command toggles. Retrying could turn the outgoing audio back on.
+            self.status_label.set_text("Mute unconfirmed")
+            self.mute_button.set_label("Unknown")
+        return False
 
     def on_hangup(self, _button):
         try:
@@ -380,6 +451,7 @@ class Dialer(Gtk.Application):
     def finish_hangup(self):
         if self.state == "ending":
             # Missing termination event must never silently imply that capture stopped.
+            self.registration = None
             self.set_state("starting", "Closing audio…", "Resetting the line")
             threading.Thread(target=self.restart_backend, daemon=True).start()
         return False
@@ -388,14 +460,38 @@ class Dialer(Gtk.Application):
         self.set_buttons()
 
     def backend_line(self, line):
+        if self.endpoint["auth_user"]:
+            registration = registration_event(line, self.endpoint["account"], self.endpoint["host"])
+            if registration is not None:
+                self.registration = registration
+                if self.state in ("idle", "error"):
+                    self.show_registration()
+                return
+        muted = mute_event(line)
+        if self.state == "active" and self.mute_pending and muted is not None:
+            self.mute_pending = False
+            self.mute_button.set_sensitive(True)
+            self.mute_button.set_label("Unmute" if muted else "Mute")
+            style = self.mute_button.get_style_context()
+            (style.add_class if muted else style.remove_class)("silenced")
+            self.status_label.set_text("Outgoing audio muted" if muted else "Connected")
+            if self.lab_peer:
+                print(f"AKITA_MUTE {self.lab_peer} {int(muted)}", flush=True)
+            return
         state = classify_line(line)
         if state == "incoming":
+            if self.setup_dialog:
+                self.setup_dialog.response(Gtk.ResponseType.CANCEL)
             self.set_state("incoming", "Incoming call", peer_summary(line))
         elif state == "active":
-            self.set_state("active", "Connected", peer_summary(line))
+            if self.state != "active":
+                self.set_state("active", "Connected", peer_summary(line))
         elif state == "idle" and self.state in ("active", "incoming", "calling", "ringing", "answering", "ending"):
+            if self.endpoint["auth_user"] and self.registration != "registered":
+                self.show_registration()
+                return
             title = f"Lab peer {self.lab_peer} ready" if self.lab_peer else (
-                "Private Wi-Fi line ready" if self.endpoint["enabled"] else "Local test line ready"
+                "Private SIP line ready" if self.endpoint["enabled"] else "Local test line ready"
             )
             description = f"Paired extension {self.lab_extension} ready" if self.lab_peer else title
             self.set_state("idle", "Call ended", description)
@@ -409,6 +505,11 @@ class Dialer(Gtk.Application):
             # Lab confirmation uses only the state, never addresses or account data.
             print(f"AKITA_STATE {self.lab_peer} {state}", flush=True)
         if state == "active" and previous != "active":
+            self.mute_pending = False
+            self.mute_revision += 1
+            self.mute_button.set_label("Mute")
+            self.mute_button.set_sensitive(True)
+            self.mute_button.get_style_context().remove_class("silenced")
             self.call_started_at = time.monotonic()
             self.update_call_timer()
             GLib.timeout_add_seconds(1, self.update_call_timer)
@@ -442,8 +543,11 @@ class Dialer(Gtk.Application):
         self.answer_button.set_visible(self.state == "incoming")
         self.end_button.set_visible(not idle)
         self.end_button.set_label("Decline" if self.state == "incoming" else "End call")
+        self.mute_button.set_visible(self.state == "active")
+        self.setup_button.set_visible(self.lab_peer is None and self.state != "active")
         self.setup_button.set_sensitive(self.state in {"idle", "error"})
-        self.call_button.set_sensitive(ready and has_target and self.state in ("idle", "error"))
+        can_dial = not self.endpoint["auth_user"] or self.registration == "registered"
+        self.call_button.set_sensitive(ready and can_dial and has_target and self.state in ("idle", "error"))
         self.answer_button.set_sensitive(ready and self.state == "incoming")
         self.end_button.set_sensitive(ready and self.state in ("calling", "ringing", "answering", "active", "incoming"))
 
@@ -456,6 +560,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Touch-first Baresip test dialer")
     parser.add_argument("--lab-peer", type=int, choices=(1, 2), metavar="{1,2}",
                         help="opt into the isolated 10.77.0.1/10.77.0.2 lab pair")
+    parser.add_argument("--low-data", action="store_true", help="Use mono Opus with a 16 kbit/s payload target")
     args = parser.parse_args()
-    app = Dialer(args.lab_peer)
+    app = Dialer(args.lab_peer, args.low_data)
     raise SystemExit(app.run([sys.argv[0]]))

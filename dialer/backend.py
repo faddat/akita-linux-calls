@@ -20,16 +20,25 @@ def make_config(
     directory: pathlib.Path, *, bind_host: str = "127.0.0.1",
     server_host: str = "127.0.0.1", server_port: int = 5062,
     account_user: str = "akita-test", auth_user: str = "", auth_pass: str = "",
-    lab_mode: bool = False,
+    lab_mode: bool = False, low_data: bool = False,
 ) -> None:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    rate = "48000" if low_data else "8000" if lab_mode else "8000-48000"
+    opus_options = [
+        "opus_bitrate            16000",
+        "opus_application        voip",
+        "opus_complexity         8",
+        "opus_cbr                yes",
+        "opus_stereo             no",
+        "opus_sprop_stereo       no",
+    ] if low_data else []
     (directory / "config").write_text(
         "\n".join([
             "module_path             /usr/lib/baresip/modules",
             "module                  stdio.so",
             "module                  uuid.so",
             "module                  alsa.so",
-            "module                  g711.so",
+            *([] if low_data else ["module                  g711.so"]),
             "module                  opus.so",
             "module_app              account.so",
             "module_app              menu.so",
@@ -37,8 +46,9 @@ def make_config(
             "audio_player            alsa,default",
             "audio_source            alsa,default",
             "audio_alert             alsa,default",
-            f"audio_srate             {'8000' if lab_mode else '8000-48000'}",
-            "audio_channels          1-2",
+            f"audio_srate             {rate}",
+            f"audio_channels          {'1' if low_data else '1-2'}",
+            *opus_options,
             "audio_level             yes",
             "rtcp_enable             yes",
             "",
@@ -51,7 +61,10 @@ def make_config(
         account += f";auth_user={auth_user};auth_pass={auth_pass};outbound=sip:{server_host}:{server_port};regint=300"
     else:
         account += ";regint=0"
-    if lab_mode:
+    if low_data:
+        # Opus SDP uses a two-channel RTP mapping even for mono speech.
+        account += ";audio_codecs=opus/48000/2"
+    elif lab_mode:
         account += ";audio_codecs=PCMU/8000/1"
     (directory / "accounts").write_text(account + "\n", encoding="utf-8")
     os.chmod(directory / "config", 0o600)
@@ -65,68 +78,200 @@ class Baresip:
         self.process: subprocess.Popen[str] | None = None
         self.directory: pathlib.Path | None = None
         self._master_fd: int | None = None
+        self._lifecycle_lock = threading.RLock()
+        self._state_lock = threading.RLock()
         self._lock = threading.Lock()
         self._reader: threading.Thread | None = None
+        self._generation = 0
 
     @property
     def running(self) -> bool:
-        return self.process is not None and self.process.poll() is None
+        with self._state_lock:
+            return self.process is not None and self.process.poll() is None
 
     def start(self, *, bind_host: str = "127.0.0.1", server_host: str = "127.0.0.1",
               server_port: int = 5062, account_user: str = "akita-test",
-              auth_user: str = "", auth_pass: str = "", lab_mode: bool = False) -> None:
-        if self.running:
-            return
-        binary = shutil.which(self.executable)
-        if not binary:
-            raise RuntimeError("Baresip is missing. Install the baresip package first.")
-        self.directory = pathlib.Path(tempfile.mkdtemp(prefix="akita-dialer-"))
-        os.chmod(self.directory, 0o700)
-        make_config(self.directory, bind_host=bind_host, server_host=server_host,
-                    server_port=server_port, account_user=account_user,
-                    auth_user=auth_user, auth_pass=auth_pass, lab_mode=lab_mode)
-        master_fd, slave_fd = pty.openpty()
-        try:
-            self.process = subprocess.Popen(
-                [binary, "-f", str(self.directory), "-n", bind_host], stdin=slave_fd,
-                stdout=slave_fd, stderr=slave_fd, close_fds=True,
-            )
-        except Exception:
-            os.close(master_fd)
-            shutil.rmtree(self.directory, ignore_errors=True)
-            self.directory = None
-            raise
-        finally:
-            os.close(slave_fd)
-        self._master_fd = master_fd
-        self._reader = threading.Thread(target=self._read_lines, daemon=True)
-        self._reader.start()
-        time.sleep(0.2)
-        if not self.running:
-            raise RuntimeError("Baresip exited during startup; check its installed audio and codec modules.")
+              auth_user: str = "", auth_pass: str = "", lab_mode: bool = False,
+              low_data: bool = False) -> None:
+        with self._lifecycle_lock:
+            if self.running:
+                return
+            self._shutdown_handles(*self._take_state())
 
-    def _read_lines(self) -> None:
-        assert self._master_fd is not None
-        pending = b""
-        while self.process is not None:
+            binary = shutil.which(self.executable)
+            if not binary:
+                raise RuntimeError("Baresip is missing. Install the baresip package first.")
+
+            directory: pathlib.Path | None = None
+            master_fd: int | None = None
+            slave_fd: int | None = None
+            process: subprocess.Popen[str] | None = None
             try:
-                data = os.read(self._master_fd, 4096)
+                directory = pathlib.Path(tempfile.mkdtemp(prefix="akita-dialer-"))
+                os.chmod(directory, 0o700)
+                make_config(directory, bind_host=bind_host, server_host=server_host,
+                            server_port=server_port, account_user=account_user,
+                            auth_user=auth_user, auth_pass=auth_pass, lab_mode=lab_mode,
+                            low_data=low_data)
+                master_fd, slave_fd = pty.openpty()
+                process = subprocess.Popen(
+                    [binary, "-f", str(directory), "-n", bind_host], stdin=slave_fd,
+                    stdout=slave_fd, stderr=slave_fd, close_fds=True,
+                )
+            except BaseException:
+                self._safe_close(master_fd)
+                self._safe_close(slave_fd)
+                if directory is not None:
+                    shutil.rmtree(directory, ignore_errors=True)
+                raise
+            else:
+                self._safe_close(slave_fd)
+
+            try:
+                with self._state_lock:
+                    self._generation += 1
+                    generation = self._generation
+                    self.process = process
+                    self.directory = directory
+                    self._master_fd = master_fd
+                    reader = threading.Thread(
+                        target=self._read_lines, args=(process, master_fd, generation), daemon=True
+                    )
+                    self._reader = reader
+                reader.start()
+            except BaseException:
+                self._shutdown_handles(*self._take_state(process))
+                raise
+
+            time.sleep(0.2)
+            if process.poll() is not None:
+                self._shutdown_handles(*self._take_state(process))
+                if reader is not threading.current_thread():
+                    reader.join(timeout=1)
+                # The reader may have observed EOF and detached state just
+                # before this startup check. Repeating rmtree closes that
+                # cleanup race while this lifecycle lock excludes a restart.
+                shutil.rmtree(directory, ignore_errors=True)
+                raise RuntimeError(
+                    "Baresip exited during startup; check its installed audio and codec modules."
+                )
+
+    def _read_lines(
+        self, process: subprocess.Popen[str], master_fd: int, generation: int
+    ) -> None:
+        pending = b""
+        try:
+            while self._is_current(process, generation):
+                try:
+                    data = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                pending += data
+                while b"\n" in pending:
+                    raw, pending = pending.split(b"\n", 1)
+                    if not self._emit_line(process, generation,
+                                           raw.decode("utf-8", errors="replace").rstrip("\r")):
+                        return
+            if pending:
+                self._emit_line(process, generation,
+                                pending.decode("utf-8", errors="replace").rstrip("\r"))
+        finally:
+            self._reader_finished(process, master_fd, generation)
+
+    def _is_current(self, process: subprocess.Popen[str], generation: int) -> bool:
+        with self._state_lock:
+            return self._generation == generation and self.process is process
+
+    def _emit_line(
+        self, process: subprocess.Popen[str], generation: int, line: str
+    ) -> bool:
+        # Serialize callback delivery with generation changes. The UI callback
+        # only queues work, so a restart cannot admit a late old-process line.
+        with self._state_lock:
+            if self._generation != generation or self.process is not process:
+                return False
+            self.on_line(line)
+            return True
+
+    def _reader_finished(
+        self, process: subprocess.Popen[str], master_fd: int, generation: int
+    ) -> None:
+        with self._state_lock:
+            if self._generation != generation or self.process is not process:
+                return
+            handles = self._take_state(process)
+        self._shutdown_handles(*handles)
+
+    def _take_state(
+        self, expected: subprocess.Popen[str] | None = None
+    ) -> tuple[subprocess.Popen[str] | None, int | None, pathlib.Path | None,
+               threading.Thread | None]:
+        with self._state_lock:
+            if expected is not None and self.process is not expected:
+                return None, None, None, None
+            process, master_fd, directory, reader = (
+                self.process, self._master_fd, self.directory, self._reader
+            )
+            self._generation += 1
+            self.process = None
+            self._master_fd = None
+            self.directory = None
+            self._reader = None
+            return process, master_fd, directory, reader
+
+    @staticmethod
+    def _safe_close(fd: int | None) -> None:
+        if fd is not None:
+            try:
+                os.close(fd)
             except OSError:
-                break
-            if not data:
-                break
-            pending += data
-            while b"\n" in pending:
-                raw, pending = pending.split(b"\n", 1)
-                self.on_line(raw.decode("utf-8", errors="replace").rstrip("\r"))
-        if pending:
-            self.on_line(pending.decode("utf-8", errors="replace").rstrip("\r"))
+                pass
+
+    def _shutdown_handles(
+        self, process: subprocess.Popen[str] | None, master_fd: int | None,
+        directory: pathlib.Path | None, reader: threading.Thread | None,
+    ) -> None:
+        try:
+            if process is not None and process.poll() is None:
+                try:
+                    if master_fd is not None:
+                        os.write(master_fd, b"q\n")
+                    process.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            process.kill()
+                        except OSError:
+                            pass
+                        process.wait()
+        finally:
+            self._safe_close(master_fd)
+            try:
+                if (reader is not None and reader.ident is not None
+                        and reader is not threading.current_thread()):
+                    reader.join(timeout=1)
+            finally:
+                if directory is not None:
+                    shutil.rmtree(directory, ignore_errors=True)
 
     def command(self, command: str) -> None:
-        if not self.running or self._master_fd is None:
-            raise RuntimeError("Baresip is not running.")
-        with self._lock:
-            os.write(self._master_fd, (command + "\n").encode("utf-8"))
+        with self._lifecycle_lock:
+            with self._state_lock:
+                if self.process is None or self.process.poll() is not None or self._master_fd is None:
+                    raise RuntimeError("Baresip is not running.")
+                with self._lock:
+                    try:
+                        os.write(self._master_fd, (command + "\n").encode("utf-8"))
+                    except OSError as exc:
+                        raise RuntimeError("Baresip is not running.") from exc
 
     def dial(self, uri: str) -> None:
         self.command(f"/dial {uri}")
@@ -138,28 +283,8 @@ class Baresip:
         self.command("/hangup")
 
     def close(self) -> None:
-        process, self.process = self.process, None
-        if process and process.poll() is None:
-            try:
-                if self._master_fd is not None:
-                    os.write(self._master_fd, b"q\n")
-                process.wait(timeout=2)
-            except (OSError, subprocess.TimeoutExpired):
-                process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-        if self.directory:
-            shutil.rmtree(self.directory, ignore_errors=True)
-            self.directory = None
-        if self._master_fd is not None:
-            try:
-                os.close(self._master_fd)
-            except OSError:
-                pass
-            self._master_fd = None
+        with self._lifecycle_lock:
+            self._shutdown_handles(*self._take_state())
 
 
 def classify_line(line: str) -> str | None:

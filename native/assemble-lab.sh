@@ -3,8 +3,8 @@
 # Assemble a private two-guest laboratory in a disposable ARM64 Linux builder.
 set -euo pipefail
 umask 077
-if [[ $# != 3 || $EUID -eq 0 || $(uname -m) != aarch64 || $(uname -s) != Linux ]]; then
-  echo "Run as an unprivileged Linux ARM64 user with sudo: $0 MANJARO KERNEL_BUILD FRESH_DIR" >&2
+if [[ ( $# != 3 && $# != 6 ) || $EUID -eq 0 || $(uname -m) != aarch64 || $(uname -s) != Linux ]]; then
+  echo "Run as an unprivileged Linux ARM64 user with sudo: $0 MANJARO KERNEL_BUILD FRESH_DIR [--owner-firmware WIFI_DIR BLUETOOTH_DIR]" >&2
   exit 1
 fi
 src=$(dirname "$(realpath "$0")")
@@ -15,12 +15,26 @@ k=$build/kernel-out
 release=$k/include/config/kernel.release
 test -s "$k/arch/arm64/boot/Image"
 test -s "$release"
+firmware=()
+if [[ $# == 6 ]]; then
+  [[ $4 == --owner-firmware ]]
+  firmware=("$(realpath "$5")" "$(realpath "$6")")
+  dtb="$k/arch/arm64/boot/dts/exynos/google/zuma-akita.dtb"
+  [[ $(fdtget -t s "$dtb" / compatible) == "google,zuma-akita "* ]]
+  grep -Fxq '# CONFIG_SCSI_UFSHCD is not set' "$k/.config"
+  grep -Fxq '# CONFIG_PCIE_GS201_CP is not set' "$k/.config"
+  if grep -Eq '^CONFIG_(EXYNOS_MODEM_IF|TRUSTY|GOOGLE_GSA|CHARGER_MAX77759|CHARGER_MAX77779)=[ym]$' "$k/.config"; then
+    echo 'Rejecting a different modem, audio processor or charger configuration.' >&2
+    exit 1
+  fi
+  echo 'Owner firmware selected. All generated files must stay private.'
+fi
 test -s "$build/modules/lib/modules/$(cat "$release")/modules.dep"
 [[ $base != / && $out != "$base"/* && ! -e $out && ! -L $3 ]]
 mkdir -m 700 "$out"
 lab=$out/lab
 mkdir -m 700 "$lab"
-sudo "$src/stage-root.sh" "$base" "$out/stage"
+sudo "$src/stage-root.sh" "$base" "$out/stage" "${firmware[@]}"
 sudo env JOBS="${JOBS:-2}" "$src/pack-root.sh" "$out/stage" "$build" "$lab/root.sqfs"
 sudo chown "$(id -u):$(id -g)" "$lab/root.sqfs"
 chmod 600 "$lab/root.sqfs"
@@ -31,6 +45,19 @@ for guest in one two; do
   mkdir "$lab/$guest"
   install -m 600 "$out/$guest/"{host.pub,initramfs.cpio.lz4} "$lab/$guest/"
 done
+if [[ $# == 6 ]]; then
+  # The board identity is different from both QEMU identities. This leaves
+  # isolated build inputs for offline packaging only, never a flash bundle.
+  device=$out/board
+  mkdir "$device"
+  ln "$lab/root.sqfs" "$device/root.sqfs"
+  ln "$lab/Image" "$device/Image"
+  install -m 600 "$dtb" "$device/zuma-akita.dtb"
+  ssh-keygen -q -t ed25519 -N '' -C akita-private-board -f "$device/client"
+  "$src/build-initramfs.sh" "$device/root.sqfs" "$release" "$out/akita" "$device/client.pub"
+  install -m 600 "$out/akita/"{host.pub,initramfs.cpio.lz4} "$device/"
+  (cd "$device" && sha256sum Image zuma-akita.dtb root.sqfs client client.pub host.pub initramfs.cpio.lz4 > SHA256SUMS)
+fi
 cd "$lab"
 sha256sum Image root.sqfs client client.pub {one,two}/{host.pub,initramfs.cpio.lz4} > SHA256SUMS
 echo "Private lab built in $lab. Keep all keys and images local."

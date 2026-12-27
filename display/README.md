@@ -42,15 +42,39 @@ the corresponding DT nodes are disabled there. The local kernel profile notes
 repository currently has no GitHub Release entries, so tag availability and
 channel promotion should be checked separately before calling a build stable.
 
+## Panel and memory checks
+
+An MP1.0 unit on CP4A.261205.008.B2 reported `google-ak3b.80801e`, matching
+the panel label in the [Akita notes](https://github.com/omamobile/omamobile/blob/main/device/akita/NOTES.md).
+With a single authorized USB device running Android, the optional command below
+filters out unrelated boot arguments on the phone before returning the model.
+This observation does not replace the driver's panel ID check.
+
+```sh
+python3 display/panel.py --read-android-panel
+```
+
+To compare a #330 candidate DTB with the four local [factory fixtures](../#compare-with-the-factory-image),
+run the following in the repository root.
+
+```sh
+python3 display/check_memory.py /path/to/zuma-akita.dtb stock/full-base-*.dtb
+```
+
+The check follows the display controller's memory references and verifies the
+1080 × 2400 boot framebuffer, its stride, and the 64 MiB reusable pool with
+2 MiB alignment. No fixed reservation conflicted with the splash or the
+allocation window from `0xc4000000` up to `0xd4000000` (exclusive). The
+candidate had 16 fixed ranges, including the expected splash itself. Each
+stock tree had 34. There is still a movable Wi-Fi pool in the candidate and
+14 potentially competing allocations in each stock tree. These are different
+configurations. The bootloader can change the final map before Linux starts.
+
 ## Integration feasibility for this baseline
 
-The available `out/kernel2` directory is a build output (config, release
-string, image and DTB), and `reference/` is the Omamobile userspace tree. The
-exact kernel source archive was later supplied separately. In a disposable
-builder extraction, the complete five-commit PR #330 patch applied cleanly to
-that `03014b76` source; Akita's DTB and the three changed driver objects built
-with its baseline config plus the AK3B option. Details and the repeatable
-command are below. The archive and shared source tree were left unchanged.
+The full five-commit PR #330 patch applied to the pinned `03014b76` source in
+a disposable builder. The standalone driver object check is below. The
+[combined check](../kernel/) also linked the modules in a separate tree.
 
 The upstream shape looks practical: PR #330 is a five-commit kernel series,
 with its DTS enabling the 64 MiB display pool, boot framebuffer, DSIM0 and

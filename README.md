@@ -1,26 +1,30 @@
 # Akita Calls · Manjaro ARM for the Pixel 8a
 
-**Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** The guests boot straight into Linux with systemd and Phosh. A GTK dialer controls Baresip, and two ALSA loopback cards carry different synthetic voices over a private SIP/RTP network.
+**Two Manjaro ARM guests can make and receive voice calls. The Pixel 8a port is still experimental.** Both guests boot straight into Linux with systemd and Phosh. The GTK dialer uses Baresip to call the other guest directly or through a private SIP server. Two ALSA loopback cards carry different synthetic voices.
 
 [Run the two-guest lab](native/) · [Read the call tests](voip/) · [Review the boot limits](boot/) · [Check recovery constraints](recovery/)
 
 <p>
-  <img src="docs/screens/ready.png" width="29%" alt="Manjaro guest one ready to call Bob">
-  <img src="docs/screens/incoming.png" width="29%" alt="Incoming call from Alice with Answer and Decline controls">
-  <img src="docs/screens/connected.png" width="29%" alt="Connected call with timer and End call button">
+  <img src="docs/screens/registered.png" width="29%" alt="Registered Manjaro guest with extension 1002 entered">
+  <img src="docs/screens/extension.png" width="29%" alt="Incoming call from extension 1001 with Answer and Decline controls">
+  <img src="docs/screens/answered.png" width="29%" alt="Connected Opus call with timer, mute and end call buttons">
 </p>
 
-These are real screenshots from the virtual lab. Alice and Bob are test extensions. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
+These screenshots show a private test call between extensions 1001 and 1002. **There is no verified phone installation, cellular data, carrier calling or emergency service. Do not flash these artifacts or depend on this project for a hike.**
+
+## Can a data plan carry a call?
+
+The dialer can carry voice over a working IP connection to a reachable SIP peer or server. No SIM data session has been established under Linux on this Pixel 8a. The guest network is isolated. A working Android data plan does not establish a Linux data path, and carrier voice needs additional modem, IMS and audio integration.
 
 ## What works
 
 | Area | Verified | Still open |
 | --- | --- | --- |
 | [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot and sustain a session on the physical 8a. |
-| [Voice over IP](voip/) | A call, return call and decline via the actual GTK controls. Both synthetic voices reached the opposite guest. Separate Debian tests exercised an authenticated private registrar and simulated loss and delay. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
+| [Voice over IP](voip/) | Direct and registered calls, return calls, decline and microphone mute. G.711 and low-data Opus passed two-way speech checks. The [guest lab](native/) also returns an echo. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
 | [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. Offline tests unpack five v4 components and separately round-trip temporary copies through AOSP AVB with a disposable test key. | Bootloader acceptance, a verified recovery path and hardware tests. A RAM root does not imply write-free boot. |
-| [Display](display/) and [Wi-Fi](wifi/) | Compiled the AK3B driver objects in a separate check. Matched the baseline BCM4383 config, device tree and locally extracted firmware inventory. | On-device display, touch, radio and Wi-Fi association with this build. |
-| [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics. Built an isolated [kernel compile check](kernel/) with disabled board candidates. Tested modem userspace with simulated traffic. | Audio-processor bring-up, routing, amplifier protection, modem PCIe support, SIM registration, data, IMS and VoLTE. |
+| [Display](display/) and [Wi-Fi](wifi/) | An Android panel label matches the AK3B reference. Checked the experimental display tree against four stock trees. Matched the BCM4383 driver and owner firmware inventory. Tested the [USB receiver](wifi/usb-ncm/) on emulated USB hardware. | Actual panel handoff, touch, USB enumeration and Wi-Fi association with this build. |
+| [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics. Linked a separate [display, audio and modem kernel](kernel/) with audio and modem board candidates disabled. [Modem userspace tests](cellular/OMAMOBILE-BUILD.md) used simulated traffic. | Audio-processor startup, routing, amplifier protection, modem PCIe support, device policies, SIM registration, data, IMS and VoLTE. |
 
 The default [lab kernel](native/ram.config) leaves the internal UFS driver and modem stack out. The experimental peripheral work is compiled separately. The lab uses QEMU's virtual hardware. Stock Android having LTE would establish nothing about LTE on this Linux build.
 

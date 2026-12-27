@@ -6,8 +6,8 @@ set -euo pipefail
 # The private parent remains 0700. Installed system files must also work
 # for the non-root Phosh seat when a caller uses a restrictive umask.
 umask 022
-[[ $# -ge 2 && $# -le 3 && $EUID -eq 0 && $(uname -m) = aarch64 ]] || {
-  echo "Usage as root: $0 MANJARO_DIR NEW_STAGE_DIR [PRIVATE_WIFI_DIR]" >&2
+[[ $# -ge 2 && $# -le 4 && $EUID -eq 0 && $(uname -m) = aarch64 ]] || {
+  echo "Usage as root: $0 MANJARO_DIR NEW_STAGE_DIR [PRIVATE_WIFI_DIR [PRIVATE_BT_DIR]]" >&2
   exit 1
 }
 src=$(dirname "$(realpath "$0")")
@@ -68,14 +68,9 @@ install -d "$r/etc/NetworkManager/conf.d"
 printf '[keyfile]\nunmanaged-devices=except:type:wifi\n' >"$r/etc/NetworkManager/conf.d/90-ram-lab.conf"
 install -d "$r/etc/modprobe.d"
 printf 'blacklist pcie_gs201\nblacklist brcmfmac\nblacklist phy_zuma_pcie\n' >"$r/etc/modprobe.d/akita-lab.conf"
-if [[ $# -eq 3 ]]; then
-  fw=$(realpath "$3")
-  (cd "$fw" && sha256sum --strict -c MANIFEST.sha256)
-  for ext in bin clm_blob txcap_blob txt; do
-    name=brcmfmac4383-pcie.google,zuma-akita.$ext
-    [[ -f $fw/brcm/$name && ! -L $fw/brcm/$name ]]
-    install -Dm644 "$fw/brcm/$name" "$r/usr/lib/firmware/updates/brcm/$name"
-  done
+printf 'blacklist hci_uart\nblacklist btbcm\n' >>"$r/etc/modprobe.d/akita-lab.conf"
+if [[ $# -ge 3 ]]; then
+  python3 -I "$src/firmware.py" "$r" "${@:3}"
 fi
 chroot "$r" /usr/bin/pacman -Q >"$out/packages.txt"
 echo "Staged $(wc -l < "$out/packages.txt") packages, no active network management."

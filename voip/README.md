@@ -91,7 +91,7 @@ audio. Do not use live emergency numbers as a test.
 
 ## Isolated IP impairment lab
 
-`scripts/test-netem.sh` is for the private Debian AArch64 builder only. It
+`scripts/test-netem.sh` is for a Debian AArch64 Linux test host. It
 creates two temporary network namespaces joined by a veth pair on
 `10.88.0.0/30`, confirms there are no default routes, then runs a baseline
 call and a second call with 80 ms one-way delay, 10 ms jitter, and 1% packet
@@ -99,22 +99,61 @@ loss on each namespace veth. Cleanup removes both namespaces and the veth
 devices on normal exit or error. It does not apply qdiscs to a host interface,
 capture host traffic, or touch a device or radio.
 
-The builder needs Baresip and its `aufile`, `sndfile`, G.711, account, menu,
-and UUID modules; Python 3; `espeak-ng`; `iproute2` (including `tc`); and
-passwordless `sudo` for temporary namespace setup. Run it inside the private
-builder after placing `test-netem.sh`, `validate-netem.py`, and
-`make-stimuli.py` together:
+The Linux test host needs Baresip and its `aufile`, `sndfile`, G.711, account,
+menu, and UUID modules; Python 3; `espeak-ng`; `iproute2` (including `tc`); and
+passwordless `sudo` for temporary namespace setup. From the repository root:
 
 ```sh
-./test-netem.sh
+voip/scripts/test-netem.sh
 ```
 
-Results stay under `/work/voip/resilience/results` by default. Each scenario
-has the same `stimuli/` and `alice/`/`bob/` capture layout used by
+Results stay under `${XDG_STATE_HOME:-~/.local/state}/akita-voip/resilience/results`
+by default. Each scenario has the same `stimuli/` and `alice/`/`bob/` capture layout used by
 `native/speech-check.py`. That optional checker needs NumPy, SciPy, and
 pystoi in the environment where it is run. This is a repeatable IP impairment
 proxy; it does not model cellular coverage, a radio, hiking conditions, or
 emergency calling.
+
+## Low-bandwidth codec comparison
+
+`scripts/test-codec-bandwidth.sh` runs two file-audio Baresip peers over a
+private namespace veth pair and installs one 48 kbit/s TBF qdisc on each
+namespace's `eth0` egress. It does not shape the host's interfaces. The
+fixtures include synthetic espeak speech and DTMF markers. The tested client
+version is Baresip 1.1.0 on Debian ARM64.
+
+The Opus profile uses 48 kHz mono, `opus_bitrate 16000`, `opus_application
+voip`, complexity 8, CBR, and disables stereo in both Opus fmtp flags. It
+upsamples the 8 kHz fixture to 48 kHz before Baresip reads it. PCMU uses 8 kHz
+mono at 64 kbit/s payload, before RTP/IP overhead. The test records SDP,
+decoded WAVs, Baresip audio rate, TBF counters, and each veth's packet drops.
+
+Requirements on a Linux test host are Baresip with `opus`, `g711`,
+`aufile`, and `sndfile` modules, Python 3, `espeak-ng`, `sox`, `iproute2`, and
+passwordless `sudo` for temporary network namespaces. Run it from the
+repository root:
+
+```sh
+voip/scripts/test-codec-bandwidth.sh
+```
+
+For reference-based speech scores, pass a source scenario and a new output
+directory to `voip/scripts/prepare-speech-check.py` in a Python environment
+with NumPy and SciPy, then run `native/speech-check.py` on each converted
+scenario. The converter keeps the original 8 kHz stimulus as reference and
+uses polyphase resampling on the 48 kHz Opus decode. In one ARM64 Linux test
+run, Opus had no TBF drops (about
+34.4/34.6 kbit/s average egress over the full run, including SIP overhead)
+and Baresip reported about 16 kbit/s audio each way. Resampled speech scored
+0.977/0.981 STOI and 0.874/0.868 correlation, with 20/20 tone windows each
+way. PCMU's 64 kbit/s payload exceeded the cap: the veth qdiscs dropped
+242/222 packets, Baresip reported about 64 kbit/s transmit and 35.8 kbit/s
+receive, and speech scored 0.816/0.916 STOI and 0.601/0.809 correlation.
+One PCMU direction fell below the speech check's acceptance threshold.
+
+These values describe this short synthetic call and Linux TBF proxy. They do
+not characterize a cellular modem, field conditions, a real Wi-Fi link, or
+perceived speech quality on the phone.
 
 ## Authenticated local registrar test
 
@@ -126,20 +165,20 @@ routes and all signaling and RTP stay on the isolated veth. It uses temporary
 SQLite users with synthetic Digest passwords and file-backed espeak/DTMF
 audio, so it does not use microphones or real accounts.
 
-The private Debian ARM64 builder needs Baresip with `aufile`, `sndfile`,
+The Linux test host needs Baresip with `aufile`, `sndfile`,
 `g711`, and `account` modules, plus `iproute2`, Python 3, `espeak-ng`, and the
-Kamailio base and SQLite module packages. Extract the Debian packages into
-private scratch without installing a system service. The builder needs
-`sudo -n` access for temporary network namespaces. From the repository root
-on the disposable builder run the following.
+Kamailio base and SQLite module packages. Extract the Debian packages into a
+user-owned state directory without installing a system service. The Linux host
+needs `sudo -n` access for temporary network namespaces. From the repository
+root run:
 
 ```sh
 repo=$PWD
-scratch=$(mktemp -d)
-mkdir "$scratch/pbx"
-(cd "$scratch" && apt-get download kamailio kamailio-sqlite-modules)
-for deb in "$scratch"/*.deb; do dpkg-deb -x "$deb" "$scratch/pbx"; done
-KAMAILIO_ROOT="$scratch/pbx" VOIP_LAB_DIR="$scratch/lab" \
+state=${XDG_STATE_HOME:-$HOME/.local/state}/akita-voip
+mkdir -p "$state/pbx-root" "$state/package-cache"
+(cd "$state/package-cache" && apt-get download kamailio kamailio-sqlite-modules)
+for deb in "$state/package-cache"/*.deb; do dpkg-deb -x "$deb" "$state/pbx-root"; done
+KAMAILIO_ROOT="$state/pbx-root" VOIP_LAB_DIR="$state/registrar" \
   DIALER_BACKEND="$repo/dialer/backend.py" voip/scripts/test-registrar.sh
 ```
 
@@ -155,7 +194,40 @@ credentials in a private temporary SQLite file. The Baresip profiles also
 retain the account factory's `outbound=sip:<server>:5060` and
 `regint=300` options.
 
-The validator checks the established SIP call, private SDP addresses,
+The validator checks the established SIP call, isolated SDP addresses,
 non-zero RTP in both directions, and each peer's decoded speech and DTMF
-marker. It writes a private archive under `$VOIP_LAB_DIR/results/` and
+marker. It writes a local test archive under `$VOIP_LAB_DIR/results/` and
 removes the namespaces and temporary processes on normal exit or signal.
+
+## SIP TLS and DTLS-SRTP experiment
+
+`scripts/test-dtls-srtp.sh` tests Baresip SIP over TLS with DTLS-SRTP media
+between two peers in temporary Linux network namespaces. It does not install
+or start a system service. It creates one-day, self-signed test certificates
+inside the run directory, pins the server certificate, verifies the DTLS
+fingerprints, and checks two-way synthetic audio. Only namespace veth
+addresses are used. There are no default routes or real accounts, microphones, or physical-interface qdiscs.
+
+On Debian ARM64 with Baresip `dtls_srtp`, `g711`, `aufile`, `sndfile`,
+`account`, and `menu` modules, Python 3, OpenSSL, `espeak-ng`, `iproute2`, and
+passwordless `sudo` for namespaces:
+
+```sh
+voip/scripts/test-dtls-srtp.sh
+```
+
+The validated positive call used Baresip 1.1.0, libre 2.0.1, and OpenSSL
+3.5.10. Both sides logged `DTLS-SRTP complete` with
+`AES_CM_128_HMAC_SHA1_80`, verified the negotiated SHA-256 fingerprint, and
+decoded about 11.9 seconds of synthetic audio. The TLS signaling used a
+certificate pin (`sip_cafile` set to the exact peer certificate) and
+`sip_verify_server yes`. A prior manual identity check found that Baresip
+rejects a certificate that does not match the configured exact pin.
+
+The test verifies the configured server certificate and encrypted media.
+It does not establish mutual TLS authentication. A test of the client
+certificate requirement failed, so do not rely on it for caller identity.
+The test also does not establish general CA-based hostname validation.
+Changing the pinned server certificate requires a deliberate trust update.
+These settings apply only to this isolated Debian test. The GTK lab still
+uses ordinary SIP and RTP on its private network.

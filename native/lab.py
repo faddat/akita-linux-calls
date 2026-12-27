@@ -137,9 +137,10 @@ def load(name, procs, limit):
     print(f"{name}: verified Manjaro on overlay with no default route", flush=True)
 
 
-def mobile(name):
+def mobile(name, low_data=False):
     peer = NAMES.index(name) + 1
-    result = ssh(name, [f"/usr/local/bin/akita-lab-ui {peer}"], timeout=70)
+    option = " --low-data" if low_data else ""
+    result = ssh(name, [f"/usr/local/bin/akita-lab-ui {peer}{option}"], timeout=70)
     if result.returncode:
         raise RuntimeError(f"Mobile session failed on {name}: {result.stderr!r}")
     print(f"Started Phosh and the lab dialer on {name}", flush=True)
@@ -152,9 +153,12 @@ def main():
         "hvf" if sys.platform == "darwin" and platform.machine() == "arm64" else
         "kvm" if platform.machine() == "aarch64" and Path("/dev/kvm").exists() else "tcg"))
     parser.add_argument("--mobile", action="store_true", help="Start Phosh and the two lab dialers")
+    parser.add_argument("--low-data", action="store_true", help="Use Opus only on both mobile lab phones")
     parser.add_argument("--portrait", action="store_true", help="Use a 1080 x 2400 virtual panel at 3x")
     parser.add_argument("--windows", action="store_true", help="Show the two QEMU displays")
     args = parser.parse_args()
+    if args.low_data and not args.mobile:
+        parser.error("--low-data requires --mobile")
     os.umask(0o077)
     folder = args.folder.resolve(strict=True)
     require_private(folder)
@@ -180,7 +184,7 @@ def main():
             for job in jobs:
                 job.result()
             if args.mobile:
-                list(pool.map(mobile, NAMES))
+                list(pool.map(mobile, NAMES, [args.low_data] * 2))
         print(f"Ready. Use ssh -F '{folder}/ssh_config' akita-one or akita-two.", flush=True)
         print("Power off both guests with systemctl poweroff or press Ctrl+C here.", flush=True)
         for p in procs:

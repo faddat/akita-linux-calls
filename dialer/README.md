@@ -4,14 +4,13 @@ Touch-first GTK 3 front end for a local Baresip test agent. The app starts
 Baresip with a generated private profile in a mode-0700 temporary directory.
 That profile has a credential-free local identity, binds SIP to `127.0.0.1`,
 and loads only the stdio/menu, codec, and ALSA modules. It opens no HTTP, TCP
-control, or DBus control listener. It does not dial while text is being typed;
-the user must press **Call local extension**.
+control, or DBus control listener. A call starts only after a tap on **Call extension**.
 
 The extension field accepts a bare local extension (defaults to the local test
 peer at `127.0.0.1:5062`) or a SIP URI for the **same host and port**. The default
 profile binds to loopback. **Endpoint** opens an opt-in form for a private
-Wi-Fi SIP/PBX peer and the phone's exact private IPv4 address; it never binds
-all interfaces. Public destinations and several common emergency numbers
+SIP/PBX peer and the phone's exact private IPv4 address. The SIP socket binds
+to this address. Public destinations and several common emergency numbers
 are rejected. This blocklist cannot stop a PBX from forwarding calls. Use a
 private test server with no external routes. SIP and media here are unencrypted.
 Optional account credentials are held only in memory and in the mode-0600
@@ -25,12 +24,33 @@ selected local lab address with `-n`, and selects mono 8 kHz G.711 PCMU. The
 endpoint form is disabled and calls to any other destination are rejected.
 Keep that lab network blocked from outside access.
 
+## Calls, registration and mute
+
+**Low data** in the endpoint form or `--low-data` on the command line selects
+only Opus with a mono 16 kbit/s target. Both peers need Opus. Additional packet
+headers count toward network traffic. With credentials, the call button waits
+for a successful Baresip registration event for the selected account. The UI
+shows a failed registration or a stopped SIP process separately.
+
+**Mute** silences the outgoing media while local capture continues. The control
+changes to **Unmute** only on Baresip's acknowledgement. An unconfirmed toggle
+shows an unknown state and does not toggle again automatically. End the call
+to close the streams. The [virtual audio check](../native/test-mute.py) measures
+both directions across the toggle.
+
+The two-guest test used Kamailio on an isolated interface at `10.77.0.3:5060`.
+Each handset used its own private address (`10.77.0.1` or `10.77.0.2`) and a
+one-run account (`1001` or `1002`). Both registered through the GTK form and
+placed calls using the keypad. The four received synthetic clips across the
+two calls scored 0.970–0.974 STOI. These results cover the private IP path
+only. No SIM or real audio device participated.
+
 ## Runtime packages
 
 On Manjaro ARM install `baresip`, `python`, `python-gobject`, and `gtk3`.
 Audio playback/capture depends on the Baresip ALSA module and the device's
 working ALSA default. No account file or provider credentials are required
-for loopback tests. Run:
+for loopback tests. Launch from this directory.
 
 ```sh
 python3 app.py
@@ -50,6 +70,7 @@ enter provider credentials or public SIP destinations in this local test app.
 
 ## Headless render check
 
-The UI was rendered through Xvfb at 360 by 660 logical pixels, including the
-private endpoint form and explicit lab mode. Preview images are kept in private
-scratch rather than in the source tree.
+The UI was rendered through Xvfb at 360 by 660 logical pixels. The private
+endpoint form, registered calls and direct calls were also exercised in Phosh
+with a 360 by 800 logical display. [Screenshots](../docs/screens/) contain
+only the virtual extensions.

@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Configure only our virtual guests, which contain no user data or physical audio.
 set -euo pipefail
-[[ $EUID == 0 && $# == 1 && $1 =~ ^[12]$ ]]
+[[ $EUID == 0 && $# -ge 1 && $# -le 2 && $1 =~ ^[12]$ ]]
+mode=()
+if [[ $# == 2 ]]; then
+  [[ $2 == --low-data ]]
+  mode=(--low-data)
+fi
 peer=$1
 grep -Fxq 'virt eth0 10.0.2.15' /run/akita/transport
 grep -qw 'akita.lab=virt' /proc/cmdline
@@ -21,6 +26,9 @@ cat >"$profile" <<'ALSA'
 pcm.!default {
   type plug
   slave.pcm "hw:Loopback,0,0"
+  slave.rate 8000
+  slave.channels 1
+  slave.format S16_LE
 }
 ctl.!default {
   type hw
@@ -41,17 +49,24 @@ drop=/run/systemd/user/sm.puri.Phosh.service.d
 install -d -m 0755 "$drop"
 printf '[Service]\nExecStart=\nExecStart=/usr/lib/phosh/phosh --unlocked\n' >"$drop/akita-lab.conf"
 chmod 0644 "$drop/akita-lab.conf"
+# QEMU virt without 3D acceleration can leave stale black tiles in the
+# dialer with kms_swrast. Scope the software compositor to this virtual seat.
+phoc=/run/systemd/system/phosh.service.d
+install -d -m 0755 "$phoc"
+printf '[Service]\nEnvironment=WLR_RENDERER=pixman\n' >"$phoc/akita-lab.conf"
+chmod 0644 "$phoc/akita-lab.conf"
+systemctl daemon-reload
 systemctl start phosh.service
+session=
 for _ in {1..60}; do
-  [[ -S /run/user/1000/wayland-0 && -S /run/user/1000/bus ]] && break
+  session=$(loginctl show-user handset -p Display --value 2>/dev/null || true)
+  [[ -n $session && -S /run/user/1000/wayland-0 && -S /run/user/1000/bus ]] && break
   sleep 0.25
 done
-if ! test -S /run/user/1000/wayland-0; then
-  echo "Phosh has no Wayland socket after 15 seconds" >&2
+if [[ -z $session || ! -S /run/user/1000/wayland-0 || ! -S /run/user/1000/bus ]]; then
+  echo "Phosh session, Wayland or user bus unavailable after 15 seconds" >&2
   exit 1
 fi
-session=$(loginctl show-user handset -p Display --value)
-test -n "$session"
 [[ $(loginctl show-session "$session" -p Name --value) == handset ]]
 gui() {
   runuser -u handset -- env LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 \
@@ -72,9 +87,11 @@ if gui systemctl --user is-active --quiet akita-calls.service; then
   exit 0
 fi
 gui systemd-run --user --collect --unit=akita-calls --setenv=WAYLAND_DISPLAY=wayland-0 \
-  --setenv=LANG=C.UTF-8 /usr/local/bin/akita-dialer --lab-peer "$peer"
+  --setenv=LANG=C.UTF-8 /usr/local/bin/akita-dialer "${mode[@]}" --lab-peer "$peer"
+invocation=$(gui systemctl --user show -p InvocationID --value akita-calls.service)
+[[ $invocation =~ ^[a-f0-9]{32}$ ]]
 for _ in {1..60}; do
-  if journalctl -b _SYSTEMD_USER_UNIT=akita-calls.service -o cat --no-pager |
+  if journalctl -b "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager |
       grep "^AKITA_STATE $peer " | tail -1 | grep -Fxq "AKITA_STATE $peer idle"; then
     exit 0
   fi
