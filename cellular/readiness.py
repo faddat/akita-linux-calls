@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Read-only summary of Linux cellular data readiness indicators."""
+"""Read-only summary of Linux cellular data and IMS voice indicators."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
+import stat
 import subprocess
+import time
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -16,11 +20,20 @@ SAFE_MODEM_FIELDS = {
     "modem.generic.access-technologies": "access",
     "modem.generic.signal-quality.value": "signal",
 }
+INDEXED_ACCESS_FIELD = re.compile(r"modem\.generic\.access-technologies\.value\[\d+\]")
+SAFE_ACCESS_TECHNOLOGIES = {
+    "lte", "5g", "nr5g", "gsm", "umts", "edge", "hspa", "hspa-plus",
+    "evdo", "cdma1x", "td-scdma",
+}
 SAFE_STATES = {
     "unknown", "failed", "initializing", "locked", "disabled", "disabling",
     "enabling", "enabled", "searching", "registered", "connecting", "connected",
     "disconnecting", "scanning", "registration-denied", "suspended",
 }
+SITD_STATE = Path("/run/omamobile-sit/state.json")
+SITD_LIMIT = 64 * 1024
+SITD_MAX_AGE = 60  # Local snapshot policy. SITD publishes changes, not heartbeats.
+SITD_LABEL = "SITD IMS voice indicator: "
 
 
 def read_text(path: Path, fallback: str = "unavailable") -> str:
@@ -134,23 +147,111 @@ def modemmanager_summary() -> list[str]:
     for path in paths:
         code, data = run_tool([tool, f"--modem={path}", "--output-keyvalue"])
         found: dict[str, str] = {}
+        access_values: list[str] = []
         if not code:
             for line in data.splitlines():
                 key, sep, value = line.partition(":")
-                if sep and key.strip() in SAFE_MODEM_FIELDS:
-                    field = SAFE_MODEM_FIELDS[key.strip()]
+                key = key.strip()
+                field = SAFE_MODEM_FIELDS.get(key)
+                if field is None and INDEXED_ACCESS_FIELD.fullmatch(key):
+                    field = "access"
+                if sep and field is not None:
                     value = value.strip().lower()
                     if field == "state":
                         value = value if value in SAFE_STATES else "unknown"
                     elif field == "access":
-                        # mmcli returns a comma-separated enum list.
-                        value = ",".join(x for x in re.findall(r"[a-z0-9_-]+", value) if x in {"lte", "5g", "nr5g", "gsm", "umts", "edge", "hspa", "hspa-plus", "evdo", "cdma1x", "td-scdma"}) or "unknown"
+                        # mmcli 1.24 key-value output represents this D-Bus
+                        # array as access-technologies.length and value[n].
+                        access_values.extend(
+                            x for x in re.findall(r"[a-z0-9_-]+", value)
+                            if x in SAFE_ACCESS_TECHNOLOGIES
+                        )
                     elif field == "signal":
                         value = value if value.isdecimal() and int(value) <= 100 else "unknown"
-                    found[field] = value
+                    if field != "access":
+                        found[field] = value
+        if access_values:
+            found["access"] = ",".join(dict.fromkeys(access_values))
         summary = ", ".join(f"{key}={found[key]}" for key in ("state", "access", "signal") if key in found)
         lines.append(f"  modem {path.rsplit('/', 1)[-1]}: {summary or 'state unavailable'}")
     return lines
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field")
+    return fields
+
+
+def _invalid_number(_value):
+    raise ValueError("nonstandard JSON number")
+
+
+def _sitd_snapshot(path: Path, owner: int) -> dict:
+    """Read only the public snapshot. The control group can traverse, but
+    cannot list, the runtime directory, so Linux needs O_PATH here."""
+    if not path.is_absolute() or ".." in path.parts or path.name != "state.json":
+        raise ValueError("unexpected snapshot path")
+    with ExitStack() as stack:
+        parent = None
+        for name in path.parent.parts:
+            parent = os.open(name, getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW,
+                             dir_fd=parent)
+            stack.callback(os.close, parent)
+        directory = os.fstat(parent)
+        if directory.st_uid != owner or directory.st_mode & 0o022:
+            raise ValueError("unsafe runtime directory")
+        entry = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if (not stat.S_ISREG(entry.st_mode) or stat.S_IMODE(entry.st_mode) != 0o644
+                or entry.st_uid != owner or entry.st_nlink != 1 or not 0 < entry.st_size <= SITD_LIMIT):
+            raise ValueError("unsafe public snapshot")
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        stack.callback(os.close, fd)
+        if not os.path.samestat(entry, os.fstat(fd)):
+            raise ValueError("snapshot replaced")
+        raw = os.read(fd, SITD_LIMIT + 1)
+        current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if (len(raw) != entry.st_size or not os.path.samestat(entry, current)
+                or current.st_ctime_ns != entry.st_ctime_ns):
+            raise ValueError("snapshot changed")
+    state = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields, parse_constant=_invalid_number)
+    if not isinstance(state, dict) or set(state) != {"modem", "calls", "sms", "updated"}:
+        raise ValueError("unexpected public status")
+    if (not isinstance(state["sms"], dict) or set(state["sms"]) != {"unread"}
+            or not isinstance(state["calls"], list)
+            or any(not isinstance(call, dict) or set(call) != {"direction", "state"} for call in state["calls"])):
+        raise ValueError("unexpected public status")
+    now = int(time.time())
+    updated = state["updated"]
+    if (type(updated) is not int or not 0 <= now - updated <= SITD_MAX_AGE
+            or not 0 <= now - int(entry.st_mtime) <= SITD_MAX_AGE):
+        raise ValueError("snapshot outside freshness window")
+    return state["modem"]
+
+
+def sitd_voice_summary(path: Path = SITD_STATE, *, owner: int = 0) -> str:
+    """Report only SITD's recent IMS voice flag, never infer it from data or SMS."""
+    unavailable = SITD_LABEL + "unavailable"
+    try:
+        modem = _sitd_snapshot(path, owner)
+    except (OSError, ValueError, RecursionError):
+        return unavailable
+    if not isinstance(modem, dict) or modem.get("present") is not True or modem.get("stage") != "running":
+        return unavailable
+    voice = modem.get("voice")
+    if type(voice) is not bool or modem.get("ready") is not voice:
+        return unavailable
+    if modem.get("ims") not in ("registered", "failed", "off", "pending", "unknown"):
+        return unavailable
+    if not voice:
+        return SITD_LABEL + "no"
+    sim = modem.get("sim")
+    if (modem["ims"] != "registered" or modem.get("radio") != "on"
+            or modem.get("state") != "registered" or modem.get("registration") not in ("home", "roaming")
+            or not isinstance(sim, dict) or sim.get("state") != "ready"):
+        return unavailable
+    return SITD_LABEL + "yes"
 
 
 def main() -> int:
@@ -164,6 +265,9 @@ def main() -> int:
     print("\n".join(default_rmnet_routes(args.proc_root, names)))
     print("\n".join(nm_summary()))
     print("\n".join(modemmanager_summary()))
+    # Never mix the host's runtime state into synthetic procfs/sysfs probes.
+    if args.sys_root == Path("/sys") and args.proc_root == Path("/proc"):
+        print(sitd_voice_summary())
     print("Probe is read-only; interface visibility does not prove usable IP data.")
     return 0
 

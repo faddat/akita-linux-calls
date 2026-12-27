@@ -1,0 +1,72 @@
+--- a/drivers/pci/controller/dwc/pcie-gs201-cp.c
++++ b/drivers/pci/controller/dwc/pcie-gs201-cp.c
+@@ -105,6 +105,10 @@
+ #include <linux/regmap.h>
+ #include <linux/seq_file.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
++
++#ifdef AKITA_CPIF_STUDY
++#include <linux/soc/google/akita-cp-match-study.h>
++#endif
+ #include <linux/soc/google/gs201-pcie-cp.h>
+ #include <linux/uaccess.h>
+ #include <linux/workqueue.h>
+@@ -2226,6 +2230,11 @@
+ 	struct resource *res;
+ 	int ret;
+ 
++#ifdef AKITA_CPIF_STUDY
++	if (akita_reject_cp_fallback(dev->of_node))
++		return dev_err_probe(dev, -EOPNOTSUPP, "unverified Akita CP fallback\n");
++#endif
++
+ 	cp = devm_kzalloc(dev, sizeof(*cp), GFP_KERNEL);
+ 	if (!cp)
+ 		return -ENOMEM;
+--- a/drivers/phy/samsung/phy-zuma-pcie.c
++++ b/drivers/phy/samsung/phy-zuma-pcie.c
+@@ -26,6 +26,10 @@
+ #include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
++
++#ifdef AKITA_CPIF_STUDY
++#include <linux/soc/google/akita-cp-match-study.h>
++#endif
+ 
+ /*
+  * Bring-up tracing, as in the gs201 PHY driver: with trace=1 every step
+@@ -733,6 +737,11 @@
+ 	struct phy *phy;
+ 	int ret;
+ 
++#ifdef AKITA_CPIF_STUDY
++	if (akita_reject_cp_fallback(dev->of_node))
++		return dev_err_probe(dev, -EOPNOTSUPP, "unverified Akita CP fallback\n");
++#endif
++
+ 	data = device_get_match_data(dev);
+ 	if (!data)
+ 		return -ENODEV;
+--- /dev/null
++++ b/include/linux/soc/google/akita-cp-match-study.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _GOOGLE_AKITA_CP_MATCH_STUDY_H
++#define _GOOGLE_AKITA_CP_MATCH_STUDY_H
++
++#include <linux/of.h>
++
++/*
++ * On this source pin the only matches for the CP and its x2 PHY are
++ * foreign fallbacks. Never reach their resource setup on Akita. Leave
++ * the separate one-lane Wi-Fi PHY alone.
++ */
++static inline bool akita_reject_cp_fallback(const struct device_node *np)
++{
++	return of_machine_is_compatible("google,zuma-akita") &&
++	       (of_device_is_compatible(np, "google,zumapro-pcie-cp") ||
++		of_device_is_compatible(np, "google,zumapro-pcie-gen3x2-phy"));
++}
++
++#endif

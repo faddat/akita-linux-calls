@@ -1,0 +1,37 @@
+--- a/drivers/soc/google/aoc/alsa/aoc_alsa_card.c
++++ b/drivers/soc/google/aoc/alsa/aoc_alsa_card.c
+@@ -1323,6 +1323,18 @@
+ 	return 0;
+ }
+ 
++/*
++ * ASoC numbers the available links densely. On Akita's two-link card
++ * EP1 capture would get PCM 0, but the AoC PCM driver requires device
++ * UC_AUDIO_RECORD for that use case. Set the device number in link init,
++ * before soc_new_pcm(), keeping the DAI ID and open-time checks intact.
++ */
++static int aoc_akita_ep1_init(struct snd_soc_pcm_runtime *rtd)
++{
++	rtd->id = UC_AUDIO_RECORD;
++	return 0;
++}
++
+ /* The card's links are its children with a cpu node */
+ static bool aoc_of_is_link(struct device_node *np)
+ {
+@@ -1372,6 +1384,15 @@
+ 	ret = aoc_sort_dai_links(dev, card);
+ 	if (ret)
+ 		goto err;
++
++	if (card->num_links == 2 &&
++	    of_device_is_compatible(node, "google,akita-aoc-sound") &&
++	    card->dai_link[0].id == AOC_PORT_EP1_CAPTURE &&
++	    card->dai_link[1].id == AOC_PORT_INTERNAL_MIC_TX &&
++	    card->dai_link[0].codecs == &null_component &&
++	    card->dai_link[1].codecs == &null_component)
++		card->dai_link[0].init = aoc_akita_ep1_init;
++
+ 	return 0;
+ 
+ err:

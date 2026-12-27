@@ -1,0 +1,12 @@
+5a91730a422e5d03e43d5866988f55744f6781ccc62f64a7ece2a2a963739c0d  drivers/soc/google/aoc/alsa/aoc_alsa_card.c
+24720f908e28022a8a03d80a77b473ee5d9afd2e018c89344e4802a7df1d6047  drivers/soc/google/aoc/alsa/aoc_alsa_pcm.c
+d2d38c211c0072ba18a4afb5db38b836015c4b907272484307e6416b06f6bbc2  drivers/soc/google/aoc/alsa/aoc_alsa_drv.c
+37169f08da849695b1bb2b5259a727c1340f47bd2c3a0e65697bf180bcac9fff  drivers/soc/google/aoc/alsa/aoc_alsa_path.c
+d241fb9377f5bf58641b2868156642373264d6b2acf029fe0b2c366966a1114c  drivers/soc/google/aoc/alsa/aoc_alsa_ctl.c
+fcc8a9cc1e22d230060f8e94006cc47ce889489becdfab4f2110f188256c49b0  drivers/soc/google/aoc/alsa/aoc_alsa.h
+cb2f9229f9f19356a41b1c59fbfba18c2550bfa447e61371a70be12918357ed7  drivers/soc/google/aoc/alsa/google-aoc-enum.h
+f75ecb1975e7b4c0d1c4d2c73f169db6c26ac7ee64788af12fcd45a725a55091  drivers/soc/google/aoc/alsa/Makefile
+dcdfb42fccb55bcb74c54f4ae127ed83806b402e1a07868ec80821441ed1d608  include/dt-bindings/sound/google,aoc.h
+6a8df08f6e3e4e3e1c142e7c39f9e173a94ce546cef32edf7f49934e506384d4  sound/soc/soc-core.c
+5ed35a0231e4c7d5009414c97d195b769478bb49b64f9a28d8c339b437cc63f2  sound/soc/soc-pcm.c
+6dac74a2727bf5773664fda15bef324e0d344725efd01e4d9d738608b6b14a31  sound/soc/soc-link.c

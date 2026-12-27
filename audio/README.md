@@ -10,6 +10,12 @@ not unmute either speaker amplifier.
 See [READINESS.md](READINESS.md) for the AoC, firmware, probe, and speaker
 safety gates, plus a read-only ALSA topology inspector.
 
+The [offline capture check](capture/README.md) reproduces a PCM numbering
+failure in PR #313 and tests a patch for the two-link card. Unpatched EP1
+capture would open as PCM 0 and fail the driver's PCM 8 check. The patch
+was compiled in scratch only. The normal build does not include this card
+or the patch.
+
 The profile is adapted from Omamobile's MIT-licensed `omamobile-audio` Pixel 8
 Pro UCM. The Akita factory vendor XML describes two built-in microphones
 (bottom and back) and the matching ALSA mic-ID list selects two entries and
@@ -28,8 +34,9 @@ The UCM file cannot create an audio card. A working native path still needs:
    nodes and SPI driver even while userspace chooses capture only. All
    candidate hardware nodes remain disabled in the shared tree.
 2. The AoC firmware start chain through GSA and Trusty, using firmware from
-   the owner's matching factory image. The exact Akita firmware filename,
-   request path, and board-ID compatibility remain unconfirmed. PR #313's
+   the owner's matching factory image. The vendor listing contains
+   `aoc.bin`. Its install path and board-ID compatibility on Akita remain
+   unconfirmed. PR #313's
    current rework is build tested; its reported audio boot is an earlier
    Pixel 8 Pro tree.
 3. Linux `alsa-ucm-conf` and `alsa-utils` (`alsaucm`/`amixer`). PipeWire and
@@ -64,7 +71,9 @@ For the first capture-only target, install
 `/usr/share/alsa/ucm2/conf.d/aoc-snd-card/` and
 `ucm2/Google/akita-capture-only/HiFi.conf` under
 `/usr/share/alsa/ucm2/Google/akita-capture-only/`. This match is for the
-candidate `model = "google,akita-aoc-capture-snd-card"`.
+candidate `model = "google,akita-aoc-capture-snd-card"`. This is the
+expected ALSA long name. The separate sysfs ID is predicted to be
+`googleakitaaocc` unless overridden or changed by a naming collision.
 
 Install `ucm2/conf.d/aoc-snd-card/google,akita-aoc-snd-card.conf` under
 `/usr/share/alsa/ucm2/conf.d/aoc-snd-card/` and `ucm2/Google/akita/HiFi.conf`

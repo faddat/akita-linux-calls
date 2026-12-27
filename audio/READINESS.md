@@ -19,12 +19,20 @@ rails but leaves their PMIC child and the AoC disabled. Verify the Akita PMIC
 mapping and rail ownership before enabling them; they are AoC sensor supplies,
 not the microphone or speaker power rails.
 
-The compile check was run by the kernel agent against the patched
-03014b76… source using the already-built DTC in its existing private output
-tree. DTC emitted no diagnostics. Decompiling the test DTB confirmed that the
-AoC and sound card remain disabled and that both DAI links are present. The
-check did not build a phone image, enable nodes, load firmware, or touch a
-device.
+The [offline capture test](capture/README.md) compiles this candidate
+separately. The root build still uses the full card. The two minimal links
+match the stock DAI IDs, and the test verifies 11 disabled nodes and 48
+mailbox channels. The upstream binding rejects the Akita compatible pair.
+The local draft binding accepts it.
+
+**Unmodified PR #313 would reject the minimal card's EP1 open.** The
+two-link topology assigns EP1 capture PCM 0, but the driver requires PCM 8.
+The [test-only patch](capture/akita-ep1-pcm.patch) assigns the required
+number without adding playback. The patched machine driver compiled and
+linked as an AArch64 module in private scratch. A userspace test of the
+driver's number check rejected 0 and 9 and accepted 8. No module was
+installed or loaded. The pinned build still requires 32 AoC services to
+reach its online state, including output control even on this minimal card.
 
 The local Omamobile config fragment already enables the compile modules for
 Trusty, GSA, AoC System MMU, AoC boot/rails/mailboxes/core/character device,
@@ -46,9 +54,9 @@ signal, and actual controls remain untested.
 Omamobile's Husky startup helper loads an installed file named `aoc.bin` from
 `/usr/lib/firmware/updates/` or `/usr/lib/firmware/` after starting Trusty,
 GSA, the System MMU, mailboxes and AoC core. That is the upstream loader's
-installed name, not confirmation of an Akita source filename or a compatible
-image. The Akita device package/start service and the matching factory-image
-firmware inventory must be reviewed before this chain can be enabled.
+installed name. The factory listing below confirms the Akita filename.
+Firmware compatibility, the Akita device package and the startup service
+still need review before this chain can be enabled.
 
 The UCM capture-only candidate under `ucm2/Google/akita-capture-only/` sets
 the source-matched two-mic ID list, mic DC blocker, mic record gain and EP1
@@ -154,10 +162,18 @@ calibration values were read.
 expected capture-only ALSA card ID, its sysfs capture/playback PCM entries,
 and matching `/dev/snd/controlC*` node exist. It does not use `amixer`,
 `alsaucm`, `arecord`, or `aplay`; it never opens PCM/control devices and never
-prints card IDs or device metadata. The default ID is the candidate UCM card
-model `google,akita-aoc-capture-snd-card`.
-If the eventual ALSA sysfs card ID differs, pass its reviewed ID with
-`--card-id`; the tool still suppresses the value from its output.
+prints card IDs or device metadata. The expected sysfs ID is
+`googleakitaaocc`. In the pinned kernel, `sound/core/init.c` derives
+the ID by taking alphanumeric characters from the card's short name, up
+to 15 characters. UCM instead uses the long name
+`google,akita-aoc-capture-snd-card`. The sysfs ID is a prediction. For
+collisions or overrides, pass the reviewed ID with `--card-id`.
+The tool still suppresses the value from its output.
+
+`capture_endpoint_present` reports any matching capture PCM and control
+node. `expected_capture_pcm8_present` requires a capture PCM numbered 8
+and a control node for that same card. A PCM 0 entry alone cannot pass
+the second check. Neither result identifies the actual stream or opens it.
 
 On a booted Linux system, run:
 

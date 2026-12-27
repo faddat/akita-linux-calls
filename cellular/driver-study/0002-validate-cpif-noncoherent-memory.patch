@@ -1,0 +1,136 @@
+--- a/drivers/soc/google/cpif/modem_main.c
++++ b/drivers/soc/google/cpif/modem_main.c
+@@ -49,6 +49,10 @@
+ #include "modem_prj.h"
+ #include "modem_variation.h"
+ #include "modem_utils.h"
++
++#ifdef AKITA_CPIF_STUDY
++#include "akita-memory-study.h"
++#endif
+ #include "modem_toe_device.h"
+ 
+ #if IS_ENABLED(CONFIG_MODEM_IF_LEGACY_QOS)
+@@ -748,6 +752,15 @@
+ 	enum mif_sim_mode sim_mode;
+ 	int err;
+ 
++#ifdef AKITA_CPIF_STUDY
++	if (of_machine_is_compatible("google,zuma-akita")) {
++		if (!akita_packet_wc(dev->of_node))
++			return dev_err_probe(dev, -EINVAL, "inconsistent Akita CP memory\n");
++		/* Even a consistent memory description cannot start a CP study. */
++		return dev_err_probe(dev, -EOPNOTSUPP, "Akita CP study only\n");
++	}
++#endif
++
+ 	mif_info("Exynos CP interface driver %s\n", get_cpif_driver_version());
+ 	mif_info("%s: +++ (%s)\n", pdev->name, CONFIG_OPTION_REGION);
+ 
+--- a/drivers/soc/google/cpif/shm_ipc.c
++++ b/drivers/soc/google/cpif/shm_ipc.c
+@@ -16,6 +16,10 @@
+ #include <linux/shm_ipc.h>
+ 
+ #include "modem_utils.h"
++
++#ifdef AKITA_CPIF_STUDY
++#include "akita-memory-study.h"
++#endif
+ 
+ /*
+  * Reserved memory
+@@ -454,6 +458,15 @@
+ 	u32 use_map_on_cp = 0;
+ 	int i, j;
+ 
++#ifdef AKITA_CPIF_STUDY
++	if (of_machine_is_compatible("google,zuma-akita")) {
++		if (!akita_ipc_wc(dev->of_node))
++			return dev_err_probe(dev, -EINVAL, "inconsistent Akita CP memory\n");
++		/* Even a consistent memory description cannot start a CP study. */
++		return dev_err_probe(dev, -EOPNOTSUPP, "Akita CP study only\n");
++	}
++#endif
++
+ 	mif_info("+++\n");
+ 
+ #if defined(MODULE)
+--- /dev/null
++++ b/drivers/soc/google/cpif/akita-memory-study.h
+@@ -0,0 +1,75 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _AKITA_CP_MEMORY_STUDY_H
++#define _AKITA_CP_MEMORY_STUDY_H
++
++#include <linux/of.h>
++#include <dt-bindings/soc/google/exynos-cpif.h>
++
++/* The study accepts only explicit, single-cell values. */
++static inline bool akita_cell_is(const struct device_node *np,
++				 const char *name, u32 expected)
++{
++	u32 value;
++
++	return of_property_count_u32_elems(np, name) == 1 &&
++	       !of_property_read_u32(np, name, &value) && value == expected;
++}
++
++/*
++ * This host has no reviewed hardware coherency provider. The documented
++ * noncoherent path requires write-combine metadata, descriptors and
++ * buffers. Do not accept a disabled direction as a substitute.
++ */
++static inline bool akita_packet_wc(const struct device_node *cp)
++{
++	static const char * const flags[] = {
++		"legacy_raw_rx_buffer_cached",
++		"pktproc_dl_use_hw_iocc",
++		"pktproc_dl_info_rgn_cached",
++		"pktproc_dl_desc_rgn_cached",
++		"pktproc_dl_buff_rgn_cached",
++		"pktproc_ul_use_hw_iocc",
++		"pktproc_ul_info_rgn_cached",
++		"pktproc_ul_desc_rgn_cached",
++		"pktproc_ul_buff_rgn_cached",
++	};
++	unsigned int i;
++
++	if (!akita_cell_is(cp, "pktproc_dl_support", 1) ||
++	    !akita_cell_is(cp, "pktproc_ul_support", 1))
++		return false;
++
++	for (i = 0; i < ARRAY_SIZE(flags); i++)
++		if (!akita_cell_is(cp, flags[i], 0))
++			return false;
++
++	return true;
++}
++
++/* Follow shm_ipc.c's region index, not its descriptive node name. */
++static inline bool akita_ipc_wc(const struct device_node *shmem)
++{
++	struct device_node *regions __free(device_node) =
++		of_get_child_by_name(shmem, "regions");
++	bool seen = false;
++
++	if (!regions || !akita_cell_is(shmem, "use_mem_map_on_cp", 0))
++		return false;
++
++	for_each_child_of_node_scoped(regions, child) {
++		u32 index;
++
++		if (of_property_count_u32_elems(child, "region,index") != 1 ||
++		    of_property_read_u32(child, "region,index", &index))
++			return false;
++		if (index != SHMEM_IPC)
++			continue;
++		if (seen || !akita_cell_is(child, "region,cached", 0))
++			return false;
++		seen = true;
++	}
++
++	return seen;
++}
++
++#endif

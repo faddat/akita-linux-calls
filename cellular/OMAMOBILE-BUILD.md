@@ -59,8 +59,7 @@ installed and no ModemManager process was running. No service was started.
 The builder does not have `pacman` or `makepkg`, so it did not emit an Arch
 package archive. Both upstream `test/all` scripts did exercise each package's
 actual `install` staging function. These packages are Python and shell; no
-native compilation step is declared in either PKGBUILD. Arch/Manjaro package
-archive creation remains to be run with `makepkg` and the PKGBUILD dependencies.
+native compilation step is declared in either PKGBUILD. The later Manjaro build below covers archive creation.
 
 ## Result on the Manjaro ARM guest
 
@@ -75,15 +74,10 @@ files installed. Its `python-gobject`, `libmm-glib` and ModemManager GI typelib
 were present. `python-dbus` was absent but is not imported by either package
 or their tests.
 
-`makepkg` is available on the guest, but `makepkg --packagelist` stops before
-PKGBUILD metadata output because `gzip` and `strip` are missing. `pacman -Q`
-confirmed the `gzip` and `binutils` packages are absent. No package was
-installed. The Arch archive build is therefore unverified; source staging and
-runtime-mock tests are verified. The guest also does not have
-`omamobile-modem`, `omamobile-sitd-policy`, `omamobile-modem-sit`, or
-`omamobile-mmd` installed. SIT's PKGBUILD depends on the first two, and the
-MMD package depends on SIT. Those device/profile dependencies are separate
-from the archive toolchain and remain unresolved for akita.
+The initial guest lacked `gzip` and `strip`. The separate Manjaro build
+root below used signed `gzip` and `binutils` packages. The three resulting
+archives stayed outside the phone lab. The Akita device policy dependencies
+are still missing.
 
 ## Optional Debian conformance packages
 
@@ -94,24 +88,108 @@ files were not installed. Debian Trixie packages
 `modemmanager-dev` (contains the ModemManager D-Bus interface XML under
 `/usr/share/dbus-1/interfaces`) provide those optional test inputs. They are
 library/introspection and development packages, not the `modemmanager` daemon.
-After the parent installed those packages, all MMD checks passed without
+With those packages present, all MMD checks passed without
 skips. See the [Debian package details](https://packages.debian.org/trixie/introspection/gir1.2-modemmanager-1.0)
 and [development package file list](https://packages.debian.org/trixie/arm64/modemmanager-dev/filelist).
 
 ## Relevance to LTE data on akita
 
-`omamobile-modem-sit` is the SIT RIL client and ships a NetworkManager `rmnet`
-configuration; its package test covers fake data/bearer behavior. `omamobile-mmd`
-provides the ModemManager D-Bus API used by NetworkManager and mobile clients
-and depends on SIT `>=0.3.0`. Its package conflicts with the ordinary
-`modemmanager` service because the bridge owns the same D-Bus service name.
-The package tests assert that the bridge unit itself does not pull in or start
-the modem daemon.
+The [SIT data helper](bearer/) owns the selected rmnet link and route.
+The package configures NetworkManager to leave those interfaces unmanaged.
+MMD provides a ModemManager-compatible D-Bus API. It conflicts with the
+regular ModemManager daemon because both claim the same bus name. MMD's
+connection state does not guarantee a route, DNS or a working voice stack.
+The [Pixel 8 Pro results](contract/PORTING.md) require a different kernel
+and are separate from these Akita package tests.
 
-This is a useful established client path for data-only use and later VoIP over
-the resulting IP bearer. The current packages are not akita support: the SIT
-PKGBUILD describes the Pixel 7 Pro, while Omamobile #1271 lists missing shared
-husky/akita kernel, device-profile and packaging integration. Upstream's husky
-CP-online test is not an LTE data test. Do not install, enable or start these
-services on an akita until the device-specific kernel and firmware prerequisites
-are supported and a separate attended bring-up is authorized.
+## Manjaro archives from signed source
+
+The official signed Omamobile source snapshot above was also built offline in
+an isolated ARM64 Manjaro root using its normal PKGBUILDs. `makepkg --nodeps`
+passed package checks and created private archives for `omamobile-modem`
+`0.1.30-1`, `omamobile-modem-sit` `0.3.58-1`, and `omamobile-mmd` `0.1.5-1`.
+`--nodeps` was used only to check archive construction; nothing was installed
+and these archives do not form a complete akita dependency closure. The SIT
+suite ran all 333 tests with `tools/sit-sim`, then passed its staged install,
+sleep-hook and unit checks. MMD's test uses its own private D-Bus bus and fake
+SIT daemon. Its full source-chain test also passed against the built SIT
+source after adding a private repository-layout symlink; the only remaining
+skip was the optional ModemManager XML comparison. No system D-Bus, modem or
+phone was accessed. The builder had only
+private synthetic `/dev` nodes, private procfs/devpts, and a separate mount
+namespace; it did not bind host `/dev` or `/sys`.
+
+With the package source trees already staged under `ROOT/home/builder/{sit,mmd}`
+and the simulator at `ROOT/home/builder/tools/sit-sim`, the additional complete
+MMD private-bus/chain test can be repeated without installing either archive:
+
+```sh
+sudo mkdir -p "$ROOT/home/packages"
+sudo ln -s ../builder/sit "$ROOT/home/packages/omamobile-modem-sit"
+sudo chroot --userspec=builder:builder "$ROOT" /usr/bin/env \
+  HOME=/home/builder TMPDIR=/home/builder/tmp PYTHONDONTWRITEBYTECODE=1 \
+  SIT_SIM=/home/builder/tools/sit-sim /usr/bin/bash -c \
+  'cd /home/builder/mmd && ./test/all'
+```
+
+The pinned `omamobile-gnss` source lacks the prebuilt shim that its
+PKGBUILD requires. A separate [source-only compatibility build](../rootfs/BUILD-TEST-DEPS.md)
+produced the missing inputs. Normal dependency checks, all four upstream
+package tests and packaging then passed for `omamobile-gnss 0.2.14-1` in a
+private ARM64 Manjaro root. No NDK download, package installation or device
+access was required. The test had no vendor extract, so it skipped
+`gps.xml` generation. This verifies the GNSS package build only.
+
+MMD itself is native Python userspace, so MMD does not need an Android NDK.
+That does not remove the device modem control dependency: SIT still talks to
+the modem through Omamobile's CP support, including the `omamobile-modem`
+runtime and device policies. The staged akita package set still lacks the
+required `omamobile-modem-policy` and `omamobile-sitd-policy`; no other Pixel
+device's policy is suitable. The upstream package chain is thus buildable in
+part, but not ready to install or activate on akita.
+
+The reproducible private-root build script is
+[`build-arch-chain-in-chroot.sh`](build-arch-chain-in-chroot.sh). It rejects
+paths other than the dedicated disposable root, requires a separate mount
+namespace, rejects a symlink or mountpoint root, validates its standard
+synthetic device nodes, and only mounts private procfs and devpts. It does not
+install packages or start services.
+
+## Akita modem-policy dependency
+
+The pinned modem and SIT package manifests require two virtual capabilities:
+`omamobile-modem-policy` and `omamobile-sitd-policy`. At this source pin,
+[`omamobile-device-akita/PKGBUILD`](https://github.com/omamobile/omamobile/blob/a82ee83a248784fe6cb8bd1c4b726eae1473d6e9/packages/omamobile-device-akita/PKGBUILD)
+provides only `omamobile-device`. Its package stages akita storage, USB,
+NetworkManager, power-key and rescue support; it has no modem or SITD vendor
+policy files. Its own install script enables the USB rescue only. The package
+therefore cannot satisfy the cellular package dependency closure.
+
+The virtuals in other device packages name device-specific contracts, not
+generic permission to run the modem stack. Cheetah provides both, blacklists
+its GS201 CP driver until its guarded workflow, and adds a SITD dependency on
+`omamobile-modem.service`; the same package links the modem boot target into a
+default wants directory. Tegu provides both but uses its own `omamobile-tegu-
+modem.service`, an explicit attended opt-in starter, and a SITD `Requisite=` on
+that custom service. Those files do not establish akita compatibility. See
+the pinned [cheetah package](https://github.com/omamobile/omamobile/tree/a82ee83a248784fe6cb8bd1c4b726eae1473d6e9/packages/omamobile-device-cheetah),
+[tegu package](https://github.com/omamobile/omamobile/tree/a82ee83a248784fe6cb8bd1c4b726eae1473d6e9/packages/omamobile-device-tegu),
+and [akita package](https://github.com/omamobile/omamobile/tree/a82ee83a248784fe6cb8bd1c4b726eae1473d6e9/packages/omamobile-device-akita).
+
+Run the source-only structural audit against an extracted checkout of that
+commit:
+
+```sh
+python3 cellular/validate_policy_source.py \
+  /path/to/omamobile/packages/omamobile-device-akita
+```
+
+It reads `PKGBUILD`, `device.conf`, and the package's `vendor/` tree without
+executing package code. It blocks a missing provider, missing modem/SITD
+payload, wrong device identity, prior-board names in policy payloads,
+placeholder/no-op content, and default modem/SITD wants links. A passing
+structural result still says operational readiness is unproven; it cannot
+certify kernel, CP firmware, NV or hardware behavior. Tests cover the current
+missing akita contracts, a prior-board provider, disabled/no-op placeholders,
+default-enabled links, and this non-operational result. No policy or default
+start unit is supplied by this audit.

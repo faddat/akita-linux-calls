@@ -25,24 +25,42 @@ class ReadinessTests(unittest.TestCase):
         self.temp.cleanup()
 
     def card(self, number, card_id=TARGET_CARD_ID, capture=True, playback=False,
-             control=True):
+             control=True, device=8):
         (self.sound / f"card{number}").mkdir()
         (self.sound / f"card{number}" / "id").write_text(card_id)
         if capture:
-            (self.sound / f"pcmC{number}D0c").touch()
+            (self.sound / f"pcmC{number}D{device}c").touch()
         if playback:
             (self.sound / f"pcmC{number}D0p").touch()
         if control:
             (self.snd / f"controlC{number}").touch()
 
     def test_capture_only_endpoint(self):
-        self.card(0, capture=True, playback=False)
+        self.card(0, card_id="googleakitaaocc")
         result = inspect_tree(self.sys, self.dev)
         self.assertTrue(result["capture_endpoint_present"])
+        self.assertTrue(result["expected_capture_pcm8_present"])
         self.assertFalse(result["playback_endpoint_present"])
         self.assertEqual(result["capture_pcm_count"], 1)
         self.assertEqual(result["speaker_safety_gate"],
                          "not_checked_by_this_read_only_inventory")
+
+    def test_pcm_zero_does_not_match_ep1_number(self):
+        self.card(0, device=0)
+        result = inspect_tree(self.sys, self.dev)
+        self.assertTrue(result["capture_endpoint_present"])
+        self.assertFalse(result["expected_capture_pcm8_present"])
+
+    def test_id_collision_needs_explicit_override(self):
+        self.card(0, card_id="googleakitaao_1")
+        self.assertFalse(inspect_tree(self.sys, self.dev)["target_card_present"])
+        override = inspect_tree(self.sys, self.dev, "googleakitaao_1")
+        self.assertTrue(override["expected_capture_pcm8_present"])
+
+    def test_pcm8_requires_matching_control_on_the_same_card(self):
+        self.card(0, control=False)
+        self.card(1, card_id="other")
+        self.assertFalse(inspect_tree(self.sys, self.dev)["expected_capture_pcm8_present"])
 
     def test_unrelated_card_is_ignored(self):
         self.card(0, card_id="unrelated", capture=True, playback=True)
