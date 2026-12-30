@@ -5,6 +5,10 @@
 #include <string.h>
 
 static int consume;
+/* Fail the offline test if it accidentally uses a real detector path. */
+char *mm_qr_decode(const uint8_t *pixels, uint32_t count, uint32_t width, uint32_t height) {
+    abort();
+}
 int32_t mm_start(const char *json) { return strstr(json, "\"start\"") ? 0 : 1; }
 int32_t mm_command(const char *json) { return strstr(json, "\"send\"") ? 0 : 1; }
 char *mm_poll(void) {

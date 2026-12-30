@@ -29,7 +29,7 @@ configure() {
            -import-objc-header ../mm_chat.h)
 }
 
-if [[ "$mode" == check || "$mode" == qr-check ]]; then
+if [[ "$mode" == check ]]; then
     for target in sim ios mac; do
         configure "$target"
         "${swift[@]}" -typecheck "${sources[@]}"
@@ -40,7 +40,7 @@ if [[ "$mode" == check || "$mode" == qr-check ]]; then
     exit 0
 fi
 target=$mode
-if [[ "$mode" == fixture || "$mode" == host-check || "$mode" == window-* ]]; then target=mac; fi
+if [[ "$mode" == fixture || "$mode" == host-check || "$mode" == qr-check || "$mode" == window-* ]]; then target=mac; fi
 configure "$target"
 lib="$libs/$target/libmm_chat.a"
 if [[ ! -s "$lib" ]]; then
@@ -48,6 +48,11 @@ if [[ ! -s "$lib" ]]; then
     exit 1
 fi
 link=("$lib" -framework CoreFoundation -framework Security -framework SystemConfiguration -framework Foundation -lobjc -liconv -lresolv -framework Network)
+if [[ "$mode" == qr-check ]]; then
+    "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "${link[@]}" -o "$work/reader"
+    "$work/reader" qr-check
+    exit 0
+fi
 if [[ "$mode" == window-* ]]; then
     "${swift[@]}" -O -DMM_WINDOW_CHECK "${sources[@]}" tests/Window.swift "${link[@]}" -o "$work/window"
     if [[ "$mode" == window-check ]]; then

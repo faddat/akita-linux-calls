@@ -38,8 +38,8 @@ private func checkStorage() throws -> URL {
     return base
 }
 
-// The Android activity receives its first invite only as an image over
-// a private pipe. It must import that picture before it can dial.
+// Mac and Android exchange only the public ID, PNG size and invite image
+// over private pipes. Both must read the picture before they can dial.
 private func imageHello(_ id: String, _ invite: String) throws -> Data {
     guard let image = InviteQR.image(invite),
           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
@@ -48,8 +48,11 @@ private func imageHello(_ id: String, _ invite: String) throws -> Data {
 }
 
 private func exchange(_ bytes: Data, replySize: Int? = nil) throws -> Data {
-    let count = replySize ?? bytes.count
     try FileHandle.standardOutput.write(contentsOf: bytes)
+    return try receive(replySize ?? bytes.count)
+}
+
+private func receive(_ count: Int) throws -> Data {
     var result = Data()
     while result.count < count {
         guard let block = try FileHandle.standardInput.read(upToCount: count - result.count),
@@ -123,15 +126,29 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
     let local = try loopback(id, invite)
     try require(local == model.state.address)
     let outgoing = activity ? try imageHello(id, invite) : Data((id + invite).utf8)
-    let hello = try exchange(outgoing, replySize: 140)
+    let hello = try exchange(outgoing, replySize: activity ? 72 : 140)
     let peer = String(decoding: hello.prefix(64), as: UTF8.self)
-    let ticket = String(decoding: hello.dropFirst(64), as: UTF8.self)
+    let payload = String(decoding: hello.dropFirst(64), as: UTF8.self)
+    let ticket: String
+    if activity {
+        guard payload.wholeMatch(of: #/[0-9a-f]{8}/#) != nil,
+              let size = Int(payload, radix: 16), (1...262144).contains(size) else { throw Failure() }
+        ticket = try InviteQR.decode(receive(size))
+    } else {
+        ticket = payload
+    }
     let remote = try loopback(peer, ticket)
     try require(peer != id && remote != local)
     for attempt in 0...2 {
         let caller = attempt == 1 ? !first : first
         if caller {
-            model.state.pendingInvite = ticket
+            if activity {
+                let sharing = model.state.sharingID
+                try model.state.importQR(ticket, sharing: sharing)
+                try require(model.state.phase == .listening && model.state.pendingInvite == ticket)
+            } else {
+                model.state.pendingInvite = ticket
+            }
             model.connect()
         } else {
             try wait { model.state.phase == .incoming }

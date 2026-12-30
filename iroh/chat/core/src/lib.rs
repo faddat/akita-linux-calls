@@ -3,6 +3,8 @@
 mod config;
 mod engine;
 mod link;
+#[cfg(target_vendor = "apple")]
+mod qr;
 mod relay;
 
 use std::{
@@ -142,12 +144,12 @@ pub extern "C" fn mm_poll() -> *mut c_char {
 }
 
 /// # Safety
-/// Only pass a non-null return of mm_poll exactly once, without modifying it,
-/// or a null pointer.
+/// Only pass a non-null return of mm_poll or mm_qr_decode exactly once,
+/// without modifying it, or a null pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_free(event: *mut c_char) {
     if !event.is_null() {
-        // SAFETY: the pointer comes exclusively from CString::into_raw above.
+        // SAFETY: both producers transfer ownership with CString::into_raw.
         drop(unsafe { CString::from_raw(event) });
     }
 }

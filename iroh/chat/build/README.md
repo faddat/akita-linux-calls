@@ -13,7 +13,7 @@ Run from the repository root. Pick a private output directory outside the source
 ## Prerequisites
 
 - Python 3.12 or newer, Rust 1.98.1 for aarch64-apple-darwin, Cargo, Xcode command line tools, and the installed Rust standard libraries for each selected Apple or Android target. The wrapper disables rustup automatic installation.
-- For Apple static libraries, put LLVM’s `llvm-strip` on PATH. The Android build uses the NDK copy.
+- For Apple static libraries, put LLVM’s `llvm-strip` on PATH. The Android build uses the NDK copy. Rebuild all Apple archives together when updating the C header. The QR reader uses the locked Apple-only `rqrr` dependency without default features. ImageIO handles image files.
 - For iOS, select Xcode with the iPhoneOS and iPhoneSimulator SDKs. Deployment targets are macOS 11 and iOS 16. Use the corresponding archive for device or simulator even though both are arm64.
 - For Android, point `ANDROID_NDK_HOME` or `--ndk` at NDK 28.2.13676358. The build uses the NDK's arm64 API 26 compiler and LLVM archiver.
 - For Linux, pass the existing [Linux ARM64 build cache](../../build/README.md) via `--linux-cache`. The wrapper checks both original archive hashes and unpacks Rust std and Zig 0.15.2 in private scratch. It uses the existing Zig CC and AR wrappers, Rust's bundled linker, and a static musl C runtime.

@@ -61,11 +61,11 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
   profile and hostname checks, invite boundaries and relay failure events.
   It also renders QR codes, decodes PNG data and checks size limits,
   invite validation and session changes with synthetic scanner results.
-- `./build.sh qr-check "$LIBS" "$OUT"` repeats these checks and invokes
-  Apple Vision on generated images in memory. It checks exact QR round trips
-  in both modes and rejects blank images and images with two codes. It
-  needs a Mac where Vision can load its barcode detector. Use `check`
-  on headless builders without that support.
+- `./build.sh qr-check "$LIBS" "$OUT"` links the current Mac static library.
+  It reads generated PNGs through both the software reader and the app’s
+  default detector. It checks exact local and relay invite round trips
+  and rejects blank images, two different codes and two identical codes.
+  No live invite, file picker, camera or endpoint is needed.
 - `host-check` links the actual Mac library and verifies that selecting the
   relay leaves the endpoint stopped. It opens no sockets or windows.
 - `fixture` uses the actual Mac library and two command-line processes, each
@@ -85,9 +85,9 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
   events.
 
 The [Android activity test](../tests/activity/) uses `window-peer` to
-build the same Mac test window and send its invite as a QR image to
-Android running under Robolectric. It also checks real chat delivery
-in both directions. The test harness launches the peer for you.
+build the same Mac test window and exchange QR images with Android
+running under Robolectric. Both peers must decode the other app’s PNG
+and confirm real chat delivery. The test harness launches the peer for you.
 
 ## Chat without internet
 
@@ -143,7 +143,9 @@ in both directions. The test harness launches the peer for you.
    If recognition is unavailable, paste the private invite instead.
 
 The app uses Apple’s file picker and processes the selected image in
-memory. It requests no camera or photo library access and saves no QR
+memory. If Vision is unavailable or detects no QR code, a local software
+reader checks the same thumbnail. Any detection of multiple codes stops
+the import. The app requests no camera or photo library access and saves no QR
 images. Keep the original file private. Your file provider may retain or
 sync it. Stopping sharing clears the invite field and displayed code.
 

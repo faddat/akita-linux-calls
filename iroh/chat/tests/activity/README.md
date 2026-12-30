@@ -1,9 +1,10 @@
 # Android activity and Mac window on one computer
 
-A SwiftUI window generates a real invite QR. The Android activity imports
-the PNG through a test document provider and dials the Mac with the value
-filled in by the app. There is no text copy of the Mac invite in the test
-protocol. Each app has its own Rust Iroh endpoint on IPv4 loopback.
+A SwiftUI window and an Android activity each generate a real invite QR.
+Android imports the Mac PNG through a test document provider. The Mac
+reads the QR bitmap from Android’s dialog as a PNG through the app’s
+reader. Neither side receives a text copy of the other invite. Each app
+has its own Rust Iroh endpoint on IPv4 loopback.
 
 ## Run on Apple Silicon
 
@@ -51,8 +52,9 @@ test](../art/). Matching resources alone cannot establish matching code.
   that address disappeared, sharing stays disabled until a new choice.
 - Android imports the Mac image with the app's PNG decoder, marks the
   test clipboard item as sensitive and decodes its own displayed QR.
-  The Mac declines the first request. Both clients then initiate and
-  accept connections and check peer IDs.
+  The Mac declines the first request and uses the image from Android
+  to dial back. Both clients initiate and accept connections and check
+  peer IDs.
 - The two peers confirm four deliveries including Khmer, a line break
   and a 4,096-byte message in each direction. Each disconnect clears the
   chat. Stopping and restarting preserves the local ID and rotates the

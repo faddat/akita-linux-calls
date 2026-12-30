@@ -22,3 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time", "io-util"] }
 zeroize = "1"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# ImageIO supplies a bounded grayscale buffer. No additional image codecs.
+rqrr = { version = "=0.11.0", default-features = false }

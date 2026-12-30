@@ -79,7 +79,9 @@ import Foundation
     static func main() throws {
         checkAddresses()
         do {
-            try qrChecks(useVision: CommandLine.arguments.last == "qr-check")
+            let scan = CommandLine.arguments.last == "qr-check"
+            try qrChecks(useScanner: scan)
+            if scan { return } // The bridge checks below use the offline C stub.
         } catch QRProblem.unavailable {
             print("Apple QR processing unavailable on this host. Use check for synthetic scanner results.")
             exit(1)

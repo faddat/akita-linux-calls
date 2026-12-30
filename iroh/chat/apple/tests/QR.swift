@@ -22,7 +22,7 @@ extension Offline {
         return ctx
     }
 
-    static func qrChecks(useVision: Bool) throws {
+    static func qrChecks(useScanner: Bool) throws {
         // Entirely synthetic. No files, identities, camera or live endpoint.
         func ticket(_ prefix: String, _ bytes: [UInt8]) -> String {
             prefix + Data(bytes).base64EncodedString().replacingOccurrences(of: "=", with: "")
@@ -46,20 +46,29 @@ extension Offline {
         for data in [png(canvas(4609, 10).makeImage()!), Data(count: InviteQR.byteLimit + 1)] {
             precondition((try? InviteQR.decode(data) { _ in preconditionFailure("Unbounded decode") }) == nil)
         }
-        if useVision {
-            let decoded = try InviteQR.decode(png(first))
-            let decodedRelay = try InviteQR.decode(png(second))
-            precondition(decoded == direct && decodedRelay == relay)
+        if useScanner {
             let both = canvas(first.width + second.width, max(first.height, second.height))
             both.draw(first, in: CGRect(x: 0, y: 0, width: first.width, height: first.height))
             both.draw(second, in: CGRect(x: first.width, y: 0, width: second.width, height: second.height))
-            for data in [png(both.makeImage()!), png(canvas(200, 200).makeImage()!)] {
-                do {
-                    _ = try InviteQR.decode(data)
-                    preconditionFailure("Expected one code only")
-                } catch QRProblem.count {}
+            let duplicate = canvas(first.width * 2, first.height)
+            for x in [0, first.width] {
+                duplicate.draw(first, in: CGRect(x: x, y: 0, width: first.width, height: first.height))
             }
-            print("Vision QR round trip and code count checks passed.")
+            for forced in [true, false] {
+                func read(_ data: Data) throws -> String {
+                    if forced { return try InviteQR.decode(data, detect: InviteQR.softwareBarcodes) }
+                    return try InviteQR.decode(data)
+                }
+                let decoded = try read(png(first)), decodedRelay = try read(png(second))
+                precondition(decoded == direct && decodedRelay == relay)
+                for image in [both, duplicate, canvas(200, 200)] {
+                    do {
+                        _ = try read(png(image.makeImage()!))
+                        preconditionFailure("Expected one code only")
+                    } catch QRProblem.count {}
+                }
+            }
+            print("Software and default QR round trips and code count checks passed.")
         }
 
         var state = Session()

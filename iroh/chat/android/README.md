@@ -136,8 +136,8 @@ providers and camera photos of physical screens need separate testing.
 
 The [Robolectric test](../tests/activity/) runs the Android activity
 against a SwiftUI window on an Apple Silicon Mac. It exercises picker
-cancellation, loss of the selected network, import of a real Mac QR
-image, both dial directions, receipts and a foreground restart.
+cancellation, loss of the selected network, QR exchange in both
+directions, both dial directions, receipts and a foreground restart.
 Use the [ART test](../tests/art/) to check the APK’s packaged JNI path.
 Neither check requires ADB or a connected phone.
 

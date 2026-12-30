@@ -120,7 +120,9 @@ public final class LocalActivityTest {
         return null;
     }
 
-    String invite() throws Exception {
+    private record OwnInvite(String ticket, byte[] png) {}
+
+    OwnInvite invite() throws Exception {
         tap("Copy invite");
         android.content.ClipboardManager cb =
                 app.getSystemService(android.content.ClipboardManager.class);
@@ -146,9 +148,12 @@ public final class LocalActivityTest {
         b.getPixels(rgb, 0, QrCodec.SIZE, 0, 0, QrCodec.SIZE, QrCodec.SIZE);
         assertTrue(
                 ticket.equals(QrCodec.decode(rgb, QrCodec.SIZE, QrCodec.SIZE, Model.Profile.LAN)));
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        assertTrue(b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png));
+        assertTrue(png.size() > 0 && png.size() <= 256 * 1024);
         dialog.dismiss();
         System.out.println("QR");
-        return ticket;
+        return new OwnInvite(ticket, png.toByteArray());
     }
 
     String idOf(String ticket) {
@@ -266,10 +271,14 @@ public final class LocalActivityTest {
                             "Keep this app visible. Switching to another full-screen app ends"
                                     + " sharing and expires this invite."));
             System.out.println("sharing");
-            String ticket = invite(), id = idOf(ticket);
+            OwnInvite own = invite();
+            String ticket = own.ticket(), id = idOf(ticket);
             String invite =
                     widget(app.getWindow().getDecorView(), EditText.class).getText().toString();
-            to.write((id + ticket).getBytes(StandardCharsets.US_ASCII));
+            // The Mac must decode the actual QR dialog bitmap to dial Android.
+            String size = String.format(java.util.Locale.ROOT, "%08x", own.png().length);
+            to.write((id + size).getBytes(StandardCharsets.US_ASCII));
+            to.write(own.png());
             to.flush();
             assertTrue(peer.matches("[0-9a-f]{64}") && !peer.equals(id));
             assertTrue(invite.matches("mm1\\.[A-Za-z0-9_-]{72}"));
@@ -338,7 +347,7 @@ public final class LocalActivityTest {
             tap(LOOP);
             tap("Start sharing");
             tickUntil("reshare", () -> find("Copy invite") != null);
-            String rotated = invite();
+            String rotated = invite().ticket();
             assertTrue(!ticket.equals(rotated) && idOf(rotated).equals(id));
             tap("Stop");
             assertFalse(new File(app.getNoBackupFilesDir(), "mm-chat-relay").exists());

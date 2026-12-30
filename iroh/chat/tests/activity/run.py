@@ -287,7 +287,7 @@ def main():
                     private=True,
                 )
                 print(
-                    f"PASS {run + 1}/{args.repeat}. Android activity and SwiftUI, QR import, decline, "
+                    f"PASS {run + 1}/{args.repeat}. Android activity and SwiftUI, two-way QR import, decline, "
                     "two dial directions, four receipts, foreground restart.",
                     flush=True,
                 )

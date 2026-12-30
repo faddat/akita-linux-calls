@@ -6,6 +6,9 @@ int main(void) {
     int result = mm_start("{}");
     result |= mm_command("{}");
     mm_free(mm_poll());
+#ifdef __APPLE__
+    mm_free(mm_qr_decode(0, 0, 0, 0));
+#endif
     mm_stop();
     return result;
 }

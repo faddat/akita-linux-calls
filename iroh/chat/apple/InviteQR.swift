@@ -87,12 +87,33 @@ enum InviteQR {
     private static func barcodes(_ image: CGImage) throws -> [String?] {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
-        do {
-            try VNImageRequestHandler(cgImage: image).perform([request])
-        } catch {
-            throw QRProblem.unavailable
+        if (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil,
+           let results = request.results, !results.isEmpty {
+            // Never retry a detected multi-code image as a single code.
+            return results.map(\.payloadStringValue)
         }
-        return request.results?.map(\.payloadStringValue) ?? []
+        return try softwareBarcodes(image)
+    }
+
+    // Some hosts cannot load Vision's barcode model. Process the same bounded
+    // thumbnail locally. No second file read, camera, network or chat state.
+    static func softwareBarcodes(_ image: CGImage) throws -> [String?] {
+        let width = image.width, height = image.height
+        guard (64...2048).contains(width), (64...2048).contains(height) else { return [] }
+        var grayscale = [UInt8](repeating: 255, count: width * height)
+        return try grayscale.withUnsafeMutableBufferPointer { buffer in
+            guard let start = buffer.baseAddress,
+                  let ctx = CGContext(data: start, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                else { throw QRProblem.unavailable }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.flush()
+            guard let code = mm_qr_decode(start, UInt32(buffer.count), UInt32(width), UInt32(height))
+                else { return [] }
+            defer { mm_free(code) }
+            return [String(cString: code)]
+        }
     }
 
     // Check the canonical v1 envelope before filling the field. The Rust core

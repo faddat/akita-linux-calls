@@ -43,6 +43,13 @@ then `stopped`. Stop the controller and let the user choose a new start.
   0 if queued and nonzero on immediate failure.
 - `mm_poll` returns one allocated event or NULL when empty. Poll every
   50–150 ms while active. Release non-NULL strings with `mm_free`.
+- On Apple platforms, `mm_qr_decode(pixels, count, width, height)` scans
+  packed 8-bit grayscale pixels locally. Both dimensions must be 64–2,048
+  and the buffer must hold exactly `width * height` bytes. It returns a
+  printable ASCII string for one detected code, otherwise NULL. Release
+  non-NULL strings with `mm_free`. Treat the text as untrusted input and
+  validate the invitation and sharing session before use. This helper
+  has no stdio command and never starts a connection.
 - `mm_stop` shuts down the endpoint. Call off the UI thread when leaving.
   On stdio use `{"type":"stop"}` or close stdin.
 
