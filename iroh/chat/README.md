@@ -63,6 +63,11 @@ camera, touch and permissions still need a mobile device test.
 
 ## Send a first message on a local network
 
+Without a router, one Android 13+ device can try the optional
+[Nearby hotspot](android/hotspot/) build. The host creates local Wi-Fi
+and can display a Wi-Fi join code. The other device only needs a normal
+chat client. Use a separate chat invite once both devices have a connection.
+
 1. Get both devices on a private Wi-Fi network or a direct IPv4 link.
    The network must allow UDP between the devices. A hotspot that isolates
    clients may block the connection. No public port forwarding is needed.

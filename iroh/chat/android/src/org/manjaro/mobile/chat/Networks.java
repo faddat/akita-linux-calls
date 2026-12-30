@@ -50,7 +50,7 @@ final class Networks {
                 NetworkInterface ni = adapters.nextElement();
                 String name = ni.getName();
                 String kind;
-                if (name.matches("(wlan|wifi|ap)[0-9]+")) kind = "Wi-Fi";
+                if (name.matches("(wlan|wifi|ap)[0-9]+") || HotspotFeature.eligible(name)) kind = "Wi-Fi";
                 else if (name.matches("(usb|rndis|ncm)[0-9]+")) kind = "USB";
                 else if (name.matches("eth[0-9]+")) kind = "Ethernet";
                 else continue;

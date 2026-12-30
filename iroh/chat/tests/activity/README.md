@@ -47,6 +47,16 @@ gate before the test delivers the simulated result to the main activity.
 The invite must remain pending until the test taps **Connect**.
 No camera is opened and no real permission is granted.
 
+For the [Nearby hotspot build](../../android/hotspot/), add `--hotspot`.
+Include `--voice` and `--qr-camera` when the APK uses those options. A
+separate test process supplies synthetic adapter snapshots, a hotspot
+reservation and a mock chat start. It exercises denial and grant, checks
+the selected address, decodes the Wi-Fi join QR and checks cleanup on
+revocation, backgrounding and adapter changes. The camera variant injects
+synthetic frames into the in-place scanner. Only the subsequent Mac and
+Android pairing test uses a real loopback chat connection. Neither test
+creates a Wi-Fi network.
+
 The test rechecks each dependency before loading it. It compiles the
 Android activity and Java/JNI sources from this checkout, then compares
 the generated resources and manifest byte for byte with those entries in

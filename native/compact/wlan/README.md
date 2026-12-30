@@ -58,6 +58,12 @@ and keep all output private. Neither command flashes or signs a phone.
 
 ## Intended handset flow
 
+For a router-free trial, the optional
+[Android hotspot host](../../../iroh/chat/android/hotspot/) can offer
+nearby Wi-Fi. Use a compatible WPA2 network and stay on the local
+profile. The host can scan the Manjaro chat QR in its scanner build.
+The real 8a radio and Android-hosted link still require testing.
+
 1. Enroll a temporary PIN and unlock Phosh. Open **Wi-Fi**. Only a local
    control socket starts by default. **Turn on Wi-Fi** permits wireless
    transmission and discovery for this session.

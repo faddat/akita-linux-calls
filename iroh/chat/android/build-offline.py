@@ -22,8 +22,11 @@ TESTS = ROOT / "tests"
 QR = ROOT / "qr"
 CAMERA = QR / "camera"
 VOICE = ROOT / "voice"
+HOTSPOT = ROOT / "hotspot"
 JAVA_PACKAGE = ".".join(PACKAGE.parts)
 VOICE_PACKAGE = JAVA_PACKAGE + ".voice"
+HOTSPOT_PACKAGE = JAVA_PACKAGE + ".hotspot"
+HOTSPOT_VOICE_PACKAGE = HOTSPOT_PACKAGE + ".voice"
 ZXING_BYTES = 630132
 ZXING_SHA256 = "79f35eddfe9d72b3a0c84324a712d6fd4c14263e34cff15cb2ab1f3fad6e5392"
 SDK = Path(
@@ -103,7 +106,7 @@ def verified_core(path):
     return data
 
 
-def host_checks(home, zxing, camera, voice=False):
+def host_checks(home, zxing, camera, voice=False, hotspot=False):
     classes = Path("host")
     javac(
         classes,
@@ -147,6 +150,21 @@ def host_checks(home, zxing, camera, voice=False):
         "org.manjaro.mobile.chat.HostChecks",
     )
     run("java", "-cp", classes, "org.manjaro.mobile.chat.UiGuardChecks")
+
+    if hotspot:
+        tests = Path("hotspot-checks")
+        javac(tests, str(PLATFORM), SOURCE / "Model.java", HOTSPOT / "HotspotDriver.java",
+              HOTSPOT / "HotspotAddress.java", TESTS / "HotspotDriverChecks.java",
+              TESTS / "HotspotAddressChecks.java")
+        for check in ("HotspotAddressChecks", "HotspotDriverChecks"):
+            run("java", "-cp", os.pathsep.join((str(tests), str(PLATFORM))), JAVA_PACKAGE + "." + check)
+        if zxing:
+            tests = Path("wifi-qr-checks")
+            javac(tests, str(zxing), HOTSPOT / "qr/WifiCode.java", TESTS / "WifiCodeChecks.java")
+            run("java", "-cp", str(tests) + os.pathsep + str(zxing), JAVA_PACKAGE + ".WifiCodeChecks")
+            alternate = Path("wifi-no-qr-checks")
+            javac(alternate, ".", HOTSPOT / "off/WifiCode.java")
+            run("java", "-cp", str(alternate) + os.pathsep + str(tests), JAVA_PACKAGE + ".WifiCodeChecks", "off")
 
     if voice:
         tests = Path("voice-checks")
@@ -192,38 +210,76 @@ def camera_manifest(path=Path("AndroidManifest.xml")):
     return path
 
 
-def voice_manifest(path=Path("AndroidManifest.xml"), camera=False):
+def min_api(hotspot):
+    return "33" if hotspot else "26"
+
+
+def _variant_manifest(path, *, camera, voice, hotspot):
     """Keep the JNI names but isolate installation, data and permissions."""
     namespace = "http://schemas.android.com/apk/res/android"
     ET.register_namespace("android", namespace)
     android = "{" + namespace + "}"
     source = camera_manifest(path) if camera else ROOT / "AndroidManifest.xml"
     root = ET.parse(source).getroot()
-    root.set("package", VOICE_PACKAGE)
+    package = HOTSPOT_VOICE_PACKAGE if voice else HOTSPOT_PACKAGE
+    root.set("package", package if hotspot else VOICE_PACKAGE)
     application = root.find("application")
-    application.set(android + "label", "Manjaro Mobile Chat Voice")
+    label = "Manjaro Mobile Chat" + (" Hotspot" if hotspot else "") + (" Voice" if voice else "")
+    application.set(android + "label", label)
     for activity in application.findall("activity"):
         name = activity.get(android + "name")
         if name.startswith("."):
             activity.set(android + "name", JAVA_PACKAGE + name)
     index = list(root).index(application)
-    root.insert(index, ET.Element("uses-permission", {
-        android + "name": "android.permission.RECORD_AUDIO",
-    }))
-    root.insert(index, ET.Element("uses-feature", {
-        android + "name": "android.hardware.microphone", android + "required": "false",
-    }))
+    if voice:
+        root.insert(index, ET.Element("uses-permission", {
+            android + "name": "android.permission.RECORD_AUDIO",
+        }))
+        root.insert(index, ET.Element("uses-feature", {
+            android + "name": "android.hardware.microphone", android + "required": "false",
+        }))
+    if hotspot:
+        root.find("uses-sdk").set(android + "minSdkVersion", min_api(True))
+        root.insert(index, ET.Element("uses-permission", {
+            android + "name": "android.permission.NEARBY_WIFI_DEVICES",
+            android + "usesPermissionFlags": "neverForLocation",
+        }))
+        root.insert(index, ET.Element("uses-permission", {
+            android + "name": "android.permission.CHANGE_WIFI_STATE",
+        }))
+        root.insert(index, ET.Element("uses-feature", {
+            android + "name": "android.hardware.wifi", android + "required": "false",
+        }))
+    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+    return path
+
+
+def voice_manifest(path=Path("AndroidManifest.xml"), camera=False):
+    return _variant_manifest(path, camera=camera, voice=True, hotspot=False)
+
+
+def hotspot_manifest(path=Path("AndroidManifest.xml"), camera=False, voice=False):
+    return _variant_manifest(path, camera=camera, voice=voice, hotspot=True)
+
+
+def _test_manifest(path, package, *, hotspot):
+    root = ET.parse(TESTS / "AndroidManifest.xml").getroot()
+    android = "{http://schemas.android.com/apk/res/android}"
+    root.set("package", package + ".tests")
+    if hotspot:
+        root.find("uses-sdk").set(android + "minSdkVersion", min_api(True))
+    for runner in root.findall("instrumentation"):
+        runner.set(android + "targetPackage", package)
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
     return path
 
 
 def voice_test_manifest(path):
-    root = ET.parse(TESTS / "AndroidManifest.xml").getroot()
-    root.set("package", VOICE_PACKAGE + ".tests")
-    for runner in root.findall("instrumentation"):
-        runner.set("{http://schemas.android.com/apk/res/android}targetPackage", VOICE_PACKAGE)
-    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
-    return path
+    return _test_manifest(path, VOICE_PACKAGE, hotspot=False)
+
+
+def hotspot_test_manifest(path, voice=False):
+    return _test_manifest(path, HOTSPOT_VOICE_PACKAGE if voice else HOTSPOT_PACKAGE, hotspot=True)
 
 
 def check_voice_archive(library):
@@ -235,7 +291,7 @@ def check_voice_archive(library):
         raise SystemExit("--voice requires a Rust archive built with --features voice.")
 
 
-def app(name, manifest, sources, test=False, zxing=None, voice=False):
+def app(name, manifest, sources, test=False, zxing=None, voice=False, hotspot=False):
     base = Path(name + "-base.apk")
     classes = Path(name + "-classes")
     extra = []
@@ -247,7 +303,7 @@ def app(name, manifest, sources, test=False, zxing=None, voice=False):
     else:
         run(BT / "aapt2", "compile", "--dir", ROOT / "res", "-o", "res.zip")
         extra = ["--java", "generated", "res.zip"]
-        if voice:
+        if voice or hotspot:
             extra += ["--custom-package", JAVA_PACKAGE]
         sources.append(Path("generated") / PACKAGE / "R.java")
     run(
@@ -265,7 +321,7 @@ def app(name, manifest, sources, test=False, zxing=None, voice=False):
     dex.mkdir()
     libs = ["--classpath", "app.jar"] if test else []
     jars = [jar, zxing] if zxing else [jar]
-    run(BT / "d8", "--min-api", "26", "--lib", PLATFORM, *libs, "--output", dex, *jars)
+    run(BT / "d8", "--min-api", min_api(hotspot), "--lib", PLATFORM, *libs, "--output", dex, *jars)
     if list(dex.glob("*.dex")) != [dex / "classes.dex"]:
         raise SystemExit("Expected a single DEX file.")
     with zipfile.ZipFile(base, "a") as archive:
@@ -308,6 +364,8 @@ def main():
                         help="Opt into a live Camera2 scanner. Requires --zxing-core.")
     parser.add_argument("--voice", action="store_true",
                         help="Separate app with foreground LAN calls. Requires a voice-enabled archive.")
+    parser.add_argument("--hotspot", action="store_true",
+                        help="Separate Android 13+ app with optional local-only Wi-Fi hotspot sharing.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--library", type=Path)
     mode.add_argument("--check-only", action="store_true")
@@ -343,10 +401,10 @@ def main():
             print("Private QR test build with verified ZXing Core 3.6.0")
         if library and args.voice:
             check_voice_archive(library)
-        host_checks(home, zxing, args.qr_camera, args.voice)
+        host_checks(home, zxing, args.qr_camera, args.voice, args.hotspot)
         if args.host_tests:
             return
-        clang = toolchain() / "aarch64-linux-android26-clang"
+        clang = toolchain() / f"aarch64-linux-android{min_api(args.hotspot)}-clang"
         for name, options in (
             ("mobile_chat", []),
             ("mm_test_peer", ["-DMM_TEST_PEER"]),
@@ -374,26 +432,44 @@ def main():
         if args.qr_camera:
             optional.remove(QR / "ScanOption.java")
             optional.extend(sorted(CAMERA.glob("*.java")))
-            if not args.voice:
+            if not (args.voice or args.hotspot):
                 manifest = camera_manifest()
             print("Opt-in camera scanner included")
         if args.voice:
             sources.remove(SOURCE / "VoiceFeature.java")
             optional.extend(sorted(VOICE.glob("*.java")))
-            manifest = voice_manifest(camera=args.qr_camera)
+        if args.voice or args.hotspot:
             Path("test").mkdir()
-            test_manifest = voice_test_manifest(Path("test/AndroidManifest.xml"))
+            test_manifest = Path("test/AndroidManifest.xml")
+        if args.hotspot:
+            implementations = sorted(HOTSPOT.glob("*.java"))
+            wifi_code = HOTSPOT / ("qr" if zxing else "off") / "WifiCode.java"
+            scanner = HOTSPOT / ("scan" if args.qr_camera else "off") / "HotspotScanner.java"
+            if (SOURCE / "HotspotFeature.java" not in sources
+                    or HOTSPOT / "HotspotFeature.java" not in implementations
+                    or HOTSPOT / "WifiCode.java" in implementations or not wifi_code.is_file()
+                    or HOTSPOT / "HotspotScanner.java" in implementations or not scanner.is_file()):
+                raise SystemExit("Missing hotspot feature sources.")
+            sources.remove(SOURCE / "HotspotFeature.java")
+            optional.extend(implementations)
+            optional.extend((wifi_code, scanner))
+            manifest = hotspot_manifest(camera=args.qr_camera, voice=args.voice)
+            test_manifest = hotspot_test_manifest(test_manifest, voice=args.voice)
+            print("Opt-in hotspot app", HOTSPOT_VOICE_PACKAGE if args.voice else HOTSPOT_PACKAGE)
+        elif args.voice:
+            manifest = voice_manifest(camera=args.qr_camera)
+            test_manifest = voice_test_manifest(test_manifest)
             print("Opt-in foreground LAN voice app", VOICE_PACKAGE)
         main_apk = app(
             "app", manifest, sources + optional,
-            zxing=zxing, voice=args.voice,
+            zxing=zxing, voice=args.voice, hotspot=args.hotspot,
         )
         test_apk = app(
             "smoke",
             test_manifest,
             [TESTS / "Smoke.java", TESTS / "TestPeer.java",
              TESTS / "UiGuard.java", TESTS / "UiSmoke.java"],
-            test=True,
+            test=True, hotspot=args.hotspot,
         )
         if args.check_only:
             print(

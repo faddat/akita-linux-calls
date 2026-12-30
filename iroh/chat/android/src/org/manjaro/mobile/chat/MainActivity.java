@@ -39,6 +39,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     private ViewKit ui;
     private final QrFeature qr = new QrFeature();
     private final VoiceFeature voice = new VoiceFeature();
+    private final HotspotFeature hotspot = new HotspotFeature();
     private Session session;
     private Model model = new Model();
     private Map<String, String> links = Collections.emptyMap();
@@ -67,22 +68,30 @@ public final class MainActivity extends Activity implements Session.Listener {
 
     @Override protected void onResume() {
         super.onResume();
+        hotspot.resume();
         voice.resume();
     }
 
     @Override protected void onPause() {
+        hotspot.pause();
         voice.pause();
         super.onPause();
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        hotspot.hide();
+        super.onConfigurationChanged(config);
+    }
+
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        hotspot.permission(request, permissions, results);
         voice.permission(request, permissions, results);
     }
 
     @Override protected void onStop() {
         foreground = false;
-        if (qr.waiting() && model.phase == OFF && session == null) {
+        if (!hotspot.engaged() && qr.waiting() && model.phase == OFF && session == null) {
             // Keep the chosen IP through selection or cancellation. Require a fresh scan
             // on return, so a missing address cannot silently switch to another network.
             ++scan;
@@ -94,6 +103,7 @@ public final class MainActivity extends Activity implements Session.Listener {
 
     @Override protected void onDestroy() {
         voice.clear();
+        hotspot.clear();
         qr.reset();
         super.onDestroy();
     }
@@ -110,9 +120,10 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void refresh() {
+        if (hotspot.engaged()) return;
         int revision = ++scan;
         Session.scan(this, addresses -> {
-            if (!foreground || revision != scan || model.phase != OFF) return;
+            if (!foreground || revision != scan || model.phase != OFF || hotspot.engaged()) return;
             links = addresses;
             selected = Model.addressAfterScan(selected, links.keySet());
             draw();
@@ -125,6 +136,11 @@ public final class MainActivity extends Activity implements Session.Listener {
         ++scan;
         if (session != null) session.close();
         session = null;
+        if (hotspot.engaged()) {
+            hotspot.clear();
+            links = Collections.emptyMap();
+            selected = null;
+        }
         resetViews();
         model = new Model();
         if (foreground) {
@@ -145,6 +161,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void resetViews() {
+        hotspot.hide();
         if (editor != null) {
             editor.setText("");
             if (editor.hasFocus()) getSystemService(InputMethodManager.class)
@@ -172,12 +189,24 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void start() {
-        if (!foreground || qr.busy() || !model.canStart(selected, links.keySet())) return;
-        String bind = model.profile == LAN ? selected : null;
+        if (!foreground || qr.busy() || hotspot.engaged()
+                || !model.canStart(selected, links.keySet())) return;
+        openSession(model.profile == LAN ? selected : null);
+    }
+
+    private void openSession(String bind) {
         model.start(bind);
         draw();
         session = new Session(this);
         session.start(this, model.profile, bind);
+    }
+
+    private void nearby() {
+        if (!foreground || model.phase != OFF || model.profile != LAN || qr.busy()
+                || hotspot.engaged()) return;
+        ++scan;
+        qr.reset();
+        hotspot.begin(this, this::redrawSetup, this::stop);
     }
 
     private void connect() {
@@ -323,7 +352,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         ui.add(row, mark, ui.dp(38), ui.dp(38), 0, 0, 0);
         LinearLayout title = ui.add(row, ui.column(), 0, WRAP_CONTENT, 1, 0, 10);
         ui.add(title, ui.label(getString(R.string.app_name), 18, WHITE, true), 0);
-        String line = model.phase == OFF ? status : model.profile.label + " · " + status;
+        String line = model.phase == OFF ? status
+                : (hotspot.engaged() ? "Hotspot" : model.profile.label) + " · " + status;
         ui.add(title, ui.label(line, 13, model.phase == OFF ? MUTED : JADE, true), 4);
         if (action != null)
             ui.add(row, ui.button(action, false, listener), WRAP_CONTENT, WRAP_CONTENT, 0, 0, 8);
@@ -336,7 +366,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             case STARTING:
                 header("Starting…", "Cancel", v -> stop(""));
                 ui.note(ui.body(), model.profile == RELAY ? "Connecting to n0’s public relay…"
-                        : "Opening a private endpoint on " + selected + "…", 24);
+                        : "Opening a private endpoint on " + model.address + "…", 24);
                 break;
             case READY: lobby(); break;
             case CHAT: chat(); break;
@@ -347,7 +377,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     private void mode(LinearLayout row, String label, Model.Profile choice, int gap) {
         boolean selectedMode = model.profile == choice;
         Button toggle = ui.button(label, selectedMode, v -> {
-            if (model.phase != OFF || model.profile == choice) return;
+            if (model.phase != OFF || model.profile == choice || hotspot.engaged()) return;
             qr.reset();
             model.select(choice);
             draw();
@@ -357,6 +387,14 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void home() {
+        if (hotspot.engaged()) {
+            header("Nearby hotspot", "Stop", v -> stop(hotspot.stopMessage()));
+            hotspot.panel(ui, ui.body(), address -> {
+                if (foreground && hotspot.engaged() && model.phase == OFF && model.profile == LAN)
+                    openSession(address);
+            });
+            return;
+        }
         header("Offline", null, null);
         LinearLayout page = ui.body();
         notice(page);
@@ -373,6 +411,10 @@ public final class MainActivity extends Activity implements Session.Listener {
             ui.note(consent, "This device contacts n0 only when you tap Start Internet relay.", 12);
         } else {
             ui.note(page, "Use a local address to chat with a friend on the same network.", 14);
+            if (HotspotFeature.ENABLED && !qr.busy()) {
+                ui.add(page, ui.button("Nearby hotspot", false, v -> nearby()), 12);
+                ui.note(page, "No router? Host a Wi-Fi network for nearby devices.", 6);
+            }
             addresses(page);
         }
         Button button = ui.add(page, ui.button(relay ? "Start Internet relay" : "Start sharing",
@@ -392,7 +434,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         ui.add(row, ui.label("Local address", 18, WHITE, true), 0, WRAP_CONTENT, 1, 0, 0);
         ui.add(row, ui.button("Refresh", false, v -> refresh()), WRAP_CONTENT, WRAP_CONTENT, 0, 0, 8);
         RadioGroup choices = ui.add(panel, new RadioGroup(this), 8);
-        if (links.isEmpty()) ui.note(panel, "Checking active links…", 8);
+        if (links.isEmpty()) ui.note(panel, "Tap Refresh to check active links.", 8);
         else if (!model.canStart(selected, links.keySet()))
             ui.note(panel, "Your previous address is unavailable. Select a local address to continue.", 8);
         for (Map.Entry<String, String> item : links.entrySet()) {
@@ -421,6 +463,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         header("Sharing", "Stop", v -> stop("Sharing stopped."));
         LinearLayout page = ui.body();
         notice(page);
+        hotspot.details(ui, page);
         LinearLayout mine = ui.card(page);
         ui.add(mine, ui.label("Invite a friend", 21, WHITE, true), 0);
         ui.note(mine, model.profile == RELAY ? "n0 relay · " + model.relayHost : model.address, 6);
@@ -439,6 +482,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         LinearLayout theirs = ui.card(page);
         ui.add(theirs, ui.label("Have an invite?", 19, WHITE, true), 0);
         editor = ui.add(theirs, ui.field("Paste your friend’s invite", false), 14);
+        hotspot.scanner(ui, theirs, editor, model, this::show);
         if (QrFeature.ENABLED) show(qr.fill(model, editor));
         editor.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_GO) return false;

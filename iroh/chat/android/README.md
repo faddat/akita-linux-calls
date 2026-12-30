@@ -5,6 +5,12 @@ through [a small JNI bridge](bridge.c). Its package is
 `org.manjaro.mobile.chat`, targeting Android 16 (API 36) on arm64-v8a
 with API 26 as the minimum.
 
+**[Host a nearby network](hotspot/)** on an Android 13+ device with
+the separate `--hotspot` build. This adds local Wi-Fi hosting with
+explicit permission and a second confirmation before starting chat.
+With `--qr-camera` the host can scan another device’s chat invite while
+sharing. No extra Wi-Fi permissions are added to the ordinary builds.
+
 ## Build offline
 
 Start in this directory with Python 3, a JDK (tested with 27), a host C

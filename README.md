@@ -12,6 +12,12 @@ shows how to pair a Manjaro screen with an iPhone or the optional Android
 scanner. Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
+**[Try a nearby chat without a router](iroh/chat/android/hotspot/)** using
+the optional Android 13+ hotspot build. Join its Wi-Fi from another phone
+or Mac, then exchange a separate Iroh invite. The Android host can scan
+the invite on a Manjaro screen while remaining in chat. The app controls
+and simulated Wi-Fi tests passed. A physical hotspot trial is still pending.
+
 **[Try a call inside chat](iroh/chat/VOICE.md)** on a private network.
 The optional Voice Lab clients add Call, Answer, Decline, Mute and End call.
 Try the [silent preview](native/compact/#silent-call-preview) in two virtual

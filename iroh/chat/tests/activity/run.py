@@ -113,12 +113,14 @@ def command(args, env, work, timeout=100, *, private=False):
 def resources(args, env, work, platform_jar):
     tools = args.sdk / "build-tools/36.0.0"
     manifest = ANDROID / "AndroidManifest.xml"
-    if args.qr_camera or args.voice:
+    if args.qr_camera or args.voice or args.hotspot:
         spec = importlib.util.spec_from_file_location("app_builder", ANDROID / "build-offline.py")
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
         manifest = work / "AndroidManifest.xml"
-        if args.voice:
+        if args.hotspot:
+            manifest = builder.hotspot_manifest(manifest, camera=args.qr_camera, voice=args.voice)
+        elif args.voice:
             manifest = builder.voice_manifest(manifest, camera=args.qr_camera)
         else:
             manifest = builder.camera_manifest(manifest)
@@ -140,7 +142,7 @@ def resources(args, env, work, platform_jar):
             platform_jar,
             "--java",
             "generated",
-            *(["--custom-package", "org.manjaro.mobile.chat"] if args.voice else []),
+            *(["--custom-package", "org.manjaro.mobile.chat"] if args.voice or args.hotspot else []),
             "res.zip",
         ],
         env,
@@ -177,6 +179,14 @@ def build(args, env, work):
         work / "generated" / PACKAGE / "R.java",
     ]
     checks = [HERE / "LocalActivityTest.java"]
+    if args.hotspot:
+        sources.remove(ANDROID / "src" / PACKAGE / "HotspotFeature.java")
+        sources.extend(sorted((ANDROID / "hotspot").glob("*.java")))
+        sources.append(ANDROID / "hotspot/qr/WifiCode.java")
+        sources.append(ANDROID / "hotspot" / ("scan" if args.qr_camera else "off") / "HotspotScanner.java")
+        checks.insert(0, HERE / "HotspotActivityTest.java")
+        if args.qr_camera:
+            checks.insert(0, HERE / "HotspotScanTest.java")
     if args.qr_camera:
         sources.remove(ANDROID / "qr/ScanOption.java")
         sources.extend(sorted((ANDROID / "qr/camera").glob("*.java")))
@@ -297,6 +307,7 @@ def main():
     parser.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
     parser.add_argument("--qr-camera", action="store_true", help="Check scanner APK with synthetic frames")
     parser.add_argument("--voice", action="store_true", help="Exercise both call directions with synthetic audio")
+    parser.add_argument("--hotspot", action="store_true", help="Also simulate a local-only Wi-Fi hotspot")
     args = parser.parse_args()
     require(
         sys.platform == "darwin" and platform.machine() == "arm64" and os.getuid() != 0,
@@ -314,6 +325,16 @@ def main():
             )
         with isolated(work) as (_, env):
             java = build(args, env, work)
+        if args.hotspot:
+            test = "HotspotScanTest" if args.qr_camera else "HotspotActivityTest"
+            with isolated(work) as (home, env):
+                command(
+                    [java[0], f"-Djava.io.tmpdir={home}", f"-Duser.home={home}",
+                     *java[1:-1], "org.manjaro.mobile.chat." + test],
+                    env, work, 90, private=True,
+                )
+                method = ", in-app scanner" if args.qr_camera else ""
+                print(f"PASS. Simulated Android hotspot, permission, Wi-Fi QR{method} and shutdown.", flush=True)
         # Calling onRequestPermissionsResult directly in Robolectric does
         # not reset the framework's pending-request flag. Keep the denial
         # and grant paths in fresh processes, one mock prompt per activity.
