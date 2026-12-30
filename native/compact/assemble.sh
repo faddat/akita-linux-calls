@@ -5,11 +5,21 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 fail() { printf 'Compact build refused. %s\n' "$1" >&2; exit 1; }
-[[ $# == 4 || $# == 5 ]] ||
-    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--usb-network]'
+[[ $# == 4 || $# == 5 || $# == 7 || $# == 8 ]] ||
+    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--usb-network] [--wifi-lan WIFI REGDB]'
 [[ $1 == akita || $1 == virt ]] || fail 'Choose virt or akita.'
-[[ $# == 4 || ( $1 == akita && $5 == --usb-network ) ]] ||
-    fail 'Only the Akita hardware profile can include --usb-network.'
+[[ $# == 4 || $1 == akita ]] || fail 'Hardware options require akita.'
+usb=no
+wifi=no
+if [[ $# == 5 || $# == 8 ]]; then
+    [[ $5 == --usb-network ]] || fail 'Expected --usb-network before any Wi-Fi arguments.'
+    usb=yes
+fi
+if [[ $# == 7 || $# == 8 ]]; then
+    [[ ${*: -3:1} == --wifi-lan && ${*: -2:1} == /* && ${*: -1} == /* ]] ||
+        fail 'Use --wifi-lan followed by absolute paths to private firmware and regulatory data.'
+    wifi=yes
+fi
 [[ $EUID != 0 && $(uname -s) == Linux && $(uname -m) == aarch64 ]] ||
     fail 'Use an unprivileged ARM64 Linux builder with sudo.'
 src=$(dirname -- "$(realpath -e -- "$0")")
@@ -45,7 +55,14 @@ if grep -Eq '^CONFIG_(EXYNOS_MODEM_IF|TRUSTY|GOOGLE_GSA|CHARGER_MAX77759|CHARGER
     fail 'Unexpected modem, audio or power configuration.'
 fi
 required=(RD_LZ4 BLK_DEV_LOOP SQUASHFS SQUASHFS_XZ OVERLAY_FS)
-if [[ $# == 5 ]]; then required+=(USB_CONFIGFS USB_CONFIGFS_NCM); fi
+if [[ $usb == yes ]]; then required+=(USB_CONFIGFS USB_CONFIGFS_NCM); fi
+if [[ $wifi == yes ]]; then
+    required+=(CFG80211_REQUIRE_SIGNED_REGDB CFG80211_USE_KERNEL_REGDB_KEYS BRCMFMAC_PCIE)
+    for item in RFKILL CFG80211 PHY_ZUMA_PCIE PCIE_GS201 BRCMUTIL BRCMFMAC; do
+        grep -Fxq "CONFIG_$item=m" "$config" || fail "Expected $item as a loadable module."
+    done
+    echo 'Private Wi-Fi profile selected. Never publish the generated files.'
+fi
 for item in "${required[@]}"; do
     grep -Fxq "CONFIG_$item=y" "$config" || fail "Missing built-in $item."
 done
@@ -58,8 +75,8 @@ make -C "$src/../enroll" BUILD="$out/build" \
 sudo mkdir -m 700 -- "$out/stage"
 sudo env -u AKITA_SAMPLE_DIR AKITA_CHAT_BINARY="$AKITA_CHAT_BINARY" AKITA_CHAT_SHA256="$AKITA_CHAT_SHA256" \
     python3 -IB "$src/stage.py" "$profile" "$base" "$out/build" "$out/stage/root" "${@:5}"
-# Keep the complete tree inaccessible to the non-root account. Stream only
-# its final, credential-free SquashFS back to the builder's private folder.
+# Keep the complete tree inaccessible to the non-root account. Copy only
+# its final SquashFS back to the builder's private folder.
 sudo mksquashfs "$out/stage/root" "$out/stage/root.sqfs" -no-xattrs -no-exports \
     -noappend -no-progress -comp xz -b 1M -processors 3 -mkfs-time 0 -all-time 0
 sudo cat -- "$out/stage/root.sqfs" >"$out/root.sqfs"

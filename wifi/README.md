@@ -1,5 +1,10 @@
 # Pixel 8a Wi-Fi on native Manjaro
 
+For the compact, self-contained root use the [on-device Wi-Fi
+panel](../native/compact/wlan/). For the larger apps root with private
+administration over USB, see the [desktop helper](mobile/). Both still
+need a physical network test.
+
 A [physical 8a](../docs/AKITA-HARDWARE.md) trained the PCIe link, loaded
 the owner firmware and registered a blocked wireless interface. That test
 stopped before scanning or joining a network. See the [signed database

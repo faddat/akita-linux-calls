@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Wi-Fi
+GenericName=Mobile Wi-Fi
+Comment=Join a trusted wireless network for this session
+Exec=/usr/bin/python3 -IB /usr/local/lib/akita/compact/wlan/panel.py
+Icon=/usr/local/lib/akita/compact/wlan/org.manjaro.MobileWifi.svg
+Terminal=false
+StartupNotify=true
+Categories=Settings;Network;
+X-Purism-FormFactor=Workstation;Mobile;

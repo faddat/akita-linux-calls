@@ -80,10 +80,15 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage.configure(self.root, self.root, self.root, mode, usb, {})
         self.assertFalse((self.root / stage.LIB).exists())
+        with self.assertRaisesRegex(ValueError, "Unsupported compact mode"):
+            stage.configure(self.root, self.root, self.root, "virt", False, {}, wireless=[self.root, self.root])
 
     def test_assembly_refuses_unrecognized_parameters(self):
         path = stage.HERE / "assemble.sh"
         for args in ([], ["other", "s", "k", "t"], ["virt", "s", "k", "t", "--usb-network"],
+                     ["virt", "s", "k", "t", "--wifi-lan", "/one", "/two"],
+                     ["akita", "s", "k", "t", "--wifi-lan", "relative", "/two"],
+                     ["akita", "s", "k", "t", "--usb-network", "--wifi-lan", "/one"],
                      ["akita", "s", "k", "t", "--flash"]):
             result = subprocess.run(["bash", path, *args], capture_output=True, timeout=4)
             self.assertNotEqual(result.returncode, 0)

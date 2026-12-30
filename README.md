@@ -31,7 +31,8 @@ The preview also includes a headless chat test.
 
 The expanded app image and these screenshots are from virtual phones.
 The camera, modem, radio and built-in audio still need hardware testing.
-The [opt-in Wi-Fi helper](wifi/mobile/) is for a private Pixel lab.
+The [compact Wi-Fi panel](native/compact/wlan/) and the
+[full desktop Wi-Fi helper](wifi/mobile/) are for a private Pixel lab.
 This repository contains source, build recipes and tests. Keep generated
 images, keys, invites and owner firmware private.
 

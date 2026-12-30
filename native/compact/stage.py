@@ -38,7 +38,7 @@ def write(root, path, content, mode=0o644, *, replace=False):
         os.fchmod(f.fileno(), mode)
 
 
-def schema(source):
+def schema(source, *, wifi=False):
     # Compile from the actual package schemas in a private copy. Avoid stale
     # favorites from the larger image on first launch.
     with tempfile.TemporaryDirectory() as tmp:
@@ -46,9 +46,10 @@ def schema(source):
         for item in (source / SCHEMAS).iterdir():
             if item.name.endswith((".xml", ".gschema.override")) and not item.name.startswith("99_akita"):
                 write(scratch, item.name, READ(item, 2 << 20))
+        launchers = [FAVORITE] + (["org.manjaro.MobileWifi.desktop"] if wifi else [])
         write(scratch, "99_akita-compact.gschema.override", f"""[sm.puri.phosh]
-favorites=['{FAVORITE}']
-force-adaptive=['{FAVORITE}']
+favorites={launchers!r}
+force-adaptive={launchers!r}
 [sm.puri.phoc]
 scale-to-fit=true
 [org.gnome.system.location]
@@ -66,8 +67,9 @@ color-shading-type='vertical'
         return READ(scratch / "gschemas.compiled", 8 << 20)
 
 
-def configure(root, source, build, mode, ncm, files):
-    require(mode in ("virt", "akita") and (not ncm or mode == "akita"), "Unsupported compact mode")
+def configure(root, source, build, mode, ncm, files, *, wireless=None):
+    require(mode in ("virt", "akita") and (mode == "akita" or (not ncm and wireless is None)),
+            "Unsupported compact mode")
     require(PAYLOAD["EXE"] in files, "Expected a verified chat release")
     launcher = "enroll-client-virt" if mode == "virt" else "akita-enroll-client"
     for item in (LIB.parent, UNITS, UNITS / "multi-user.target.wants", Path("usr/share/fonts"), PHOSH_OVERRIDE.parent):
@@ -90,7 +92,7 @@ def configure(root, source, build, mode, ncm, files):
     write(root, LIB / "first_boot.py", READ(HERE / "first_boot.py", 1 << 20))
     write(root, LIB.parent / "connector.py", READ(NATIVE / "connector.py", 1 << 20))
     write(root, "usr/local/bin/akita-start-seat", READ(NATIVE / "start_seat.py", 1 << 20), 0o755, replace=True)
-    write(root, SCHEMAS / "gschemas.compiled", schema(source), replace=True)
+    write(root, SCHEMAS / "gschemas.compiled", schema(source, wifi=wireless is not None), replace=True)
     # Small font and QR generator for the offline invite screen.
     for file, permissions in (("usr/share/fonts/noto/NotoSansKhmer-Regular.ttf", 0o644),
                               ("usr/bin/qrencode", 0o755), ("usr/lib/libqrencode.so.4.1.1", 0o755)):
@@ -103,6 +105,9 @@ def configure(root, source, build, mode, ncm, files):
         write(root, UNITS / name, READ(HERE / name, 8192))
         if unit != "akita-keypad":
             (root / UNITS / "multi-user.target.wants" / name).symlink_to("../" + name)
+    if wireless is not None:
+        wlan = runpy.run_path(str(HERE / "wlan/staging.py"))
+        wlan["install"](root, source, *wireless)
     # Check ABI compatibility of the Debian-built keypad against the
     # selected Manjaro release. No UI, login, account or network is opened.
     for binary in [LIB / "enroll-client", LIB / "enroll-supervisor", Path("usr/bin/qrencode")]:
@@ -118,18 +123,21 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("--usb-network", action="store_true")
+    parser.add_argument("--wifi-lan", type=Path, nargs=2, metavar=("WIFI", "REGDB"))
     args = parser.parse_args()
     require(os.geteuid() == 0 and os.uname().machine == "aarch64" and os.uname().sysname == "Linux",
             "Run inside the disposable ARM64 Linux builder")
-    require(args.mode == "akita" or not args.usb_network, "USB only belongs in the Akita profile")
+    require(args.mode == "akita" or (not args.usb_network and not args.wifi_lan),
+            "Network hardware options require the Akita profile")
     require(all(p.is_absolute() for p in (args.source, args.build, args.root)), "Use absolute paths")
     require("AKITA_CHAT_BINARY" in os.environ and "AKITA_SAMPLE_DIR" not in os.environ,
             "Expected a chat-only bundle")
     files = PAYLOAD["inputs"](os.environ)
     os.umask(0o022)
     SELECT(args.source, args.root)
-    configure(args.root, args.source, args.build, args.mode, args.usb_network, files)
-    print(f"Staged {args.mode} with local setup and Mobile Chat. USB network {args.usb_network}.")
+    configure(args.root, args.source, args.build, args.mode, args.usb_network, files, wireless=args.wifi_lan)
+    print(f"Staged {args.mode} with local setup and Mobile Chat. "
+          f"USB network {args.usb_network}. Wi-Fi panel {bool(args.wifi_lan)}.")
 
 
 if __name__ == "__main__":

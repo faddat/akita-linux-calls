@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Temporary Akita wireless supplicant
+ConditionPathExists=/run/akita/wlan-armed
+PartOf=akita-wlan-manager.service
+StopWhenUnneeded=yes
+RefuseManualStart=yes
+
+[Service]
+Type=dbus
+BusName=fi.w1.wpa_supplicant1
+ExecStart=/usr/bin/wpa_supplicant -u -qq
+StandardInput=null
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+TimeoutStartSec=12
+TimeoutStopSec=6
+Restart=no

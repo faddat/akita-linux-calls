@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Local Wi-Fi controls for the embedded Akita seat
+ConditionPathExists=/run/akita/boot-source
+
+[Socket]
+ListenStream=/run/akita-wlan.sock
+SocketUser=root
+SocketGroup=handset
+SocketMode=0660
+Accept=yes
+MaxConnections=6
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

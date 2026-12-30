@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=One owner-initiated Akita Wi-Fi session
+ConditionPathExists=/run/akita/wlan-armed
+BindsTo=akita-wlan-supplicant.service phosh.service
+After=akita-wlan-supplicant.service phosh.service
+PartOf=phosh.service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.NetworkManager
+RuntimeDirectory=akita-wlan
+RuntimeDirectoryMode=0700
+TemporaryFileSystem=/etc/NetworkManager/system-connections:mode=0700 /usr/lib/NetworkManager/system-connections:mode=0700
+TemporaryFileSystem=/run/NetworkManager:mode=0755 /var/lib/NetworkManager:mode=0700
+ExecStartPre=/usr/bin/python3 -IB /usr/local/lib/akita/compact/wlan/control.py --prepare
+ExecStart=/usr/bin/NetworkManager --no-daemon --config=/run/akita-wlan/NetworkManager.conf --config-dir=/run/akita-wlan/empty --system-config-dir=/run/akita-wlan/empty --intern-config=/var/lib/NetworkManager/NetworkManager-intern.conf --state-file=/run/akita-wlan/NetworkManager.state
+ExecStartPost=/usr/bin/python3 -IB /usr/local/lib/akita/compact/wlan/control.py --verify
+ExecStopPost=/usr/bin/python3 -IB /usr/local/lib/akita/compact/wlan/control.py --retire
+StandardInput=null
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+RuntimeMaxSec=30min
+TimeoutStartSec=40
+TimeoutStopSec=30
+Restart=no

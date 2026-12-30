@@ -115,6 +115,9 @@ can be false even while the lock screen is visible.
 
 ## Check a Pixel 8a candidate offline
 
+To include on-device wireless controls, follow the [optional Wi-Fi
+build](wlan/). It requires private firmware and has separate checks.
+
 Use `akita` for the touch-only Pixel profile. Omit `--usb-network` on both
 commands for an offline candidate. With it, the optional NCM gadget offers
 `169.254.42.1/16` without a gateway. If the connected Mac has a different

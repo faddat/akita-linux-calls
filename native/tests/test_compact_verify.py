@@ -142,6 +142,48 @@ class NewcTests(unittest.TestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_wireless_profile_compares_all_six_private_files_and_public_sources(self):
+        spec = v.runpy.run_path(str(v.HERE / "wlan/staging.py"))
+        material = {name: ("fixture-" + name).encode() for name in spec["FW_NAMES"]}
+        fw = spec["FW"]
+        fw["verified"] = lambda path, names: {name: material[name] for name in names}
+        fw["regulatory_files"] = lambda path: {k: d for k, d in material.items() if k.startswith("regulatory.")}
+        entries, data = fixture("akita", True)
+        for name in spec["directories"]():
+            entries[name] = v.Entry("drwxr-xr-x", 0, 0, 64)
+        for name, source in spec["references"]().items():
+            data[name] = source.read_bytes() if isinstance(source, Path) else source
+        data.update({spec["FW_DIR"] + "/" + k: d for k, d in material.items()})
+        data[spec["MANIFEST"]] = spec["firmware_manifest"](material)
+        for name, mode in spec["additions"]().items():
+            if isinstance(mode, str):
+                entries[name] = v.Entry("lrwxrwxrwx", 0, 0, len(mode), mode)
+                continue
+            if name.endswith(".ko"):
+                module = bytearray(elf(f"vermagic={v.RELEASE} ".encode()))
+                module[16] = 1
+                data[name] = bytes(module)
+            data.setdefault(name, elf() if mode == 0o755 else b"asset")
+            entries[name] = v.Entry(stat.filemode(stat.S_IFREG | mode), 0, 0, len(data[name]))
+        schemas = "usr/share/glib-2.0/schemas/gschemas.compiled"
+        data[schemas] += spec["DESKTOP"].encode()
+        entries[schemas] = entries[schemas]._replace(size=len(data[schemas]))
+        private = [Path("/wifi"), Path("/regdb")]
+        with self.assertRaises(ValueError):
+            v.profile(entries, data.__getitem__, "akita", True)
+        with patch.object(v.runpy, "run_path", return_value=spec):
+            v.profile(entries, data.__getitem__, "akita", True, wireless=private)
+            for path in (spec["MANIFEST"], spec["LIB"] + "/control.py", spec["LIB"] + "/panel.py",
+                         *(spec["FW_DIR"] + "/" + name for name in spec["FW_NAMES"])):
+                with self.subTest(path=path), patch.dict(data, {path: bytes(len(data[path]))}), \
+                        self.assertRaises(ValueError):
+                    v.profile(entries, data.__getitem__, "akita", True, wireless=private)
+            for name in spec["MASKS"]:
+                with patch.dict(entries, {name: entries[name]._replace(target="/tmp")}), self.assertRaises(ValueError):
+                    v.profile(entries, data.__getitem__, "akita", True, wireless=private)
+            with self.assertRaises(ValueError):
+                v.profile(entries, data.__getitem__, "virt", False, wireless=private)
+
     def test_catalog_and_complete_profiles(self):
         for mode, usb, paired in (("akita", False, False), ("akita", True, False),
                                   ("virt", False, False), ("virt", False, True)):
@@ -257,6 +299,8 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(v.main(["reference", "--ramdisk-only"]), 1)
             with self.assertRaises(SystemExit):
                 v.main(["reference", "--ramdisk-only", "--mode", "virt", "--usb-network"])
+            with self.assertRaises(SystemExit):
+                v.main(["reference", "--ramdisk-only", "--mode", "virt", "--wifi-lan", "/one", "/two"])
             with self.assertRaises(SystemExit):
                 v.main(["reference", "unsigned"])
         self.assertNotIn("private content", report.getvalue())

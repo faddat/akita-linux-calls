@@ -256,13 +256,52 @@ def additions(mode, usb, paired):
     return files, links
 
 
-def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None):
+def wireless_profile(entries, content, spec, wifi, regdb):
+    """Check the opt-in branch against the original owner inputs and public source."""
+    require(wifi.is_absolute() and regdb.is_absolute(), "expected absolute Wi-Fi input directories")
+    fw = spec["FW"]
+    material = fw["verified"](wifi, fw["WIFI"]) | fw["regulatory_files"](regdb)
+    expected = {spec["FW_DIR"] + "/" + p: data for p, data in material.items()}
+    expected[spec["MANIFEST"]] = spec["firmware_manifest"](material)
+    for path, ref in spec["references"]().items():
+        expected[path] = ref.read_bytes() if isinstance(ref, Path) else ref
+    for directory in spec["directories"]():
+        entry = entries[directory]
+        require(entry.uid == entry.gid == 0 and entry.mode == "drwxr-xr-x",
+                "unsafe Wi-Fi profile directory")
+    for path, perms in spec["additions"]().items():
+        entry = entries[path]
+        require(entry.uid == entry.gid == 0, "unexpected Wi-Fi file owner")
+        if isinstance(perms, str):
+            require(entry.mode.startswith("l") and entry.target == perms, "wrong Wi-Fi link or mask")
+            continue
+        require(entry.mode == stat.filemode(stat.S_IFREG | perms) and 0 < entry.size <= 32 << 20,
+                "unexpected Wi-Fi asset mode or size")
+        if path in expected:
+            require(content(path, 16 << 20) == expected[path], "Wi-Fi source or owner input differs")
+        elif path.endswith(".ko"):
+            data = content(path, 8 << 20)
+            require(data[:7] == b"\x7fELF\x02\x01\x01" and data[16:20] == b"\x01\x00\xb7\x00"
+                    and b"vermagic=" + RELEASE.encode() + b" " in data, "unexpected Wi-Fi module")
+        elif perms == 0o755:
+            elf(content(path, 32 << 20))
+    require(spec["DESKTOP"].encode() in content("usr/share/glib-2.0/schemas/gschemas.compiled", 8 << 20),
+            "missing Wi-Fi favorite")
+
+
+def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wireless=None):
     files, links = additions(mode, usb, PAIR in entries)
     client, supervisor = LIB + "/enroll-client", LIB + "/enroll-supervisor"
     applications = {client, supervisor, EXE, "usr/bin/qrencode", "usr/lib/libqrencode.so.4.1.1"}
     font = "usr/share/fonts/noto/NotoSansKhmer-Regular.ttf"
     names = (set(SELECT["manifest"]()) | {".", LIB, CHAT, LOCK, "usr/share/fonts/noto", font}
              | set(files) | set(links) | applications)
+    if wireless is not None:
+        require(mode == "akita" and len(wireless) == 2, "unexpected Wi-Fi option")
+        spec = runpy.run_path(str(HERE / "wlan/staging.py"))
+        added = spec["directories"]() | set(spec["additions"]())
+        require(not names & added, "overlapping Wi-Fi assets")
+        names.update(added)
     # This closed list leaves no host keys, home contents, enrollment secrets,
     # SSH server or authenticated root receiver. The sshd masks are required.
     require(set(entries) == names, "unexpected compact root inventory")
@@ -291,6 +330,9 @@ def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None):
         data = read(name)
         require(len(data) == entry.size, "truncated embedded file")
         return data
+
+    if wireless is not None:
+        wireless_profile(entries, content, spec, *wireless)
 
     for name, (source, perms) in files.items():
         item = entries[name]
@@ -355,7 +397,7 @@ def verify(args, work):
         metadata = listing(inspect("-lln", root))
     with checking("profile assets, accounts or program verification failed"):
         profile(metadata, lambda name: inspect("-cat", root, name), args.mode, args.usb_network,
-                enroll_build=args.enroll_build, chat_sha256=args.chat_sha256)
+                enroll_build=args.enroll_build, chat_sha256=args.chat_sha256, wireless=args.wifi_lan)
 
 
 def main(argv=None):
@@ -365,6 +407,8 @@ def main(argv=None):
     parser.add_argument("--unpack-bootimg", type=Path, help="Pinned AOSP unpack_bootimg.py")
     parser.add_argument("--mode", choices=("akita", "virt"), default="akita")
     parser.add_argument("--usb-network", action="store_true", help="Require the optional Akita USB network service")
+    parser.add_argument("--wifi-lan", type=Path, nargs=2, metavar=("WIFI", "REGDB"),
+                        help="Require the Akita Wi-Fi panel and compare private firmware and regulatory inputs")
     parser.add_argument("--ramdisk-only", action="store_true", help="Check just the embedded ramdisk and root")
     parser.add_argument("--unsquashfs", default="unsquashfs", help="unsquashfs executable name or absolute path")
     parser.add_argument("--enroll-build", type=Path, help="Compare both installed keypad programs to this build")
@@ -372,6 +416,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.usb_network and args.mode != "akita":
         parser.error("--usb-network requires --mode akita")
+    if args.wifi_lan and args.mode != "akita":
+        parser.error("--wifi-lan requires --mode akita")
     if args.ramdisk_only:
         if args.package or args.unpack_bootimg:
             parser.error("--ramdisk-only takes only the builder directory")
@@ -393,7 +439,8 @@ def main(argv=None):
     finally:
         os.umask(mask)
     scope = "Embedded ramdisk" if args.ramdisk_only else "Unsigned Akita package and embedded ramdisk"
-    print(f"{scope} passed offline checks. Profile {args.mode}. USB network {args.usb_network}.")
+    print(f"{scope} passed offline checks. Profile {args.mode}. "
+          f"USB network {args.usb_network}. Wi-Fi panel {bool(args.wifi_lan)}.")
     return 0
 
 

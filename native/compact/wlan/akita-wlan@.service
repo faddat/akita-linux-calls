@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=One local Akita Wi-Fi request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/akita/compact/wlan/control.py
+StandardInput=socket
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RuntimeMaxSec=170
+TimeoutStopSec=45
+Restart=no
