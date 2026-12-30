@@ -10,7 +10,26 @@ an [Internet relay](iroh/chat/#across-networks) on both devices. Exchange one
 invite and compare the IDs before accepting. Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
-**A physical Pixel 8a booted Manjaro ARM and ran Phosh.** The 8a and a Mac
+**[Try Manjaro Mobile in QEMU](native/apps/)** with a browser, files,
+terminal, settings, calculator, notes, messaging, contacts, maps, dialers,
+camera, photo viewer, music and video. Open two phones on a private LAN
+or [connect the Mac app to one virtual phone](native/apps/#mac-and-one-phone).
+The preview also includes a headless chat test.
+
+<p>
+  <img src="docs/screens/mobile-home.png" width="23%" alt="Manjaro Mobile home screen and favorite apps">
+  <img src="docs/screens/mobile-local.png" width="23%" alt="Choose a local network for a private chat">
+  <img src="docs/screens/mobile-chat.png" width="23%" alt="English and Khmer messages acknowledged on the first virtual phone">
+  <img src="docs/screens/mobile-reply.png" width="23%" alt="Replies on the other virtual phone">
+</p>
+
+The expanded app image and these screenshots are from virtual phones.
+The camera, modem, radio and built-in audio still need hardware testing.
+The [opt-in Wi-Fi helper](wifi/mobile/) is for a private Pixel lab.
+This repository contains source, build recipes and tests. Keep generated
+images, keys, invites and owner firmware private.
+
+**A physical Pixel 8a booted an earlier Manjaro ARM image and ran Phosh.** The 8a and a Mac
 completed an outgoing and a return Iroh call over USB networking. They
 received all 2,000 synthetic Opus frames across the two calls. The phone
 still needs a host to load its root into RAM each boot. The built-in

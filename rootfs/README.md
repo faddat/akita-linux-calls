@@ -12,6 +12,10 @@ sudo ./provision-manjaro-arm.sh ui
 
 The UI stage is optional and separate because Phosh brings a large GNOME and
 Wayland dependency set. `all` installs both stages in one transaction.
+Choose `apps` to install both stages plus 29 additional packages for an offline
+lab, including GNOME applications, mobile settings, fonts and media support.
+The [provisioner](provision-manjaro-arm.sh) lists every package in
+`app_packages`. All three groups share a single `pacman -Syu` transaction.
 
 For a fresh, private Linux guest rootfs build, use the outer entrypoint:
 
@@ -21,6 +25,12 @@ sudo ./rebuild-manjaro-arm-rootfs.sh /absolute/new/rootfs \
   --cache-dir /path/to/read-only/pacman-cache \
   --stage all --mirror mirrorservice
 ```
+
+For the [expanded app image](../native/apps/), replace `--stage all` with
+`--stage apps` and stage the desktop with `AKITA_DESKTOP=apps`. The rebuild
+still contacts the selected mirror. Check the resulting `.packages.txt` for
+installed versions. Application presence alone cannot establish camera,
+audio, cellular or network functionality.
 
 Omit `--archive` to fetch the official 2026-11-02 GitHub release asset. The
 entrypoint checks its pinned SHA-256 before extraction, refuses an existing
@@ -87,11 +97,10 @@ prove a specific vulnerability, but it does not establish timely security
 maintenance either. The rebuild entrypoint emits a private package manifest
 and repo metadata snapshot to support later review.
 
-The ALSA packages provide userspace tools and libraries. USB audio still
-depends on the Akita kernel exposing the `snd-usb-audio` driver. Firmware,
-Wi-Fi, audio routing, and Phosh display output have not been tested on the
-Pixel 8a hardware. The extracted rootfs also has no regular user account yet;
-one desktop post-install hook emitted a nonfatal UID 1000 warning. Create the
-runtime user before launching a Phosh session. Locale setup is handled by
-[`native/stage-root.sh`](../native/stage-root.sh), not by the pacman
-provisioner.
+The [Pixel 8a hardware report](../docs/AKITA-HARDWARE.md) records Phosh
+display output and a Wi-Fi interface that remained software blocked.
+Built-in audio routing and cellular calls remain unverified. The raw rootfs
+lacks a regular user account, so a desktop post-install hook may warn about
+UID 1000. [`native/stage-root.sh`](../native/stage-root.sh) creates the
+runtime user, prepares the locale and masks automatic network management
+for the RAM lab.

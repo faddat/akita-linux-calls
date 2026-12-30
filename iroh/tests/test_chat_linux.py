@@ -58,7 +58,7 @@ class LinuxTests(unittest.TestCase):
             run.assert_not_called()
             run.return_value.stdout = json.dumps(data)
             self.assertEqual(chat.local_addresses(), [(ip, "eth1") for ip in addresses[:4]])
-            self.assertEqual(run.call_args.args[0], ["ip", "-j", "-4", "address", "show", "up"])
+            self.assertEqual(run.call_args.args[0], ["ip", "-j", "address", "show", "up"])
             run.return_value.stdout = b"junk"
             self.assertEqual(chat.local_addresses(), [])
             run.side_effect = FileNotFoundError()
@@ -78,6 +78,26 @@ class LinuxTests(unittest.TestCase):
             path.symlink_to(tmp)
             with self.assertRaises(OSError):
                 chat.identity_dir()
+
+    def test_lab_control_exclusion_is_exact_and_wireless_is_preferred(self):
+        def link(name, address, mac=""):
+            return {"ifname": name, "address": mac, "flags": ["UP"],
+                    "addr_info": [{"family": "inet", "local": address}]}
+        data = [link("eth0", "10.0.2.15", "52:54:00:ab:22:01"), link("eth1", IP),
+                link("usb0", "169.254.42.1"), link("wlp1s0", "192.168.2.5")]
+        data[1]["addr_info"].insert(0, {"family": "inet6", "local": "fe80::42"})
+        with patch("chat.subprocess.run") as run:
+            def ip_call(argv, **kwargs):
+                # iproute2 omits link-layer addresses for the -4 family.
+                rows = [{k: v for k, v in row.items() if k != "address"} for row in data] if "-4" in argv else data
+                return subprocess.CompletedProcess(argv, 0, json.dumps(rows))
+
+            run.side_effect = ip_call
+            self.assertEqual(chat.local_addresses(), [("192.168.2.5", "wlp1s0"),
+                                                       (IP, "eth1"), ("169.254.42.1", "usb0")])
+            data[0]["address"] = "02:00:00:11:22:33"
+            del data[1:]
+            self.assertEqual(chat.local_addresses(), [("10.0.2.15", "eth0")])
 
     def test_qr_uses_stdin_without_a_file(self):
         with patch("chat.subprocess.run") as run:

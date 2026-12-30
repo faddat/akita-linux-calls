@@ -77,5 +77,20 @@ printf 'blacklist %s\n' max77759_charger tcpci_maxim gpio_max77759 nvmem_max7775
 if [[ $# -ge 3 ]]; then
   python3 -I "$src/firmware.py" "$r" "${@:3}"
 fi
+case ${AKITA_DESKTOP:-} in
+  apps)
+    python3 -I -B "$src/apps/profile.py" "$r"
+    if [[ $# == 5 ]]; then
+      install -Dm755 "$src/../wifi/mobile/akita_wifi.py" "$r/usr/local/bin/akita-mobile-wifi"
+    fi
+    ;;
+  '')
+    if [[ ${AKITA_CHAT_BINARY+x} || ${AKITA_CHAT_SHA256+x} || ${AKITA_SAMPLE_DIR+x} ]]; then
+      echo 'Set AKITA_DESKTOP=apps for chat or media.' >&2
+      exit 1
+    fi
+    ;;
+  *) echo 'Unknown AKITA_DESKTOP' >&2; exit 1 ;;
+esac
 chroot "$r" /usr/bin/pacman -Q >"$out/packages.txt"
 echo "Staged $(wc -l < "$out/packages.txt") packages, no active network management."

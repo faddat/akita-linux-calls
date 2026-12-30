@@ -398,8 +398,7 @@ class MobileChat(Gtk.Application):
             self.body.pack_end(row(decline, accept, True), False, False, 0)
 
     def conversation(self):
-        peer = self.chat.peer
-        details = Gtk.Expander(label=f"Connected  ·  {peer[:6]}…{peer[-6:]}  ·  Compare IDs")
+        details = Gtk.Expander(label="Connected  ·  Compare IDs")
         details.add(self.comparison())
         self.body.pack_start(details, False, False, 0)
         self.stream = column(8)
@@ -426,6 +425,9 @@ class MobileChat(Gtk.Application):
         overlay.add(draft)
         self.placeholder = label("Message", "hint")
         self.placeholder.set_margin_start(12)
+        self.placeholder.set_halign(Gtk.Align.START)
+        self.placeholder.set_valign(Gtk.Align.CENTER)
+        self.editor.connect("notify::has-focus", self.update_placeholder)
         overlay.add_overlay(self.placeholder)
         overlay.set_overlay_pass_through(self.placeholder, True)
         self.send_button = button("Send", self.send_text, "primary")
@@ -433,8 +435,12 @@ class MobileChat(Gtk.Application):
         self.editor.get_buffer().connect("changed", self.draft_changed)
         self.body.pack_end(row(overlay, self.send_button), False, False, 0)
 
+    def update_placeholder(self, editor, *_):
+        if self.editor is editor:
+            self.placeholder.set_visible(not editor.has_focus() and editor.get_buffer().get_char_count() == 0)
+
     def draft_changed(self, buf):
-        self.placeholder.set_visible(buf.get_char_count() == 0)
+        self.update_placeholder(self.editor)
         text = buf.get_text(*buf.get_bounds(), True) if buf.get_char_count() <= 8192 else None
         normalized = text.replace("\r\n", "\n") if text else text
         valid = chat.valid_text(normalized)

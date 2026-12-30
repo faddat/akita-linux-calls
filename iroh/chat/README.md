@@ -9,12 +9,26 @@ apps open. No login or contact upload is required.
 | --- | --- | --- |
 | Manjaro Mobile and desktop Linux | GTK 3, Python and an ARM64 executable | [Linux](linux/) |
 | macOS 14+ on Apple Silicon | SwiftUI with a native static library | [Mac](apple/) |
-| iPhone and iPad, iOS 17+ | SwiftUI, device and simulator targets | [Apple](apple/), physical devices require signing |
+| iPhone and iPad, iOS 17+ | SwiftUI, device and simulator targets | [Xcode project](apple/xcode/), physical devices require signing |
 | Android API 26+ on ARM64 | Java, JNI and an Android native library | [Android](android/), disposable debug build |
 
 All four clients use the [same Rust implementation](core/), [commands and
 events](API.md) and [build recipe](build/). The [voice lab](../) is a
 separate experiment. Text chat does not open a microphone.
+
+<p>
+  <img src="../../docs/screens/mobile-local.png" width="23%" alt="Local network sharing">
+  <img src="../../docs/screens/mobile-relay.png" width="23%" alt="Opt-in public relay and metadata notice">
+  <img src="../../docs/screens/mobile-chat.png" width="23%" alt="Khmer and English chat on the first guest">
+  <img src="../../docs/screens/mobile-reply.png" width="23%" alt="The same chat on the second guest">
+</p>
+
+These are two [virtual Manjaro phones](../../native/apps/). The local
+conversation used their private LAN. The relay image shows the consent
+screen. A separate opt-in test exchanged messages between macOS and ARM
+Linux through public Iroh relays. The Swift and Java/JNI bridges also
+passed loopback and relay tests in two Mac processes. Neither test
+establishes app behavior on an iPhone or Android handset.
 
 ## Send a first message on a local network
 

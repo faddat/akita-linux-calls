@@ -6,7 +6,7 @@ usage() {
 Usage: sudo ./rebuild-manjaro-arm-rootfs.sh NEWDIR [options]
 
 Options:
-  --stage base|ui|all       Provisioning stage (default: base)
+  --stage base|ui|all|apps  Provisioning stage (default: base)
   --mirror NAME             atlas|mirrorservice|chemnitz|infania
   --archive FILE            Reuse an existing official archive, still checksum it
   --cache-dir DIR           Reuse a pacman package cache read-only
@@ -50,7 +50,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-case "$stage" in base|ui|all) ;; *) die "stage must be base, ui, or all" ;; esac
+case "$stage" in base|ui|all|apps) ;; *) die "stage must be base, ui, all, or apps" ;; esac
 case "$mirror" in
   atlas) mirror_url=https://mirrors.atlas.net.co/manjaro/arm-stable ;;
   mirrorservice) mirror_url=https://www.mirrorservice.org/sites/repo.manjaro.org/repos/arm-stable ;;

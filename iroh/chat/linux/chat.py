@@ -57,7 +57,9 @@ def local_addresses(loopback=False):
         return [("127.0.0.1", "Loopback test")]
     try:
         result = subprocess.run(
-            ["ip", "-j", "-4", "address", "show", "up"], stdin=subprocess.DEVNULL,
+            # ip -4 drops the link-layer address needed to identify lab NICs.
+            # Retain link metadata and select only inet records below.
+            ["ip", "-j", "address", "show", "up"], stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True
         )
         rows = json.loads(result.stdout)
@@ -69,13 +71,18 @@ def local_addresses(loopback=False):
                 continue
             if not isinstance(name, str) or not name.isprintable():
                 continue
+            # The private virtual lab gives both guests the same control
+            # address on eth0. Only eth1 can reach the other guest.
+            if name == "eth0" and link.get("address") in {"52:54:00:ab:22:01", "52:54:00:ab:22:02"}:
+                continue
             for info in link.get("addr_info", []):
                 if info.get("family") != "inet" or info.get("tentative") or info.get("dadfailed"):
                     continue
                 addr = ipaddress.IPv4Address(info["local"])
                 if eligible(addr) and str(addr) != info.get("broadcast"):
                     found[str(addr)] = name
-        return list(found.items())
+        # Prefer wireless LAN when it is available alongside USB control.
+        return sorted(found.items(), key=lambda item: not item[1].startswith("wl"))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         return []
 

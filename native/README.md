@@ -1,5 +1,10 @@
 # Boot two Manjaro ARM phones in QEMU
 
+For a general desktop and messaging, start with the
+[Manjaro Mobile app preview](apps/). It supports one phone, a two-phone
+chat, a local Mac client and a headless delivery check. The instructions
+below build the smaller voice lab by default.
+
 This diskless test covers the [Pixel 8a, 8 Pro and 9 Pro XL](BOARDS.md).
 Two independent AArch64 machines each run an Omamobile-derived Linux kernel, a Manjaro ARM
 root, systemd, Phosh and the [GTK dialer](../dialer/). The guests use QEMU

@@ -3,11 +3,12 @@ set -Eeuo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: sudo ./provision-manjaro-arm.sh base|ui|all [--yes]
+Usage: sudo ./provision-manjaro-arm.sh base|ui|all|apps [--yes]
 
 base installs networking, firmware, ALSA, Baresip and lab SSH packages.
 ui installs the Phosh mobile shell, Phoc compositor and on-screen keyboard.
 all installs both stages in one pacman transaction.
+apps installs base, ui and the optional lab applications in one transaction.
 --yes confirms the pacman transaction for automated rebuilds.
 EOF
 }
@@ -19,7 +20,7 @@ fi
 
 stage=${1:-}
 case "$stage" in
-  base|ui|all) ;;
+  base|ui|all|apps) ;;
   *) usage >&2; exit 2 ;;
 esac
 confirm_args=()
@@ -54,24 +55,33 @@ base_packages=(
 ui_packages=(
   phosh phoc squeekboard gtk3 python-gobject
 )
+app_packages=(
+  epiphany nautilus gnome-console phosh-mobile-settings gnome-control-center
+  gnome-calculator gnome-text-editor gnome-notes chatty gnome-contacts
+  gnome-maps gnome-calls snapshot loupe gnome-music clapper gnome-clocks
+  gnome-calendar gnome-system-monitor gnome-characters noto-fonts ttf-khmer noto-fonts-emoji
+  xdg-user-dirs gst-plugins-base gst-plugins-good gst-libav tracker3-miners
+  xdg-desktop-portal-gtk
+)
 
 case "$stage" in
   base) packages=("${base_packages[@]}") ;;
   ui) packages=("${ui_packages[@]}") ;;
   all) packages=("${base_packages[@]}" "${ui_packages[@]}") ;;
+  apps) packages=("${base_packages[@]}" "${ui_packages[@]}" "${app_packages[@]}") ;;
 esac
 
 # Keep the system update and package install in one supported pacman operation.
 pacman -Syu --needed "${confirm_args[@]}" "${packages[@]}"
 
-if [[ "$stage" == base || "$stage" == all ]]; then
+if [[ "$stage" == base || "$stage" == all || "$stage" == apps ]]; then
   systemctl enable NetworkManager.service
 fi
-if [[ "$stage" == ui || "$stage" == all ]]; then
+if [[ "$stage" == ui || "$stage" == all || "$stage" == apps ]]; then
   systemctl enable seatd.service
 fi
 
-if [[ "$stage" == base || "$stage" == all ]]; then
+if [[ "$stage" == base || "$stage" == all || "$stage" == apps ]]; then
   for module in account menu uuid stdio g711 aufile sndfile alsa opus; do
     test -f "/usr/lib/baresip/modules/${module}.so" || {
       echo "Baresip module missing after installation: ${module}.so" >&2

@@ -8,7 +8,19 @@ if [[ ( $# != 3 && $# != 6 && $# != 8 ) || $EUID -eq 0 || $(uname -m) != aarch64
   exit 1
 fi
 src=$(dirname "$(realpath "$0")")
-# Validate before creating the stage. Forward just this explicit pair across sudo.
+# Validate before creating the stage. Forward only the chosen build inputs.
+apps=(-u AKITA_DESKTOP -u AKITA_CHAT_BINARY -u AKITA_CHAT_SHA256 -u AKITA_SAMPLE_DIR)
+if [[ ${AKITA_DESKTOP:-} == apps ]]; then
+  python3 -I -B "$src/apps/payload.py" --check
+  apps+=("AKITA_DESKTOP=apps")
+  if [[ ${AKITA_CHAT_BINARY+x} ]]; then
+    apps+=("AKITA_CHAT_BINARY=$AKITA_CHAT_BINARY" "AKITA_CHAT_SHA256=$AKITA_CHAT_SHA256")
+  fi
+  if [[ ${AKITA_SAMPLE_DIR+x} ]]; then apps+=("AKITA_SAMPLE_DIR=$AKITA_SAMPLE_DIR"); fi
+elif [[ ${AKITA_DESKTOP:-} || ${AKITA_CHAT_BINARY+x} || ${AKITA_CHAT_SHA256+x} || ${AKITA_SAMPLE_DIR+x} ]]; then
+  echo 'Set AKITA_DESKTOP=apps for chat or media.' >&2
+  exit 1
+fi
 iroh=(-u AKITA_IROH_BINARY -u AKITA_IROH_SHA256)
 if [[ ${AKITA_IROH_BINARY+x} || ${AKITA_IROH_SHA256+x} ]]; then
   python3 -I "$src/stage-iroh.py" --check
@@ -46,7 +58,7 @@ test -s "$build/modules/lib/modules/$(cat "$release")/modules.dep"
 mkdir -m 700 "$out"
 lab=$out/lab
 mkdir -m 700 "$lab"
-sudo "$src/stage-root.sh" "$base" "$out/stage" "${firmware[@]}"
+sudo env "${apps[@]}" "$src/stage-root.sh" "$base" "$out/stage" "${firmware[@]}"
 sudo env "${iroh[@]}" JOBS="${JOBS:-2}" "$src/pack-root.sh" "$out/stage" "$build" "$lab/root.sqfs"
 sudo chown "$(id -u):$(id -g)" "$lab/root.sqfs"
 chmod 600 "$lab/root.sqfs"
