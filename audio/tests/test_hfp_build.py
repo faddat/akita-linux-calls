@@ -40,6 +40,8 @@ class RuntimeTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.system = self.root / "system"
         self.tools = self.root / "tools"
+        # Do not inherit a group-writable directory from the test runner.
+        self.tools.mkdir(mode=0o700)
         self.out = self.root / "bundle"
         self.enterContext(patch.object(base, "builder_release", return_value=RELEASE))
         self.run = Mock(side_effect=self.command)
