@@ -52,7 +52,9 @@ final class Controller: ObservableObject {
         let timer = DispatchSource.makeTimerSource(queue: worker)
         self.timer = timer
         timer.schedule(deadline: .now(), repeating: .milliseconds(100))
-        timer.setEventHandler { [weak self] in
+        // DispatchSource fires on worker. Explicit Sendable keeps this closure
+        // from inheriting the controller's main-actor isolation in Swift 6.
+        timer.setEventHandler { @Sendable [weak self] in
             var batch: [Event] = []
             while batch.count < 64, let event = Bridge.poll() { batch.append(event) }
             guard !batch.isEmpty else { return }

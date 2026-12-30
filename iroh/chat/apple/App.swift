@@ -14,7 +14,9 @@ import SwiftUI
 }
 #endif
 
+#if !MM_WINDOW_CHECK
 @main
+#endif
 struct MobileChat: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate

@@ -10,6 +10,14 @@ For a personal iPhone or iPad build, follow the [Xcode project and
 device setup guide](xcode/README.md). It creates an editable local project
 and leaves team selection and signing to you.
 
+<p>
+  <img src="../../../docs/screens/mac-chat.png" width="49%" alt="Mac conversation in Khmer and English with a delivery receipt">
+  <img src="../../../docs/screens/mac-relay.png" width="49%" alt="Mac relay options and privacy notice before sharing">
+</p>
+
+These views use sample messages and fictional IDs in the Mac app's
+SwiftUI layout. The tests below run separate endpoints with temporary IDs.
+
 ## Build on Apple Silicon
 
 Use a Mac with Xcode, Swift 6 and the macOS, iOS and iOS Simulator SDKs.
@@ -28,6 +36,7 @@ OUT=$(mktemp -d)
 ./build.sh check "$LIBS" "$OUT"
 ./build.sh host-check "$LIBS" "$OUT"
 ./build.sh fixture "$LIBS" "$OUT"
+./build.sh window-check "$LIBS" "$OUT"
 ./build.sh mac "$LIBS" "$OUT"
 ./build.sh sim "$LIBS" "$OUT"
 ./build.sh ios "$LIBS" "$OUT"
@@ -65,6 +74,15 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
   consent, multiline Unicode text, receipts in both directions and disconnect.
   Temporary identities live only in the private build scratch. Only a fixed
   result is printed by the fixture. No simulator or live account is needed.
+- `window-check` needs Python 3 and a macOS graphical session. It renders
+  two offscreen SwiftUI windows with separate temporary homes and real
+  loopback endpoints. It drives each app's controller through a decline,
+  two connections and four confirmed deliveries, including a 4,096-byte
+  message. Stopping and restarting sharing must keep the same local ID,
+  issue a new invite and leave the relay identity uncreated. No screenshots
+  or invites are saved. This exercises the Swift 6 event timer as well as
+  the Rust library. It does not automate pointer clicks or iPhone lifecycle
+  events.
 
 ## Chat without internet
 
@@ -141,8 +159,8 @@ sends no relay requests. A local network failure never switches modes.
    client stops sharing and returns to the local default. To try again,
    select and start the relay explicitly.
 
-The offline checks simulate relay events. The optional loopback fixture
-uses only direct mode. Neither test contacts the public relay.
+The offline checks simulate relay events. Both loopback tests make
+connections only in direct mode. No Apple build check contacts a public relay.
 
 ## Private data
 

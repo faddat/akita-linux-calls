@@ -30,6 +30,16 @@ Linux through public Iroh relays. The Swift and Java/JNI bridges also
 passed loopback and relay tests in two Mac processes. Neither test
 establishes app behavior on an iPhone or Android handset.
 
+<img src="../../docs/screens/mac-chat.png" width="720" alt="Manjaro Mobile Chat on macOS, showing sample messages and IDs">
+
+The Mac screenshot uses sample data. In a separate test the SwiftUI
+controller connected to the running GTK app on an ARM64 virtual phone
+over the [Mac preview link](../../native/apps/#mac-and-one-phone).
+The guest declined the first request, accepted the next two and exchanged
+English and Khmer messages with delivery receipts in both directions.
+The [Apple window test](apple/#build-on-apple-silicon) also exercises
+two independent Mac clients over loopback.
+
 The [Android Runtime tests](tests/art/) loaded the debug APK's Java
 bridge and native library on ARM64. The APK exchanged messages with
 the Linux release and, in a separate test, with the

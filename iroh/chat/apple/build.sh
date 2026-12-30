@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 umask 077
-if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|qr-check|host-check|fixture)$ ]]; then
-    echo "usage: build.sh {mac|sim|ios|check|qr-check|host-check|fixture} LIB_ROOT OUTPUT_ROOT" >&2
+if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|qr-check|host-check|fixture|window-check)$ ]]; then
+    echo "usage: build.sh {mac|sim|ios|check|qr-check|host-check|fixture|window-check} LIB_ROOT OUTPUT_ROOT" >&2
     exit 2
 fi
 mode=$1
@@ -40,7 +40,7 @@ if [[ "$mode" == check || "$mode" == qr-check ]]; then
     exit 0
 fi
 target=$mode
-if [[ "$mode" == fixture || "$mode" == host-check ]]; then target=mac; fi
+if [[ "$mode" == fixture || "$mode" == host-check || "$mode" == window-check ]]; then target=mac; fi
 configure "$target"
 lib="$libs/$target/libmm_chat.a"
 if [[ ! -s "$lib" ]]; then
@@ -48,6 +48,11 @@ if [[ ! -s "$lib" ]]; then
     exit 1
 fi
 link=("$lib" -framework CoreFoundation -framework Security -framework SystemConfiguration -framework Foundation -lobjc -liconv -lresolv -framework Network)
+if [[ "$mode" == window-check ]]; then
+    "${swift[@]}" -O -DMM_WINDOW_CHECK "${sources[@]}" tests/Window.swift "${link[@]}" -o "$work/window"
+    python3 -IB tests/windows.py "$work/window"
+    exit 0
+fi
 if [[ "$mode" == host-check ]]; then
     "${swift[@]}" State.swift Bridge.swift Controller.swift tests/Host.swift "${link[@]}" -o "$work/host-check"
     "$work/host-check"
