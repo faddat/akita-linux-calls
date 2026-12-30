@@ -106,6 +106,8 @@ def host_checks(home, zxing):
         SOURCE / "Bridge.java",
         SOURCE / "Model.java",
         TESTS / "HostChecks.java",
+        TESTS / "UiGuard.java",
+        TESTS / "UiGuardChecks.java",
         TESTS / "TestPeer.java",
     )
     mac = sys.platform == "darwin"
@@ -138,6 +140,7 @@ def host_checks(home, zxing):
         classes,
         "org.manjaro.mobile.chat.HostChecks",
     )
+    run("java", "-cp", classes, "org.manjaro.mobile.chat.UiGuardChecks")
 
 
     if zxing:
@@ -272,7 +275,8 @@ def main():
         test_apk = app(
             "smoke",
             TESTS / "AndroidManifest.xml",
-            [TESTS / "Smoke.java", TESTS / "TestPeer.java"],
+            [TESTS / "Smoke.java", TESTS / "TestPeer.java",
+             TESTS / "UiGuard.java", TESTS / "UiSmoke.java"],
             test=True,
         )
         if args.check_only:

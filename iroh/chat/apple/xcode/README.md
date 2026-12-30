@@ -1,4 +1,4 @@
-# Run Manjaro Mobile Chat on your own iPhone or iPad
+# Run Manjaro Mobile Chat in Xcode
 
 If you already have a generated project, keep its folder together and skip
 to **Run on your device** below. The unsigned app from the [command-line
@@ -70,3 +70,46 @@ home and derived data directory. It never launches the app, starts a
 Simulator or installs anything. Both Release apps are unsigned. Only a
 signed run on your own hardware can validate installation and device
 permissions. Keep generated projects and logs outside version control.
+
+## Optional offline UI smoke test
+
+The default project has only the app target. For a separate test snapshot,
+run these commands from `iroh/chat/apple` with Python 3.9 or newer.
+
+```sh
+QA="$HOME/ManjaroChatQA"
+python3 xcode/generate.py --ui-smoke "$LIBS" "$QA"
+xcode/verify.sh "$QA" "$QA-build"
+```
+
+Verification builds both Release apps and compiles the **OfflineSmoke** UI
+test against the generic arm64 iOS Simulator SDK. It does not execute the
+test. This is enough to check the project on a build host without Simulator
+access. No team, provisioning profile or Apple Account is needed.
+
+### Run the UI test on a fresh simulator
+
+Only run this step if you want Xcode to create and launch a new disposable
+simulator. Use an installed iOS 17+ runtime that supports iPhone 15.
+From `xcrun simctl list runtimes`, take the suffix of the runtime identifier,
+for example `iOS-27-0`. The SDK version may differ from the runtime version.
+Choose a new build directory for every run.
+
+```sh
+xcode/ui-smoke.sh --new-simulator "$QA" "$QA-run" iOS-27-0
+```
+
+The script creates a fresh simulator, pins the destination to its UUID,
+and disables parallel clones. It accepts no existing device or simulator
+ID. The test checks the simulator UUID before launching the app. Use the
+script for each run. A normal **Product → Test** has no matching UUID.
+Do not sign in or put personal data on the disposable simulator.
+
+The test checks that **Local** is selected initially, selects **Internet
+relay**, then returns to **Local**. It verifies the corresponding start
+buttons without pressing them. It never starts sharing, sends messages,
+opens a file picker or contacts a relay. Results are in
+`OfflineSmoke.xcresult` under the run directory. No simulator is reset or
+removed automatically. After testing, remove only the newly created
+**Offline Chat Test** simulator named by the script using Xcode’s
+**Window → Devices and Simulators → Simulators**.

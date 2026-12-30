@@ -9,16 +9,18 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+from xml.etree import ElementTree as ET
 
 APPLE = Path(__file__).resolve().parents[1]
 SWIFT = ("App.swift", "Bridge.swift", "Controller.swift", "Conversation.swift",
          "InviteQR.swift", "Mark.swift", "Pairing.swift", "State.swift")
 ICONS = ("AppIcon60@2x.png", "AppIcon60@3x.png", "AppIcon76@2x.png", "AppIcon83@2x.png")
 NAME = "ManjaroMobileChat"
+SMOKE = "OfflineSmoke"
 
 
-def project():
-    """A single SwiftUI app target, no package manager or build script phases."""
+def project(ui_smoke=False):
+    """One SwiftUI app, with a separate simulator UI test target on request."""
     objects = {}
 
     def add(kind, **fields):
@@ -84,7 +86,55 @@ def project():
     root = add("PBXProject", buildConfigurationList=project_configs, compatibilityVersion="Xcode 14.0",
                developmentRegion="en", hasScannedForEncodings="0", knownRegions=["en", "Base"],
                mainGroup=main, productRefGroup=products, projectDirPath="", projectRoot="", targets=[target])
+    if ui_smoke:
+        refs, compile_test = phase([SMOKE + ".swift"], "sourcecode.swift", "PBXSourcesBuildPhase")
+        refs.append(add("PBXFileReference", path="Info.plist", lastKnownFileType="text.plist.xml",
+                        sourceTree="<group>"))
+        group = add("PBXGroup", path="UITests", children=refs, sourceTree="<group>")
+        objects[main]["children"].append(group)
+        test_product = add("PBXFileReference", path=SMOKE + ".xctest", explicitFileType="wrapper.cfbundle",
+                           includeInIndex="0", sourceTree="BUILT_PRODUCTS_DIR")
+        objects[products]["children"].append(test_product)
+        settings = configurations({
+            "PRODUCT_NAME": SMOKE, "PRODUCT_BUNDLE_IDENTIFIER": "org.example.ManjaroMobileChat.OfflineSmoke",
+            "SDKROOT": "iphonesimulator", "SUPPORTED_PLATFORMS": "iphonesimulator",
+            "SUPPORTS_MACCATALYST": "NO", "TARGETED_DEVICE_FAMILY": "1", "SWIFT_VERSION": "6.0",
+            "GENERATE_INFOPLIST_FILE": "YES", "INFOPLIST_FILE": "UITests/Info.plist",
+            "TEST_TARGET_NAME": NAME,
+        })
+        proxy = add("PBXContainerItemProxy", containerPortal=root, proxyType="1",
+                    remoteGlobalIDString=target, remoteInfo=NAME)
+        dependency = add("PBXTargetDependency", target=target, targetProxy=proxy)
+        _, test_frameworks = phase((), "", "PBXFrameworksBuildPhase")
+        test = add("PBXNativeTarget", name=SMOKE, productName=SMOKE, productReference=test_product,
+                   productType="com.apple.product-type.bundle.ui-testing", buildConfigurationList=settings,
+                   buildPhases=[compile_test, test_frameworks], buildRules=[], dependencies=[dependency])
+        objects[root]["targets"].append(test)
+        objects[root]["attributes"] = {"TargetAttributes": {test: {"TestTargetID": target}}}
     return {"archiveVersion": "1", "classes": {}, "objectVersion": "56", "objects": objects, "rootObject": root}
+
+
+def smoke_scheme(graph):
+    """Explicit test-only scheme, without changing the app's own scheme."""
+    scheme = ET.Element("Scheme", version="1.7")
+    build = ET.SubElement(scheme, "BuildAction", parallelizeBuildables="YES", buildImplicitDependencies="YES")
+    entries = ET.SubElement(build, "BuildActionEntries")
+    action = ET.SubElement(scheme, "TestAction", buildConfiguration="Debug", shouldUseLaunchSchemeArgsEnv="NO")
+    tests = ET.SubElement(action, "Testables")
+    objects = graph["objects"]
+    for key in objects[graph["rootObject"]]["targets"]:
+        target = objects[key]
+        attrs = dict(BuildableIdentifier="primary", BlueprintIdentifier=key, BlueprintName=target["name"],
+                     BuildableName=objects[target["productReference"]]["path"],
+                     ReferencedContainer="container:" + NAME + ".xcodeproj")
+        entry = ET.SubElement(entries, "BuildActionEntry", buildForTesting="YES", buildForRunning="NO",
+                              buildForProfiling="NO", buildForArchiving="NO", buildForAnalyzing="NO")
+        ET.SubElement(entry, "BuildableReference", **attrs)
+        if target["name"] == SMOKE:
+            test = ET.SubElement(tests, "TestableReference", skipped="NO", parallelizable="NO")
+            ET.SubElement(test, "BuildableReference", **attrs)
+    ET.indent(scheme)
+    return ET.tostring(scheme, encoding="utf-8", xml_declaration=True)
 
 
 def info_plist():
@@ -109,7 +159,7 @@ def info_plist():
     }
 
 
-def generate(libs, destination):
+def generate(libs, destination, ui_smoke=False):
     if destination.exists() or destination.is_symlink():
         raise ValueError("Choose a new directory to preserve existing Xcode edits.")
     archives = {sdk: libs / sdk / "libmm_chat.a" for sdk in ("ios", "sim")}
@@ -145,19 +195,29 @@ def generate(libs, destination):
 
         bundle = root / (NAME + ".xcodeproj")
         bundle.mkdir()
-        (bundle / "project.pbxproj").write_bytes(plistlib.dumps(project(), sort_keys=False))
+        graph = project(ui_smoke)
+        (bundle / "project.pbxproj").write_bytes(plistlib.dumps(graph, sort_keys=False))
         (root / "Info.plist").write_bytes(plistlib.dumps(info_plist()))
+        if ui_smoke:
+            tests = root / "UITests"
+            tests.mkdir()
+            shutil.copyfile(APPLE / "xcode" / (SMOKE + ".swift"), tests / (SMOKE + ".swift"))
+            (tests / "Info.plist").write_bytes(plistlib.dumps({"MMExpectedSimulator": "$(MM_SMOKE_UDID)"}))
+            schemes = bundle / "xcshareddata/xcschemes"
+            schemes.mkdir(parents=True)
+            (schemes / (SMOKE + ".xcscheme")).write_bytes(smoke_scheme(graph))
         root.rename(destination)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ui-smoke", action="store_true", help="Include the iOS Simulator offline UI test")
     parser.add_argument("libs", type=Path, help="Folder containing ios/ and sim/ archives")
     parser.add_argument("destination", type=Path, help="New editable project directory")
     args = parser.parse_args()
     try:
-        generate(args.libs.absolute(), args.destination.absolute())
+        generate(args.libs.absolute(), args.destination.absolute(), ui_smoke=args.ui_smoke)
     except ValueError as error:
         parser.error(str(error))
     print(f"Created {NAME}.xcodeproj in the requested directory.")

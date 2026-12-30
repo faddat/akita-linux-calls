@@ -117,7 +117,9 @@ and the JNI boundary using two independent host-only mocks. It also
 checks profile isolation, startup fields, relay invite limits and failure
 handling with synthetic values. `--check-only` additionally compiles Android
 resources, Java, DEX and the AArch64 JNI objects. Neither mode signs an APK.
-Both APKs exclude the mocks. No automatic test contacts a public relay.
+Host checks also exercise emulator restrictions, nonempty directories
+and symlink rejection in a disposable build workspace. Both APKs exclude
+the host mocks and checks. No automatic test contacts a public relay.
 
 Supply `--zxing-core` to either test mode for additional synthetic checks.
 They cover LAN and relay encoding, rotation, repeated codes, image bounds,
@@ -125,7 +127,41 @@ wrong-mode rejection, one-shot field filling and stale picker callbacks.
 These checks use host memory only. Android picker behavior, real image
 providers and camera photos of physical screens need separate testing.
 
-The optional instrumentation runner is
+### Optional setup screen test
+
+The test APK has a separate instrumentation component
+`org.manjaro.mobile.chat.tests/org.manjaro.mobile.chat.UiSmoke`.
+Use only a **fresh disposable Android 35 Google APIs ARM64 emulator**
+with a visible, unlocked screen, the matching debug APK pair and no
+accounts or private data. Run this first, before using the app or the
+loopback runner. Instrumentation interrupts the target app even when a
+runner subsequently refuses to proceed.
+
+Select the component in your instrumentation harness and explicitly supply
+the string argument `fixture=fresh-arm64-avd`. Apply a 60-second external
+timeout. Success requires `ui=PASS`, `phase=complete` and Android `RESULT_OK`.
+`ui=REFUSED` indicates an opt-in, target or clean-storage check failed.
+The runner accepts only the `ranchu`, `sdk_gphone64_arm64`, `emu64a`
+Android 15 build family. These checks use Android build metadata. They
+cannot establish that an emulator is disposable. Never target a phone.
+
+Before launching the Activity, the runner checks directory metadata in
+the app's normal and device-protected storage. It refuses prior contents,
+unexpected directories and symlinks. It never reads or removes an identity.
+The runner launches the real setup screen, selects loopback, refreshes the
+address list, checks selection persistence and switches to **Internet relay**
+to verify the privacy and consent text. It then returns to **Local network**.
+It checks whether the QR import control is present for the chosen build.
+
+These are in-process view clicks with foreground and visibility checks.
+The runner never presses either start button, opens the picker or camera,
+touches the clipboard or connects to a peer. It makes no installation or
+permission changes. Touch gestures, real image selection and connections
+need separate tests.
+
+### Optional native loopback test
+
+The loopback instrumentation runner is
 `org.manjaro.mobile.chat.tests/org.manjaro.mobile.chat.Smoke`. Its APK
 contains a second copy of the Rust library with a distinct native library
 name, private globals and a separate JNI class. The app and test each
