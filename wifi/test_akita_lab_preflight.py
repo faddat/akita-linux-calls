@@ -1,14 +1,20 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import akita_lab_preflight as preflight
+from akita_wifi import FIRMWARE_FILES
+from stage_bluetooth import DESTINATION as BT_FIRMWARE_FILE
 
 
 class FdtFixtureRunner:
     def __init__(self, *, board="google,zuma-akita", wifi_id="pci14e4,4449"):
         self.calls = []
+        self.bridge = "status aspm-no-l0s aspm-no-l1"
         self.strings = {
             ("/", "compatible"): f"{board} google,zuma",
             (preflight.PCIE_NODE, "compatible"): "google,zuma-pcie",
@@ -34,7 +40,7 @@ class FdtFixtureRunner:
         args = list(args)
         self.calls.append(args)
         if args[1] == "-p":
-            return subprocess.CompletedProcess(args, 0, stdout="status aspm-no-l0s aspm-no-l1")
+            return subprocess.CompletedProcess(args, 0, stdout=self.bridge)
         _flag, _type_flag, kind, _dtb, node, prop = args
         table = self.strings if kind == "s" else self.hex
         value = table.get((node, prop))
@@ -72,11 +78,64 @@ class AkitaLabPreflightTests(unittest.TestCase):
 
     def make_firmware(self, root: Path) -> Path:
         firmware = root / "firmware"
-        for name in [*(f"brcm/{x}" for x in preflight.FIRMWARE_FILES), preflight.BT_FIRMWARE_FILE]:
+        for name in [*(f"brcm/{x}" for x in FIRMWARE_FILES), BT_FIRMWARE_FILE]:
             path = firmware / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"opaque fixture")
         return firmware
+
+    def wifi_dtb(self, runner):
+        output = io.StringIO()
+        with patch.object(preflight.subprocess, "run", runner), redirect_stdout(output):
+            result = preflight.main(["--wifi-dtb-only", "--dtb", "fixture.dtb", "--fdtget", "fake-fdtget"])
+        return result, output.getvalue()
+
+    def test_wifi_only_skips_bluetooth_queries_and_keeps_the_same_phy_checks(self):
+        runner = FdtFixtureRunner()
+        del runner.strings[preflight.BT_NODE, "compatible"]
+        result, output = self.wifi_dtb(runner)
+        self.assertEqual(result, 0, output)
+        self.assertIn("Zuma PCIe PHY", output)
+        self.assertIn("Wi-Fi restricted DMA pool", output)
+        for name in ("Bluetooth", "Kconfig", "firmware", "package"):
+            self.assertNotIn(name, output)
+        self.assertTrue(all(args[0] == "fake-fdtget" and preflight.UART_NODE not in " ".join(args)
+                            for args in runner.calls))
+        with tempfile.TemporaryDirectory() as temporary:
+            full = preflight.preflight(self.make_config(Path(temporary)), Path("fixture.dtb"), runner=runner)
+        self.assertEqual([item.area for item in full if item.status == "FAIL"], ["Bluetooth controller"])
+
+    def test_wifi_only_rejects_incompatible_pcie_endpoint_dma_or_phy(self):
+        for node, prop, value, area in (
+            ("/", "compatible", "google,zuma-husky", "DT root"),
+            (preflight.PCIE_NODE, "status", "disabled", "Wi-Fi PCI host status"),
+            (preflight.PCIE_NODE, "max-link-speed", "1", "Wi-Fi PCI generation"),
+            (preflight.PCIE_NODE, "num-lanes", "2", "Wi-Fi PCI lanes"),
+            (preflight.WIFI_NODE, "compatible", "pci14e4,0000", "Wi-Fi device"),
+            (preflight.WIFI_NODE, "brcm,board-type", "google,zuma-husky", "Wi-Fi board type"),
+            (preflight.WIFI_NODE, "memory-region", "44", "Wi-Fi restricted DMA pool"),
+            (preflight.DMA_NODE, "size", "2000000", "Wi-Fi restricted DMA pool"),
+            (preflight.DMA_NODE, "alloc-ranges", "0 80000000 80000001", "Wi-Fi restricted DMA pool"),
+            (preflight.PHY_NODE, "compatible", None, "Zuma PCIe PHY"),
+        ):
+            with self.subTest(node=node, prop=prop):
+                runner = FdtFixtureRunner()
+                table = runner.strings if (node, prop) in runner.strings else runner.hex
+                table[node, prop] = value
+                result, output = self.wifi_dtb(runner)
+                self.assertEqual(result, 1)
+                self.assertIn("FAIL  " + area, output)
+        runner = FdtFixtureRunner()
+        runner.bridge = "status aspm-no-l0s"
+        result, output = self.wifi_dtb(runner)
+        self.assertEqual(result, 1)
+        self.assertIn("FAIL  Wi-Fi ASPM", output)
+
+    def test_wifi_only_cannot_silently_skip_full_preflight_inputs(self):
+        for option in ("--config", "--package-root", "--firmware-root"):
+            with self.subTest(option=option), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                preflight.main(["--wifi-dtb-only", "--dtb", "fixture.dtb", option, "unused"])
+            self.assertEqual(error.exception.code, 2)
 
     def test_exact_lab2_shape_passes_static_checks_and_reports_package_gate(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -434,6 +434,37 @@ class PanelTests(unittest.TestCase):
             self.assertNotIn("Example", " ".join(self.labels))
         self.assertEqual(output.getvalue(), "")
 
+    def test_failed_stop_requires_a_fresh_explicit_retry(self):
+        self.service.side_effect = ["ON", TimeoutError("private details"), ValueError(), "OFF"]
+        self.manager.networks.return_value = ()
+        self.panel.do_activate()
+        self.complete("STATUS")
+        self.buttons["Turn off Wi-Fi"].clicked()
+        self.complete("STOP")
+        self.assertEqual(self.panel.view.state, "ERROR")
+        self.assertIn("Wi-Fi may still be on", " ".join(self.labels))
+        self.assertNotIn("private details", " ".join(self.labels))
+        self.assertNotIn("Wi-Fi is off", self.labels)
+        self.assertNotIn("Turn on Wi-Fi", self.buttons)
+        stale = self.buttons["Retry stop"]
+        self.buttons["Check again"].clicked()
+        self.complete("STATUS")
+        self.assertEqual(self.panel.view.state, "ERROR")
+        self.assertEqual(self.service.call_args_list, [call("STATUS"), call("STOP"), call("STATUS")])
+        stale.clicked()
+        self.assertIsNone(self.panel.pending)
+        retry = self.buttons["Retry stop"]
+        retry.clicked()
+        retry.clicked()
+        self.assertEqual(self.thread.call_count, 4)
+        self.complete("STOP")
+        self.assertEqual(self.service.call_args_list,
+                         [call("STATUS"), call("STOP"), call("STATUS"), call("STOP")])
+        self.assertIn("Wi-Fi is off", self.labels)
+        self.assertEqual(self.panel.view.state, "OFF")
+        self.manager_constructor.assert_called_once_with()
+        self.manager.activate.assert_not_called()
+
     def test_service_error_on_join_clears_password_and_skips_bus(self):
         self.service.side_effect = TimeoutError("private details")
         secret = ["sample 123"]
@@ -443,9 +474,10 @@ class PanelTests(unittest.TestCase):
         self.manager_constructor.assert_not_called()
         self.panel.do_activate()
         self.complete("STATUS")
-        self.assertIn("Wi-Fi unavailable", self.labels)
+        self.assertIn("Wi-Fi status unknown", self.labels)
         self.assertNotIn("private details", " ".join(self.labels))
         self.assertNotIn("Turn on Wi-Fi", self.buttons)
+        stale = self.buttons["Retry stop"]
         self.service.side_effect = None
         self.service.return_value = "ON"
         self.manager_constructor.side_effect = RuntimeError()
@@ -453,6 +485,9 @@ class PanelTests(unittest.TestCase):
         self.complete("STATUS")
         self.assertIn("Turn off Wi-Fi", self.buttons)
         self.assertIn("Scan", self.buttons)
+        stale.clicked()
+        self.assertIsNone(self.panel.pending)
+        self.service.assert_called_with("STATUS")
 
 
 if __name__ == "__main__":

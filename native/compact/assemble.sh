@@ -70,15 +70,27 @@ fi
 required=(RD_LZ4 BLK_DEV_LOOP SQUASHFS SQUASHFS_XZ OVERLAY_FS)
 if [[ $usb == yes ]]; then required+=(USB_CONFIGFS USB_CONFIGFS_NCM); fi
 if [[ $wifi == yes ]]; then
+    # wlan/control.py checks /proc/config.gz and the Akita NCM capability
+    # even when the optional USB service is omitted.
+    required+=(IKCONFIG IKCONFIG_PROC)
+    if [[ $usb == no ]]; then required+=(USB_CONFIGFS_NCM); fi
+    if ! grep -Fxq '# CONFIG_PHY_SAMSUNG_UFS is not set' "$config" ||
+            grep -Eq '^CONFIG_(SCSI_UFS|PHY_SAMSUNG_UFS=|PCIE_GS201_CP=|EXYNOS_MODEM_IF=)' "$config"; then
+        fail 'Wi-Fi requires disabled UFS, UFS PHY and modem settings.'
+    fi
     required+=(CFG80211_REQUIRE_SIGNED_REGDB CFG80211_USE_KERNEL_REGDB_KEYS BRCMFMAC_PCIE)
     for item in RFKILL CFG80211 PHY_ZUMA_PCIE PCIE_GS201 BRCMUTIL BRCMFMAC; do
         grep -Fxq "CONFIG_$item=m" "$config" || fail "Expected $item as a loadable module."
     done
-    echo 'Private Wi-Fi profile selected. Never publish the generated files.'
 fi
 for item in "${required[@]}"; do
     grep -Fxq "CONFIG_$item=y" "$config" || fail "Missing built-in $item."
 done
+if [[ $wifi == yes ]]; then
+    python3 -IB "$src/../../wifi/akita_lab_preflight.py" --wifi-dtb-only --dtb "$dtb" ||
+        fail 'Unexpected Akita Wi-Fi device tree.'
+    echo 'Private Wi-Fi profile selected. Never publish the generated files.'
+fi
 
 mkdir -m 700 -- "$out"
 client=client

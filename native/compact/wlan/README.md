@@ -19,6 +19,14 @@ No Bluetooth firmware or credentials belong in this build. The base
 apps stage can omit owner firmware. The selector adds only these six
 assets when `--wifi-lan` is present.
 
+With `--wifi-lan`, assembly checks that the target kernel exposes
+`/proc/config.gz`, includes NCM even without the USB service, verifies
+signed regulatory data and disables UFS and modem drivers. Before
+creating output it runs the [static preflight](../../../wifi/akita_lab_preflight.py)
+with `--wifi-dtb-only` to check the compiled device tree for the Akita
+PCIe host, Wi-Fi endpoint, restricted DMA pool and PHY. This check skips
+Bluetooth and never accesses a radio.
+
 Use the same `repo`, `src`, `kernel`, `AKITA_CHAT_BINARY` and
 `AKITA_CHAT_SHA256` as the compact builder. The source package database
 must match NetworkManager 1.46.0-2 and wpa_supplicant 2:2.10-8. Run as an
@@ -83,7 +91,9 @@ The real 8a radio and Android-hosted link still require testing.
    explicit selection on both peers and a working Internet connection.
 4. Stop sharing and use **Turn off Wi-Fi** to tear down the session.
    Closing the panel leaves the radio active. The manager has a 30-minute
-   limit. Treat a failed stop or unconfirmed status as potentially active.
+   limit. If the panel shows **Wi-Fi status unknown**, use **Check again**
+   to read the status or **Retry stop** to request another shutdown.
+   Assume Wi-Fi may still be active until the panel confirms **Wi-Fi is off**.
 
 ## Scope
 

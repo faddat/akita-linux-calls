@@ -254,10 +254,18 @@ class Panel(Gtk.Application):
             page.add(label("Wi-Fi turns off automatically 30 minutes after startup.", "detail", 0.5))
             self.body.add(button("Turn off Wi-Fi", lambda: self.dispatch("STOP")))
         else:
-            page.add(label("Wi-Fi unavailable", "heading", 0.5))
-            page.add(label("The Wi-Fi service may be busy. Wait a moment and check again.",
-                           "body", 0.5))
+            page.add(label("Wi-Fi status unknown", "heading", 0.5))
+            page.add(label("Wi-Fi may still be on. Check again or retry turning it off.",
+                           "problem", 0.5))
+            generation = self.generation
+
+            def retry_stop():
+                # A queued tap from an older error must not stop a later session.
+                if self.generation == generation and self.view.state == "ERROR":
+                    self.dispatch("STOP")
+
             self.body.add(button("Check again", lambda: self.dispatch("STATUS"), "primary"))
+            self.body.add(button("Retry stop", retry_stop))
 
     def choose(self, page):
         page.add(row(label("Wi-Fi is on", "heading"), button("Scan", lambda: self.dispatch("SCAN"))))

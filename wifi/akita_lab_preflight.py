@@ -10,10 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from akita_wifi import FIRMWARE_FILES
-from stage_bluetooth import DESTINATION as BT_FIRMWARE_FILE
-
-
 PCIE_NODE = "/soc@0/pcie@13120000"
 PCI_BRIDGE_NODE = f"{PCIE_NODE}/pcie@0,0"
 WIFI_NODE = f"{PCI_BRIDGE_NODE}/wifi@0,0"
@@ -155,7 +151,7 @@ def _ints(raw: str | None) -> list[int] | None:
         return None
 
 
-def _dtb_findings(dtb: Path, fdtget: str, runner: Runner) -> list[Finding]:
+def _dtb_findings(dtb: Path, fdtget: str, runner: Runner, *, wifi_only: bool = False) -> list[Finding]:
     findings: list[Finding] = []
 
     def string(area: str, node: str, prop: str, expected: str) -> None:
@@ -208,16 +204,17 @@ def _dtb_findings(dtb: Path, fdtget: str, runner: Runner) -> list[Finding]:
         )
     )
 
-    string("Bluetooth UART", UART_NODE, "compatible", "google,zuma-uart")
-    uart_status = _fdt(fdtget, dtb, UART_NODE, "status", "s", runner)
-    findings.append(
-        Finding("Bluetooth UART status", "PASS" if uart_status == "okay" else "FAIL", "status okay" if uart_status == "okay" else "UART is not enabled")
-    )
-    string("Bluetooth controller", BT_NODE, "compatible", "brcm,bcm4383-bt")
-    bt_speed = _ints(_fdt(fdtget, dtb, BT_NODE, "max-speed", "x", runner))
-    findings.append(
-        Finding("Bluetooth UART speed", "PASS" if bt_speed == [3000000] else "FAIL", "3 Mbaud" if bt_speed == [3000000] else "expected 3 Mbaud")
-    )
+    if not wifi_only:
+        string("Bluetooth UART", UART_NODE, "compatible", "google,zuma-uart")
+        uart_status = _fdt(fdtget, dtb, UART_NODE, "status", "s", runner)
+        findings.append(
+            Finding("Bluetooth UART status", "PASS" if uart_status == "okay" else "FAIL", "status okay" if uart_status == "okay" else "UART is not enabled")
+        )
+        string("Bluetooth controller", BT_NODE, "compatible", "brcm,bcm4383-bt")
+        bt_speed = _ints(_fdt(fdtget, dtb, BT_NODE, "max-speed", "x", runner))
+        findings.append(
+            Finding("Bluetooth UART speed", "PASS" if bt_speed == [3000000] else "FAIL", "3 Mbaud" if bt_speed == [3000000] else "expected 3 Mbaud")
+        )
     string("Zuma PCIe PHY", PHY_NODE, "compatible", "google,zuma-pcie-phy")
     return findings
 
@@ -268,6 +265,10 @@ def _package_findings(package_root: Path | None) -> list[Finding]:
 def _firmware_findings(firmware_roots: Sequence[Path]) -> list[Finding]:
     if not firmware_roots:
         return [Finding("Owner firmware", "SKIP", "no local firmware root supplied")]
+    # The isolated DT-only builder needs neither firmware helper.
+    from akita_wifi import FIRMWARE_FILES
+    from stage_bluetooth import DESTINATION as BT_FIRMWARE_FILE
+
     expected = [*(f"brcm/{name}" for name in FIRMWARE_FILES), BT_FIRMWARE_FILE]
     missing = [name for name in expected if not any((root / name).is_file() for root in firmware_roots)]
     return [
@@ -298,19 +299,26 @@ def preflight(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True, help="compiled kernel .config")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--config", type=Path, help="compiled kernel .config")
+    mode.add_argument("--wifi-dtb-only", action="store_true", help="check only the Akita Wi-Fi and PCIe PHY device tree")
     parser.add_argument("--dtb", type=Path, required=True, help="compiled Akita DTB")
     parser.add_argument("--package-root", type=Path, help="Omamobile Akita package source root")
     parser.add_argument("--firmware-root", type=Path, action="append", default=[], help="private root containing brcm/ firmware files; may be repeated")
     parser.add_argument("--fdtget", default="fdtget", help="fdtget executable")
     args = parser.parse_args(argv)
-    findings = preflight(
-        args.config,
-        args.dtb,
-        fdtget=args.fdtget,
-        package_root=args.package_root,
-        firmware_roots=args.firmware_root,
-    )
+    if args.wifi_dtb_only:
+        if args.package_root is not None or args.firmware_root:
+            parser.error("--wifi-dtb-only accepts no package or firmware roots")
+        findings = _dtb_findings(args.dtb, args.fdtget, subprocess.run, wifi_only=True)
+    else:
+        findings = preflight(
+            args.config,
+            args.dtb,
+            fdtget=args.fdtget,
+            package_root=args.package_root,
+            firmware_roots=args.firmware_root,
+        )
     for finding in findings:
         print(f"{finding.status:<5} {finding.area}: {finding.detail}")
     print("Static preflight only; no modules were loaded and no radios were activated.")
