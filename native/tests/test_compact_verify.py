@@ -51,8 +51,8 @@ def archive(**replace):
     return b"".join(record(name, *parts) for name, parts in files.items()) + record("TRAILER!!!", 0)
 
 
-def fixture(mode="akita", usb=False, paired=False, *, silent=False):
-    additions, links = v.additions(mode, usb, paired, silent=silent)
+def fixture(mode="akita", usb=False, paired=False, *, silent=False, pack=None):
+    additions, links = v.additions(mode, usb, paired, silent=silent, pack=pack)
     data = {
         "etc/shadow": b"root:!:1:0:99999:7:::\nhandset:!:1:0:99999:7:::\n",
         "etc/gshadow": b"root:!::\nhandset:!::\n",
@@ -220,6 +220,42 @@ class ProfileTests(unittest.TestCase):
         plain, regular = fixture("virt", paired=True)
         with self.assertRaises(ValueError):
             v.profile(plain, regular.__getitem__, "virt", False, silent=True)
+
+    def test_broken_receiver_is_refused_even_if_reference_matches(self):
+        spec = b"222222222 " + b"a" * 64 + b"\n"
+        files, links = v.additions("virt", False, True, pack=spec)
+        name = v.LIB + "/desk/boot.py"
+        # A reference with a syntax error or a construct requiring a
+        # newer Python version would otherwise pass byte comparison.
+        for text in (b"print() from None\n", b"return 1\n", b"type Literal = str\n"):
+            files[name] = text, 0o644
+            with patch.object(v, "additions", return_value=(files, links)):
+                entries, data = fixture("virt", False, True, pack=spec)
+                with self.assertRaisesRegex(ValueError, "invalid embedded Python"):
+                    v.profile(entries, data.__getitem__, "virt", False, pack=spec)
+
+    def test_desktop_pack_requires_exact_opt_in_and_receiver(self):
+        spec = b"222222222 " + b"a" * 64 + b"\n"
+        with self.assertRaises(ValueError):
+            v.additions("akita", False, False, pack=spec)
+        for mode, usb in (("akita", True), ("virt", False)):
+            entries, data = fixture(mode, usb, mode == "virt", pack=spec)
+            v.profile(entries, data.__getitem__, mode, usb, pack=spec)
+            with self.assertRaises(ValueError):
+                v.profile(entries, data.__getitem__, mode, usb)
+            for name in ("boot.py", "link.py", "transfer.py", "apps.spec"):
+                key = v.LIB + "/desk/" + name
+                changed = {**data, key: b"x" * len(data[key])}
+                with self.assertRaises(ValueError):
+                    v.profile(entries, changed.__getitem__, mode, usb, pack=spec)
+            name = "akita-app-pack.service"
+            self.assertIn(b"Before=akita-compact.service\n", data[v.UNIT + "/" + name])
+            link = entries.pop(v.UNIT + "/akita-compact.service.requires/" + name)
+            with self.assertRaises(ValueError):
+                v.profile(entries, data.__getitem__, mode, usb, pack=spec)
+            entries[v.UNIT + "/multi-user.target.wants/" + name] = link
+            with self.assertRaises(ValueError):
+                v.profile(entries, data.__getitem__, mode, usb, pack=spec)
 
     def test_credentials_personal_keys_and_hidden_services(self):
         entries, data = fixture()

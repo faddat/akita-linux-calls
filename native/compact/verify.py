@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Offline checks of the unsigned Akita v4 package and its actual embedded compact root."""
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -229,7 +230,7 @@ LOCK = str(STAGE["PHOSH_OVERRIDE"])
 PAIR = CHAT + "/preview_pair.py"
 
 
-def additions(mode, usb, paired, *, silent=False):
+def additions(mode, usb, paired, *, silent=False, pack=None):
     """Return the reviewed files and links added by compact/stage.py."""
     require(mode in ("akita", "virt") and (not usb or mode == "akita")
             and (not paired or mode == "virt") and (not silent or paired),
@@ -253,6 +254,14 @@ def additions(mode, usb, paired, *, silent=False):
     if usb:
         files[LIB + "/ncm.py"] = (HERE / "ncm.py", 0o644)
     links = {**SELECT["LINKS"], "usr/lib/libqrencode.so.4": "libqrencode.so.4.1.1"}
+    if pack is not None:
+        require(mode == "virt" or usb, "Akita desktop pack without USB")
+        for name in ("boot.py", "link.py", "transfer.py"):
+            files[f"{LIB}/desk/{name}"] = (HERE / "desk" / name, 0o644)
+        files[f"{LIB}/desk/apps.spec"] = (pack, 0o444)
+        name = "akita-app-pack.service"
+        files[f"{UNIT}/{name}"] = (HERE / "desk" / name, 0o644)
+        links[f"{UNIT}/akita-compact.service.requires/{name}"] = "../" + name
     for unit in ("akita-compact", "akita-keypad", *(["akita-compact-ncm"] if usb else [])):
         name = unit + ".service"
         files[f"{UNIT}/{name}"] = (HERE / name, 0o644)
@@ -294,13 +303,16 @@ def wireless_profile(entries, content, spec, wifi, regdb):
             "missing Wi-Fi favorite")
 
 
-def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wireless=None, silent=False):
-    files, links = additions(mode, usb, PAIR in entries, silent=silent)
+def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wireless=None,
+            silent=False, pack=None):
+    files, links = additions(mode, usb, PAIR in entries, silent=silent, pack=pack)
     client, supervisor = LIB + "/enroll-client", LIB + "/enroll-supervisor"
     applications = {client, supervisor, EXE, "usr/bin/qrencode", "usr/lib/libqrencode.so.4.1.1"}
     font = "usr/share/fonts/noto/NotoSansKhmer-Regular.ttf"
     names = (set(SELECT["manifest"]()) | {".", LIB, CHAT, LOCK, "usr/share/fonts/noto", font}
              | set(files) | set(links) | applications)
+    if pack is not None:
+        names.update({f"{LIB}/desk", f"{UNIT}/akita-compact.service.requires"})
     if wireless is not None:
         require(mode == "akita" and len(wireless) == 2, "unexpected Wi-Fi option")
         spec = runpy.run_path(str(HERE / "wlan/staging.py"))
@@ -344,6 +356,12 @@ def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wi
         expected = source.read_bytes() if isinstance(source, Path) else source
         require(item.gid == 0 and item.mode == stat.filemode(stat.S_IFREG | perms)
                 and content(name) == expected, "compact marker, startup guards or application sources differ")
+        # A matching reference is not enough if the program cannot start
+        # on the stage's Python 3.11 runtime. Never execute target code.
+        if name.endswith(".py") or expected.startswith(b"#!/usr/bin/python3"):
+            with checking("invalid embedded Python source"):
+                tree = ast.parse(expected, filename=name, feature_version=(3, 11))
+                compile(tree, name, "exec", dont_inherit=True)
     for name in SELECT["ACCOUNTS"] | {"etc/passwd", "usr/lib/os-release"}:
         data = content(name)
         require(SELECT["prepare"](name, data) == data, "unlocked account or retained credential material")
@@ -405,7 +423,8 @@ def verify(args, work):
     with checking("profile assets, accounts or program verification failed"):
         profile(metadata, lambda name: inspect("-cat", root, name), args.mode, args.usb_network,
                 enroll_build=args.enroll_build, chat_sha256=args.chat_sha256, wireless=args.wifi_lan,
-                silent=args.silent_calls)
+                silent=args.silent_calls, pack=STAGE["app_spec"](args.app_pack, program=args.unsquashfs)
+                if args.app_pack else None)
 
 
 def main(argv=None):
@@ -415,6 +434,8 @@ def main(argv=None):
     parser.add_argument("--unpack-bootimg", type=Path, help="Pinned AOSP unpack_bootimg.py")
     parser.add_argument("--mode", choices=("akita", "virt"), default="akita")
     parser.add_argument("--silent-calls", action="store_true", help="Require the virtual pair's silent call preview")
+    parser.add_argument("--app-pack", nargs=2, metavar=("APPS", "SHA256"),
+                        help="Check the desktop layer and its exact embedded pin and receiver")
     parser.add_argument("--usb-network", action="store_true", help="Require the optional Akita USB network service")
     parser.add_argument("--wifi-lan", type=Path, nargs=2, metavar=("WIFI", "REGDB"),
                         help="Require the Akita Wi-Fi panel and compare private firmware and regulatory inputs")
@@ -429,6 +450,8 @@ def main(argv=None):
         parser.error("--usb-network requires --mode akita")
     if args.wifi_lan and args.mode != "akita":
         parser.error("--wifi-lan requires --mode akita")
+    if args.app_pack and args.mode == "akita" and not args.usb_network:
+        parser.error("--app-pack on Akita requires --usb-network")
     if args.ramdisk_only:
         if args.package or args.unpack_bootimg:
             parser.error("--ramdisk-only takes only the builder directory")

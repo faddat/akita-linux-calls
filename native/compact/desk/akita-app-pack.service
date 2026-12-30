@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Optional verified desktop apps for this RAM boot
+After=systemd-udev-trigger.service akita-compact-ncm.service
+Before=akita-compact.service
+ConditionPathExists=/run/akita/boot-source
+ConditionPathExists=!/run/akita/compact-setup
+ConditionPathExists=!/run/akita/seat-started
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/akita/compact/desk/boot.py
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+StandardInput=null
+StandardOutput=journal+console
+StandardError=null
+TimeoutStartSec=270
+TimeoutStopSec=5
+Restart=no
+
+[Install]
+RequiredBy=akita-compact.service

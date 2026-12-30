@@ -48,6 +48,10 @@ EMPTY = {"etc/machine-id", "etc/resolv.conf"}
 DIRS = {
     "home/handset", "run", "root", "etc/ssh", "proc", "sys", "dev", "tmp", "mnt", "opt",
     "usr/local/lib/akita", UNITS + "multi-user.target.wants",
+    # Empty in the compact base. The optional app layer adds MIME definitions.
+    *("usr/share/mime/" + name for name in (
+        "application", "audio", "chemical", "font", "image", "inode", "message", "model",
+        "multipart", "packages", "text", "video", "x-content", "x-epoc")),
 }
 ACCOUNTS = {"etc/shadow", "etc/gshadow"}
 SPECIAL = EMPTY | ACCOUNTS | {CACHE, "usr/lib/os-release", "etc/passwd"}

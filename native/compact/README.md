@@ -22,6 +22,12 @@ package checks. Hardware boot of this revision remains unverified. The
 transferred over USB. For a browser, files, phone apps, media and a Mac
 link, use the [full apps preview](../apps/).
 
+The optional [desktop app pack](desk/) brings those apps to a compact
+boot while keeping the on-screen PIN and chat. A trusted host supplies
+the apps each time. A missing pack normally leaves the compact desktop
+available. The virtual pair and offline Pixel package have been tested.
+The USB app transfer still needs a physical 8a trial.
+
 ## Try two phones
 
 On a QEMU host use Python 3.11+ and `qemu-system-aarch64` with virtio-gpu

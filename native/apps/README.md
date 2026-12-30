@@ -5,6 +5,11 @@ chat between the Mac and a virtual phone. The [Pixel 8a hardware
 trial](../../docs/AKITA-HARDWARE.md) used an earlier, smaller desktop.
 The expanded image has passed in QEMU only.
 
+For the same apps with an on-screen PIN, try the [compact desktop
+pack](../compact/desk/). It uses the clean stage from the build below
+and loads the extra apps into RAM before login. The Pixel 8a version
+requires a matching USB host to load the pack on each boot.
+
 <p>
   <img src="../../docs/screens/mobile-home.png" width="23%" alt="Phosh app grid with Mobile Chat, Web, Files and Settings pinned">
   <img src="../../docs/screens/mobile-local.png" width="23%" alt="Mobile Chat ready to share on the private network">

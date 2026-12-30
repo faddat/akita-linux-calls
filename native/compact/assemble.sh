@@ -5,8 +5,15 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 fail() { printf 'Compact build refused. %s\n' "$1" >&2; exit 1; }
+pack=()
+if [[ $# -ge 7 && ${*: -3:1} == --app-pack ]]; then
+    [[ ${*: -2:1} == /* && ${*: -1} =~ ^[a-f0-9]{64}$ ]] ||
+        fail 'Finish with --app-pack, the absolute app layer path and its trusted SHA-256.'
+    pack=("${@: -3}")
+    set -- "${@:1:$#-3}"
+fi
 [[ $# == 4 || $# == 5 || $# == 7 || $# == 8 ]] ||
-    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--silent-calls | [--usb-network] [--wifi-lan WIFI REGDB]]'
+    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--silent-calls | [--usb-network] [--wifi-lan WIFI REGDB]] [--app-pack ABS SHA256]'
 [[ $1 == akita || $1 == virt ]] || fail 'Choose virt or akita.'
 [[ $# == 4 || $1 == akita || ( $# == 5 && $5 == --silent-calls ) ]] || fail 'Hardware options require akita.'
 usb=no
@@ -20,6 +27,7 @@ if [[ $# == 7 || $# == 8 ]]; then
         fail 'Use --wifi-lan followed by absolute paths to private firmware and regulatory data.'
     wifi=yes
 fi
+[[ ${#pack[@]} == 0 || $1 == virt || $usb == yes ]] || fail 'The Akita app pack requires --usb-network.'
 [[ $EUID != 0 && $(uname -s) == Linux && $(uname -m) == aarch64 ]] ||
     fail 'Use an unprivileged ARM64 Linux builder with sudo.'
 src=$(dirname -- "$(realpath -e -- "$0")")
@@ -74,7 +82,7 @@ make -C "$src/../enroll" BUILD="$out/build" \
     CFLAGS='-Os -fstack-protector-strong -D_FORTIFY_SOURCE=2' check check-supervisor supervisor "$client"
 sudo mkdir -m 700 -- "$out/stage"
 sudo env -u AKITA_SAMPLE_DIR AKITA_CHAT_BINARY="$AKITA_CHAT_BINARY" AKITA_CHAT_SHA256="$AKITA_CHAT_SHA256" \
-    python3 -IB "$src/stage.py" "$profile" "$base" "$out/build" "$out/stage/root" "${@:5}"
+    python3 -IB "$src/stage.py" "$profile" "$base" "$out/build" "$out/stage/root" "${@:5}" "${pack[@]}"
 # Keep the complete tree inaccessible to the non-root account. Copy only
 # its final SquashFS back to the builder's private folder.
 sudo mksquashfs "$out/stage/root" "$out/stage/root.sqfs" -no-xattrs -no-exports \

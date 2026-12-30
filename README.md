@@ -26,6 +26,13 @@ touch-only Pixel 8a build fits the five boot partitions and passed
 [offline signing and early boot checks](native/compact/#check-the-locally-signed-package-on-a-virtual-board).
 It still needs an on-device boot test.
 
+**[Load the full app suite on a compact boot](native/compact/desk/)** from
+a trusted host. The embedded Manjaro system can start on its own. A
+separate 250 MB app pack adds the browser, utilities, dialers and media
+apps in RAM. Two QEMU phones mounted the pack, exchanged chat messages
+and tried silent calls. The signed 8a candidate passed offline checks.
+The USB transfer on a physical 8a remains unverified.
+
 **[Test chat over simulated Wi-Fi](native/compact/wlan/sim/)** with two
 software radios and the compact Manjaro filesystem. The station joined a
 private WPA2 network, got a DHCP lease, resolved a local name and exchanged
