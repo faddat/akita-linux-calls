@@ -23,8 +23,16 @@ spec.loader.exec_module(addon)
 NATIVE = b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\x00\xb7\x00" + bytes(80)
 
 
+def private_dir(path):
+    # mkdir(parents=True) uses the ambient umask for intermediate folders.
+    # The packager intentionally refuses group-writable runtime paths.
+    if not path.exists():
+        private_dir(path.parent)
+        path.mkdir(mode=0o700)
+
+
 def put(path, data, mode=0o400):
-    path.parent.mkdir(exist_ok=True, parents=True)
+    private_dir(path.parent)
     path.unlink(missing_ok=True)
     path.write_bytes(data)
     path.chmod(mode)
@@ -89,7 +97,7 @@ class AddonTests(unittest.TestCase):
         stack.enter_context(patch.object(addon, "subprocess", SimpleNamespace(
             run=self.run, DEVNULL=subprocess.DEVNULL)))
         for name in addon.APEX | addon.SYSTEM:
-            (self.root / name).mkdir(mode=0o700, parents=True)
+            private_dir(self.root / name)
         for name in addon.CONFIG | addon.BOOT | addon.LINKER:
             put(self.root / name, b"runtime")
         for name in addon.BINARIES:
@@ -285,6 +293,17 @@ class AddonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build()
         self.assertEqual(existing.read_bytes(), b"untouched")
+        self.run.assert_not_called()
+
+    def test_group_writable_runtime_parents_are_refused(self):
+        for name in ("system", "apex", "linkerconfig", "apex/com.android.runtime/lib64"):
+            with self.subTest(name=name):
+                directory = self.root / name
+                directory.chmod(0o770)
+                try:
+                    self.refuse()
+                finally:
+                    directory.chmod(0o700)
         self.run.assert_not_called()
 
     def test_builder_guard_and_compressor_failure_leave_no_output(self):
