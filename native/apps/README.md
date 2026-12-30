@@ -109,6 +109,10 @@ shutdown. The interactive steps above also test the GTK controls.
 
 ### Mac and one phone
 
+For a compact boot with a PIN keypad and a separate app pack, use the
+[QR-based Mac preview](../compact/desk/#mac-and-one-virtual-phone). The
+instructions below apply to the full desktop image with SSH.
+
 Run the [Mac app](../../iroh/chat/apple/) alongside the `--host-chat`
 preview. Use a private terminal. Anyone who can see its contents can
 copy the invitation. Other apps can retain clipboard contents.

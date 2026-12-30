@@ -65,6 +65,82 @@ user-mode network. Only the app upload ports bind on host loopback.
 There is no Internet route, physical USB passthrough, host disk, SIM,
 GPS, camera or microphone. Avoid personal data and untrusted web content.
 
+## Mac and one virtual phone
+
+Use a trusted Apple silicon Mac with Xcode and Swift 6, macOS 14 or
+later and enough free memory for one 4 GiB phone. Follow the
+[Apple build](../../../iroh/chat/apple/) to prepare the standard Mac
+chat app and [static library](../../../iroh/chat/build/). Use the
+text-only `virt` bundle, pack and trusted digest from the preceding
+section. Run these commands in the checkout root, after checking the
+bundle manifest.
+
+```sh
+tools="$HOME/mm-preview-tools"
+native/compact/desk/build-mac.sh "$HOME/mm-chat-apple/mac/libmm_chat.a" "$tools"
+python3 -IB native/compact/desk/mac_preview.py \
+  "$bundle/boot" "$pack" "$sha" "$tools/read-invite"
+```
+
+1. Choose and confirm a temporary PIN on the virtual keypad. Swipe up
+   and unlock. Open **Mobile Chat → Local network → Start sharing → Show QR**.
+   Leave the entire code visible. **Exchange preview invites** is for two
+   virtual phones.
+2. Open the standard Mac chat app, select **Local → Loopback · 127.0.0.1**
+   and **Start sharing**. Return to the launcher's foreground Terminal.
+3. Press Return once. The launcher reads one frame from its virtual
+   phone through a private pipe. The Mac app's QR decoder checks the
+   code. If the code is unreadable, show it and press Return again.
+4. Paste the **Terminal invite** into the Mac app. It keeps the phone's
+   identity and token and replaces its virtual address with a temporary
+   loopback destination. The original QR address only works inside QEMU.
+5. Connect on the Mac. Compare both full IDs, accept on the phone and
+   try a message each way. Leave the launcher running during chat.
+   Return in Terminal closes the link and discards the phone.
+
+<img src="../../../docs/screens/desk-mac.png" width="255" alt="Manjaro showing a message from the Swift test client and the delivered reply">
+
+This preview needs no SSH login, network adapter changes, desktop
+recording, camera or microphone. The upload uses a restricted QEMU network.
+The chat link uses an unnamed socket pair and one loopback UDP port,
+pinned to the first eligible local sender. A different local program
+can claim that port first. Use a private machine, keep invites out of
+logs and remember that clipboard managers can save them. If sharing
+stops or the link fails, close the preview and start fresh.
+
+### Check the Mac link automatically
+
+The check starts its own headless phone and a disposable
+[Swift fixture](../../../iroh/chat/tests/art/). Only the virtual phone
+receives taps and keys. No Terminal invite is printed or copied. The
+test enters a random PIN, opens the GTK app, reads its QR over a pipe,
+declines the first request and accepts the next. It checks a Khmer
+message receipt, the typed reply and a clean disconnect.
+
+```sh
+python3 -IB native/compact/desk/check_mac.py "$bundle/boot" "$pack" "$sha" "$tools"
+```
+
+For calls use a new tools directory, a voice-enabled Mac library and a
+matching **`--silent-calls`** virtual build. Use the same app pack.
+Verify that bundle's manifest separately. Run the following with
+`VOICE_LIBS` and `voice_bundle` pointing at the appropriate private builds.
+
+```sh
+voice_tools="$HOME/mm-preview-voice-tools"
+native/compact/desk/build-mac.sh "$VOICE_LIBS/mac/libmm_chat.a" "$voice_tools" --silent-calls
+python3 -IB native/compact/desk/check_mac.py \
+  "$voice_bundle/boot" "$pack" "$sha" "$voice_tools" --silent-calls
+```
+
+The Swift peer sends a fixed test pattern and checks the phone's
+synthetic frames, session, call number and sequence. It verifies that
+the phone's transmission stops during mute, resumes after unmuting
+and works on a return call. This exercises the Swift bridge, Rust core
+and GTK UI. No SwiftUI window or live sound is involved. Use the
+matching portrait layout on an idle Mac. The check times out after three
+minutes. The interactive Mac preview above is for text only.
+
 ## Build the matching pair
 
 Start in a disposable **ARM64 Linux** builder with the [compact build

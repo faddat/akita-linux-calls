@@ -66,6 +66,24 @@ class VirtualTests(unittest.TestCase):
         self.assertEqual(values(two, "-netdev"), ["stream,id=lan,addr.type=unix,addr.path=link.sock,server=off"])
         self.assertNotIn("hostfwd", " ".join(two))
 
+    def test_one_phone_with_private_descriptor_for_mac(self):
+        argv = virtual.command(FOLDER, ports=(45101,), peer_fd=91)
+        self.assert_phone(argv, 1)
+        self.assertEqual(values(argv, "-netdev"), [
+            "socket,id=link,fd=91",
+            "hubport,id=wire,hubid=0,netdev=link",
+            USER.format("pack") + "hostfwd=tcp:127.0.0.1:45101-10.77.0.1:24829",
+            "hubport,id=upload,hubid=0,netdev=pack",
+            "hubport,id=lan,hubid=0",
+        ])
+        with self.assertRaises(ValueError):
+            virtual.command(FOLDER, ports=(), peer_fd=91)
+        with self.assertRaises(ValueError):
+            virtual.command(FOLDER, pair=True, ports=(45101, 45102), peer_fd=91)
+        for invalid in (True, -1, 2, "3", 0, "4,listen=1"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                virtual.command(FOLDER, ports=(45101,), peer_fd=invalid)
+
     def test_empty_ports_preserve_compact_network_and_other_options(self):
         for pair, peer in ((False, 1), (True, 1), (True, 2)):
             with self.subTest(pair=pair, peer=peer), patch.object(preview, "accelerator", return_value="kvm"):

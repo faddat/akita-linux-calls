@@ -13,7 +13,7 @@ def _upload(backend, ports):
             f"host=10.77.0.254,dhcpstart=10.77.0.11,{forwards}")
 
 
-def command(folder: Path, peer: int = 1, *, pair=False, headless=False, accel=None,
+def command(folder: Path, peer: int = 1, *, pair=False, headless=False, accel=None, peer_fd=None,
             ports: tuple[int, ...]) -> list[str]:
     """Pass one port per phone in peer order, or () to omit upload networking.
 
@@ -22,6 +22,8 @@ def command(folder: Path, peer: int = 1, *, pair=False, headless=False, accel=No
     """
     if type(pair) is not bool or type(peer) is not int or peer not in ((1, 2) if pair else (1,)):
         raise ValueError("Invalid phone number or pairing mode")
+    if peer_fd is not None and (type(peer_fd) is not int or peer_fd < 3 or pair or not ports):
+        raise ValueError("Mac link needs exactly one phone with a pack")
     if (type(ports) is not tuple or len(ports) not in (0, 2 if pair else 1)
             or any(type(p) is not int or not 1024 <= p <= 65535 for p in ports)
             or len(set(ports)) != len(ports)):
@@ -35,12 +37,13 @@ def command(folder: Path, peer: int = 1, *, pair=False, headless=False, accel=No
         return argv
 
     lan = argv.index("-netdev") + 1
-    if not pair:
+    if not pair and peer_fd is None:
         argv[lan] = _upload("lan", ports)
     else:
-        # Only phone 1 binds host ports. Its NIC, the Unix stream to phone 2
-        # and the restricted uploader share one Ethernet segment.
-        stream = argv[lan].replace("stream,id=lan,", "stream,id=link,", 1)
+        # Only phone 1 binds host ports. Its NIC, a private Unix socket to
+        # its peer and the restricted uploader share one Ethernet segment.
+        stream = (argv[lan].replace("stream,id=lan,", "stream,id=link,", 1) if pair
+                  else f"socket,id=link,fd={peer_fd}")
         argv[lan:lan + 1] = [
             stream,
             "-netdev", "hubport,id=wire,hubid=0,netdev=link",

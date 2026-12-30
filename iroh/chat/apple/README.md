@@ -201,6 +201,11 @@ Android activity fixture. The fake is excluded from both real apps.
 
 ## Exchange an invite by QR code
 
+On Apple silicon, try the [Mac app with a virtual Manjaro phone](../../../native/compact/desk/#mac-and-one-virtual-phone).
+That launcher reads the guest display and gives you a special loopback
+invite for the Mac. On two devices sharing a real network, use the
+ordinary QR code as described below.
+
 1. Start sharing on both devices in the same mode. Choose **Show my QR
    code** to display your current invite. Only show it to the intended
    person. Choose **Hide my QR code** to put it away.

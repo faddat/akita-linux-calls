@@ -33,6 +33,12 @@ apps in RAM. Two QEMU phones mounted the pack, exchanged chat messages
 and tried silent calls. The signed 8a candidate passed offline checks.
 The USB transfer on a physical 8a remains unverified.
 
+**[Chat with a virtual Manjaro phone from a Mac](native/compact/desk/#mac-and-one-virtual-phone).**
+Open Mobile Chat on both, show the phone’s QR and ask the launcher to
+read it. The Mac can then connect over loopback. A separate automated
+test uses the Swift bridge and the phone’s touchscreen UI to try chat,
+mute and return calls with synthetic audio.
+
 **[Test chat over simulated Wi-Fi](native/compact/wlan/sim/)** with two
 software radios and the compact Manjaro filesystem. The station joined a
 private WPA2 network, got a DHCP lease, resolved a local name and exchanged
