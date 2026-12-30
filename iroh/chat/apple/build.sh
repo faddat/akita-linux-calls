@@ -154,7 +154,7 @@ PLIST
 if [[ "$voice" == 1 ]]; then
     cat >> "$info" <<'PLIST'
 <key>NSMicrophoneUsageDescription</key>
-<string>Send your voice to your chat partner during a local call you place or answer.</string>
+<string>Send your voice to your chat partner during a call you place or answer on a local network or via an Internet relay.</string>
 PLIST
 fi
 if [[ "$target" == ios ]]; then

@@ -199,6 +199,7 @@ def build(args, env, work):
             if path.name != "VoiceDevice.java"
         )
         sources.append(ANDROID / "tests/SyntheticVoice.java")
+        checks.append(HERE / "RelayVoiceActivityTest.java")
         checks.append(HERE / "VoiceActivityTest.java")
     cp = f"classes:{libraries}/*:{platform_jar}"
     common = ["-proc:none", "-encoding", "UTF-8", "-d", "classes"]
@@ -325,6 +326,16 @@ def main():
             )
         with isolated(work) as (_, env):
             java = build(args, env, work)
+        if args.voice:
+            # Check the Internet opt-in with a simulated session in a
+            # separate process. Never connect this harness to a relay.
+            with isolated(work) as (home, env):
+                command(
+                    [java[0], f"-Djava.io.tmpdir={home}", f"-Duser.home={home}",
+                     *java[1:-1], "org.manjaro.mobile.chat.RelayVoiceActivityTest"],
+                    env, work, 90, private=True,
+                )
+                print("PASS. Relay call consent and reset in a simulated Android activity.", flush=True)
         if args.hotspot:
             test = "HotspotScanTest" if args.qr_camera else "HotspotActivityTest"
             with isolated(work) as (home, env):

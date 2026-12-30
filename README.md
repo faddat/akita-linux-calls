@@ -18,8 +18,10 @@ or Mac, then exchange a separate Iroh invite. The Android host can scan
 the invite on a Manjaro screen while remaining in chat. The app controls
 and simulated Wi-Fi tests passed. A physical hotspot trial is still pending.
 
-**[Try a call inside chat](iroh/chat/VOICE.md)** on a private network.
-The optional Voice Lab clients add Call, Answer, Decline, Mute and End call.
+**[Try a call inside chat](iroh/chat/VOICE.md)** on a private network or
+[test across networks](iroh/chat/VOICE.md#test-across-networks) with the
+optional Voice Lab clients. Both people must opt in before starting a relay
+session. The public relays are for development and testing.
 Try the [silent preview](native/compact/#silent-call-preview) in two virtual
 phones without granting microphone access. Both phones received synthetic
 frames while exchanging text. Live audio on the Pixel, cellular data and

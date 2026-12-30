@@ -52,8 +52,11 @@ fully qualified runner classes shown below. The builder checks for
 `mm_voice_version` and the bridge requires version 1 at startup. QR options
 can be combined with voice. Only `--voice` declares `RECORD_AUDIO`.
 
-1. Connect and compare IDs in **Local network** mode. Relay mode and peers
-   without voice support still offer text chat.
+1. Choose **Local network** or a [relay test](../VOICE.md#test-across-networks).
+   For the test, both people must choose **Allow test calls over relay**
+   before tapping **Start Internet relay**. This choice clears when sharing
+   stops. Connect and compare both full IDs. Text chat also works when
+   only one person has voice enabled.
 2. Use a headset. Tap **Call** or **Answer** to authorize your microphone
    for this call. Grant mic access if prompted. The app opens audio only
    after both people agree. **Cancel call**, **Decline** and denying permission
@@ -70,7 +73,7 @@ Pausing the app, losing audio focus or mic access, or disconnecting ends
 the call. Calls never resume by themselves. The app leaves Android’s audio
 routing and volume unchanged.
 It buffers audio briefly in memory without saving or logging it. This
-[LAN experiment](../VOICE.md) cannot dial phones or emergency services.
+[voice experiment](../VOICE.md) cannot dial phones or emergency services.
 
 ## Optional QR support for private testing
 
@@ -138,7 +141,9 @@ If access is denied or no compatible rear camera is available, use
    Returning from the picker, including after cancellation, checks the
    selected IP against a fresh address list. If the address disappeared,
    **Start sharing** stays disabled until you select another address.
-3. Check the mode and local address. Tap **Start sharing** or **Start Internet
+3. Check the mode and local address. For a relay call test, recheck
+   **Allow test calls over relay** after returning from the picker. Leaving
+   the app can clear this choice. Tap **Start sharing** or **Start Internet
    relay** to fill an empty invite field. Then tap **Connect** and compare
    the full identities as usual. Importing alone opens no endpoint. Use
    **Remove invite** or change modes to discard a selection before starting.

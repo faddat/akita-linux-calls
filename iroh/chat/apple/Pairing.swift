@@ -160,20 +160,36 @@ struct LocalPanel: View {
                     Text("Local").tag(Profile.direct)
                     Text("Internet relay").tag(Profile.relay)
                 }.pickerStyle(.segmented).labelsHidden()
-                #if MM_VOICE
-                Text(model.state.profile == .relay
-                     ? "Internet relay supports text only."
-                     : "Calls are optional. Only Call or Answer asks for microphone access.")
-                    .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                #endif
                 if model.state.profile == .relay {
                     Label("Internet required", systemImage: "globe").font(.headline).foregroundStyle(Ink.jade)
+                    #if MM_VOICE
+                    Text("The n0 public relay is for development only. It can see your IP address, IDs, chat and call timing, and traffic sizes. Messages and audio are encrypted.")
+                        .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    #else
                     Text("The n0 public relay can see your IP address and chat ID, plus traffic timing and volume. Message content is encrypted.")
                         .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    #endif
                     Text("Relay mode uses a separate identity on this device.")
                         .font(.callout).foregroundStyle(Ink.muted)
+                    #if MM_VOICE
+                    let sharing = model.state.sharingID
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Allow test calls over relay", isOn: Binding(
+                            get: { model.state.relayVoice },
+                            set: { enabled in
+                                if model.state.sharingID == sharing { model.state.setRelayVoice(enabled) }
+                            }
+                        )).toggleStyle(.switch).font(.headline).fixedSize(horizontal: false, vertical: true)
+                        Text("Both people must opt in. Calls may use mobile data. Only Call or Answer asks for microphone access.")
+                            .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    #endif
                     Button("Start Internet relay", action: model.start).buttonStyle(ActionStyle(primary: true))
                 } else {
+                    #if MM_VOICE
+                    Text("Calls are optional. Only Call or Answer asks for microphone access.")
+                        .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    #endif
                     if model.interfaces.isEmpty {
                         Text("No local IPv4 address. Join the same Wi-Fi as the other device or connect Ethernet, then refresh.")
                             .foregroundStyle(Ink.warm).fixedSize(horizontal: false, vertical: true)
@@ -215,6 +231,12 @@ struct LocalPanel: View {
                         .font(.headline).foregroundStyle(Ink.jade)
                     Text(verbatim: model.state.address).font(.system(.callout, design: .monospaced))
                     if model.state.phase == .listening {
+                        #if MM_VOICE
+                        if model.state.relayVoice {
+                            Label("Relay test calls enabled", systemImage: "phone")
+                                .font(.callout).foregroundStyle(Ink.jade)
+                        }
+                        #endif
                         #if os(iOS)
                         Text("Use Share or show the QR code privately. Copies stay on this device. If Chat goes into the background, this invite expires.")
                             .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)

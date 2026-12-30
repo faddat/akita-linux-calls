@@ -183,8 +183,11 @@ base bundle with the current sources if the checks stop there.
 
 Use `--voice` to check call signaling and two-way voice data over the
 same simulated WPA2 link. Build a fresh base bundle using the current
-guest scripts and a compact root that already includes a voice-capable
-`/usr/local/bin/mm-chat`. For the ART variant, also rebuild the separate
+guest scripts and a compact `akita` root built with `--wifi-lan` and
+a voice-capable `/usr/local/bin/mm-chat`. The `virt --silent-calls`
+preview uses a different network and omits the required Wi-Fi client.
+This simulation boots its own kernel and does not need signed partitions
+or an attached phone. For the ART variant, also rebuild the separate
 add-on with a voice-capable APK and its matching ARM64 library. The
 runner uses the clients in those archives and never installs software.
 

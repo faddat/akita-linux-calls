@@ -15,7 +15,7 @@ CHAT = HERE.parents[1]
 JAVA = CHAT / "android/src/org/manjaro/mobile/chat/Bridge.java"
 
 
-def compile_clients(archive, jdk, work, env):
+def compile_clients(archive, jdk, work, env, *, voice=False):
     link = [
         archive,
         "-framework",
@@ -62,6 +62,7 @@ def compile_clients(archive, jdk, work, env):
             "-Wall",
             "-Wextra",
             "-Werror",
+            *(["-DMM_VOICE"] if voice else []),
             "-I",
             jdk / "include",
             "-I",
@@ -80,6 +81,7 @@ def compile_clients(archive, jdk, work, env):
             *target,
             "-swift-version",
             "6",
+            *(["-DMM_VOICE", "-Xcc", "-DMM_VOICE"] if voice else []),
             "-parse-as-library",
             "-module-cache-path",
             work / "swift-cache",
@@ -120,8 +122,10 @@ def run(args):
         }
         if "DEVELOPER_DIR" in os.environ:
             env["DEVELOPER_DIR"] = os.environ["DEVELOPER_DIR"]
-        compile_clients(archive, jdk, work, env)
+        compile_clients(archive, jdk, work, env, voice=args.voice)
         command = [work / "fixture", jdk / "bin/java"]
+        if args.voice:
+            command.append("--voice")
         if args.use_public_relays:
             command.append("--use-public-relays")
         for _ in range(args.repeat):
@@ -137,10 +141,11 @@ def run(args):
                 check=True,
             )
     mode = "public relay" if args.use_public_relays else "loopback"
+    extra = ", synthetic voice and hangup" if args.voice else ""
     runs = "1 run" if args.repeat == 1 else f"{args.repeat} runs"
     print(
         f"PASS macOS Swift ↔ Java/JNI ({mode}, {runs}), "
-        "consent, UTF-8, delivery and reconnect"
+        f"consent, UTF-8, delivery and reconnect{extra}"
     )
 
 
@@ -154,6 +159,11 @@ def main():
         "--jdk", type=Path, help="ARM64 JDK home with javac and JNI headers"
     )
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument(
+        "--voice",
+        action="store_true",
+        help="Require a voice archive and test synthetic calls without audio devices",
+    )
     parser.add_argument(
         "--use-public-relays",
         action="store_true",

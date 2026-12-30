@@ -185,13 +185,31 @@ final class VoiceWire: Sendable {
 }
 
 @MainActor final class VoiceCall: ObservableObject {
-    enum Phase {
+    enum Phase: Hashable {
         case unavailable, waiting, ready, askingCall, requesting, dialing
         case ringing, askingAnswer, answering, active, ending
     }
-    @Published private(set) var phase = Phase.unavailable
+    enum Action { case call, answer, toggleMute, end }
+
+    // A rendered button belongs to one particular presentation, even when
+    // a later call or mute round trip restores the same visible labels.
+    struct Controls: Hashable {
+        let id: UUID
+        let phase: Phase
+        let muted, mutePending, foreground: Bool
+        fileprivate let session: String?
+        fileprivate let call: Int?
+        fileprivate let permission: UUID?
+    }
+
+    private var controlID = UUID()
+    @Published private(set) var phase = Phase.unavailable {
+        didSet { controlID = UUID() }
+    }
     @Published private(set) var muted = false
-    @Published private(set) var mutePending = false
+    @Published private(set) var mutePending = false {
+        didSet { if oldValue != mutePending { controlID = UUID() } }
+    }
     @Published private(set) var noIncomingAudio = false
     @Published private(set) var notice: String?
     private let audio: any VoiceDevice
@@ -202,10 +220,13 @@ final class VoiceWire: Sendable {
     private var peer: String?
     private var session: String?
     private var callID: Int?
-    private var previousCall: Int?
+    // Each side allocates increasing IDs of its own parity within a session.
+    private var lastCall = [0, 0]
     private var permission: UUID?
     private var deferredGrant = false
-    private var foreground = true
+    @Published private var foreground = true {
+        didSet { if oldValue != foreground { controlID = UUID() } }
+    }
     private var deadline: Task<Void, Never>?
     private var monitor: Task<Void, Never>?
 
@@ -216,6 +237,21 @@ final class VoiceWire: Sendable {
         self.submit = submit
         self.fault = fault
         self.ackTimeout = ackTimeout
+    }
+
+    var controls: Controls {
+        Controls(id: controlID, phase: phase, muted: muted, mutePending: mutePending,
+                 foreground: foreground, session: session, call: callID, permission: permission)
+    }
+
+    func perform(_ action: Action, for rendered: Controls) {
+        guard foreground, rendered == controls else { return }
+        switch action {
+        case .call: call()
+        case .answer: answer()
+        case .toggleMute: toggleMute()
+        case .end: end()
+        }
     }
 
     private func closeMedia() {
@@ -237,7 +273,7 @@ final class VoiceWire: Sendable {
         peer = nil
         session = nil
         callID = nil
-        previousCall = nil
+        lastCall = [0, 0]
         notice = nil
         phase = .unavailable
     }
@@ -378,18 +414,22 @@ final class VoiceWire: Sendable {
             notice = "Voice unavailable. Chat is still connected."
         case "ringing":
             let cancelled = phase == .ending && callID == nil
-            guard number > 0, number != previousCall, cancelled ||
+            guard number > lastCall[number & 1], cancelled ||
                   [.ready, .askingCall, .requesting].contains(phase) else { return }
+            lastCall[number & 1] = number
             closeMedia()
             notice = nil
             callID = number
             phase = .ringing
             if cancelled { end() }
         case "dialing":
-            guard number > 0, number != previousCall, callID == nil,
-                  phase == .requesting || phase == .ending else { return }
+            guard session == handle, callID == nil, number > lastCall[number & 1],
+                  [.requesting, .ending, .ready, .askingCall].contains(phase) else { return }
+            lastCall[number & 1] = number
             deadline?.cancel()
-            let cancelled = phase == .ending
+            // A queued ring, end and ready can consume the local request
+            // before the core's dialing arrives. Never adopt that orphan.
+            let cancelled = phase != .requesting || !foreground
             callID = number
             phase = .dialing
             if cancelled { end() }
@@ -427,7 +467,6 @@ final class VoiceWire: Sendable {
             closeMedia()
             if event.reason == "crossed" { notice = "Both people called. Let one person try again." }
             if event.reason == "timeout" { notice = "Call timed out." }
-            previousCall = number
             callID = nil
             phase = .waiting
         default:

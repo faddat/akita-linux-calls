@@ -3,7 +3,7 @@ package org.manjaro.mobile.chat;
 
 import java.util.Arrays;
 
-/** Main thread only. One instance per authenticated LAN chat. */
+/** Main thread only. One instance per authenticated, voice-enabled chat. */
 final class VoiceState {
     enum Stage {
         WAIT, READY, ASK_CALL, REQUESTED, CANCELLING, DIALING, RINGING, ASK_ANSWER,
@@ -24,13 +24,17 @@ final class VoiceState {
 
     VoiceState(String peer) { this.peer = peer; }
 
-    static Object[] startFields(Model.Profile profile, String path, String bind) {
+    static boolean enabled(Model.Profile profile, boolean relayVoice) {
+        return profile == Model.Profile.LAN || (profile == Model.Profile.RELAY && relayVoice);
+    }
+
+    static Object[] startFields(Model.Profile profile, String path, String bind, boolean relayVoice) {
         Object[] fields = profile.startFields(path, bind);
-        if (profile != Model.Profile.LAN) return fields;
-        Object[] enabled = Arrays.copyOf(fields, fields.length + 2);
-        enabled[fields.length] = "voice";
-        enabled[fields.length + 1] = true;
-        return enabled;
+        if (!enabled(profile, relayVoice)) return fields;
+        Object[] request = Arrays.copyOf(fields, fields.length + 2);
+        request[fields.length] = profile == Model.Profile.LAN ? "voice" : "relay_voice";
+        request[fields.length + 1] = true;
+        return request;
     }
 
     boolean waitingPermission(int code) {
@@ -127,9 +131,12 @@ final class VoiceState {
                 call = lastInbound = id;
                 break;
             case "dialing":
-                if ((stage != Stage.REQUESTED && stage != Stage.CANCELLING) || id <= lastOutbound)
-                    return false;
-                if (stage != Stage.CANCELLING) stage = Stage.DIALING;
+                if (call != 0 || id <= lastOutbound) return false;
+                // A queued ring/end/ready can supersede our request before
+                // the core processes it. End that fresh, unclaimed dial by
+                // its own ID, without ever allowing audio or an implicit retry.
+                if (stage == Stage.REQUESTED) stage = Stage.DIALING;
+                else reset(Stage.CANCELLING);
                 call = lastOutbound = id;
                 break;
             case "active":

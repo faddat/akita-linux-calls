@@ -22,14 +22,15 @@ struct VoiceControls: View {
     }
 
     var body: some View {
+        let rendered = voice.controls
         VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     statusLabel.fixedSize()
                     Spacer(minLength: 0)
-                    buttons.frame(maxWidth: 228)
+                    buttons(rendered).frame(maxWidth: 228)
                 }
-                VStack(alignment: .leading, spacing: 6) { statusLabel; buttons }
+                VStack(alignment: .leading, spacing: 6) { statusLabel; buttons(rendered) }
             }
             if voice.phase == .active && voice.noIncomingAudio {
                 Text("No incoming audio · They may be muted")
@@ -50,24 +51,26 @@ struct VoiceControls: View {
             .font(.callout.weight(.medium))
     }
 
-    private var buttons: some View {
+    private func buttons(_ rendered: VoiceCall.Controls) -> some View {
         HStack(spacing: 10) {
-            switch voice.phase {
+            switch rendered.phase {
             case .ready:
-                Button("Call", action: voice.call).buttonStyle(ActionStyle(primary: true))
+                Button("Call") { voice.perform(.call, for: rendered) }
+                    .buttonStyle(ActionStyle(primary: true))
             case .ringing:
-                Button("Answer", action: voice.answer).buttonStyle(ActionStyle(primary: true))
-                Button("Decline", role: .destructive, action: voice.end)
+                Button("Answer") { voice.perform(.answer, for: rendered) }
+                    .buttonStyle(ActionStyle(primary: true))
+                Button("Decline", role: .destructive) { voice.perform(.end, for: rendered) }
             case .active:
-                Button(voice.muted ? "Unmute" : "Mute", action: voice.toggleMute)
-                    .disabled(voice.mutePending)
-                Button("End call", role: .destructive, action: voice.end)
+                Button(rendered.muted ? "Unmute" : "Mute") { voice.perform(.toggleMute, for: rendered) }
+                    .disabled(rendered.mutePending)
+                Button("End call", role: .destructive) { voice.perform(.end, for: rendered) }
             case .askingCall, .requesting, .dialing, .askingAnswer, .answering:
-                Button("Cancel", action: voice.end)
+                Button("Cancel") { voice.perform(.end, for: rendered) }
             case .ending, .waiting, .unavailable:
                 EmptyView()
             }
-        }.buttonStyle(ActionStyle())
+        }.buttonStyle(ActionStyle()).disabled(!rendered.foreground).id(rendered.id)
     }
 }
 #endif

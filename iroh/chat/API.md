@@ -7,8 +7,10 @@ Messages are plain text. Ignore unknown event fields. No server or Internet
 access is necessary on the same private IPv4 network.
 
 For the opt-in `voice` feature see [Voice Lab](VOICE.md). Its new commands
-and events require a voice build and an explicit `"voice":true` on a local
-start. The standard start and relay contract below stays text-only.
+and events require a voice build. A local start takes `"voice":true`.
+A relay start takes `"relay_voice":true` only after separate permission for
+that sharing session. Each option is invalid on the other profile. Omit
+both for the standard text-only contract below.
 
 ## Starting a local endpoint
 
@@ -30,7 +32,7 @@ the privacy notice. Never switch profiles automatically. Use another
 private directory. Relay mode uses a separate key file, `relay-identity`.
 Bind and port fields are forbidden. Both people must choose the same mode.
 
-This mode connects to Iroh's configured production relays via the system
+This mode connects to Iroh's public test relays via the system
 resolver. It disables direct IP transports and public address lookup.
 The relay can observe source IPs, endpoint IDs, traffic timing and volume.
 Either start can fail. The initial relay registration deadline is 12 seconds.

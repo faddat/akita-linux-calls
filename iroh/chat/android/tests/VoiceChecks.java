@@ -41,11 +41,56 @@ public final class VoiceChecks {
         return state;
     }
 
-    private static void consent() {
-        check(Arrays.equals(VoiceState.startFields(Model.Profile.LAN, "/test", "127.0.0.1"),
-                new Object[]{"dir", "/test", "bind", "127.0.0.1", "port", 0, "voice", true}));
-        check(Arrays.equals(VoiceState.startFields(Model.Profile.RELAY, "/test", null),
+    private static void reject(Runnable action) {
+        try {
+            action.run();
+            throw new AssertionError("expected a rejected choice");
+        } catch (IllegalStateException expected) { ++checks; }
+    }
+
+    private static void sharing() {
+        Model m = new Model();
+        check(!m.relayVoice());
+        reject(() -> m.allowRelayVoice(true));
+        for (boolean option : new boolean[]{false, true}) {
+            check(VoiceState.enabled(Model.Profile.LAN, option));
+            check(Arrays.equals(VoiceState.startFields(Model.Profile.LAN, "/test", "192.168.1.1", option),
+                    new Object[]{"dir", "/test", "bind", "192.168.1.1", "port", 0, "voice", true}));
+        }
+        m.select(Model.Profile.RELAY);
+        check(!m.relayVoice() && !VoiceState.enabled(m.profile, m.relayVoice()));
+        check(Arrays.equals(VoiceState.startFields(m.profile, "/test", null, m.relayVoice()),
                 new Object[]{"dir", "/test", "profile", "relay"}));
+        m.allowRelayVoice(true);
+        m.allowRelayVoice(false);
+        check(!m.relayVoice());
+        m.allowRelayVoice(true);
+        m.select(Model.Profile.LAN);
+        check(!m.relayVoice());
+        m.select(Model.Profile.RELAY);
+        check(!m.relayVoice());
+        m.allowRelayVoice(true);
+        reject(() -> VoiceState.startFields(m.profile, "/test", "127.0.0.1", true));
+        m.start(null);
+        reject(() -> m.allowRelayVoice(false));
+        check(VoiceState.enabled(m.profile, m.relayVoice()));
+        check(Arrays.equals(VoiceState.startFields(m.profile, "/test", null, m.relayVoice()),
+                new Object[]{"dir", "/test", "profile", "relay", "relay_voice", true}));
+        String local = String.format("%064x", 1), peer = String.format("%064x", 2);
+        m.readyRelay(local, "relay.invalid", "mmr1.test");
+        m.pin(peer, true);
+        m.accept();
+        m.connected(peer);
+        m.disconnected();
+        check(m.relayVoice()); // Same sharing session and invite.
+        Model next = new Model();
+        next.select(Model.Profile.RELAY);
+        next.start(null);
+        reject(() -> next.allowRelayVoice(true));
+        check(!VoiceState.enabled(next.profile, next.relayVoice()));
+    }
+
+    private static void consent() {
         VoiceState s = ready();
         check(!s.control("friend", OTHER, "unavailable", 0, false));
         check(s.ask(true) == 0);
@@ -99,6 +144,28 @@ public final class VoiceChecks {
             check(!event(s, direction, id) && s.stage == CANCELLING);
             check(event(s, "unavailable", 0) && s.afterControl() == NONE && s.stage == OFF);
         }
+    }
+
+    private static void unclaimedDial() {
+        VoiceState s = ready();
+        check(s.permission(s.ask(false), true) == CALL);
+        // The core has already ended a ring when our queued Call reaches it.
+        check(event(s, "ringing", 2) && s.afterControl() == NONE);
+        check(event(s, "ended", 2) && event(s, "ready", 0));
+        check(!s.control("other", TOKEN, "dialing", 1, false));
+        check(!s.control("friend", OTHER, "dialing", 1, false));
+        check(s.stage == READY && s.call == 0 && s.afterControl() == NONE);
+        check(event(s, "dialing", 1) && s.afterControl() == END);
+        check(s.call == 1 && s.stage == ENDING && s.timeoutMillis() == 4000);
+        check(!event(s, "active", 1) && !s.playing(TOKEN, 1) && s.afterControl() == NONE);
+        check(event(s, "ended", 1) && event(s, "ready", 0));
+        check(!event(s, "dialing", 1) && s.afterControl() == NONE);
+
+        // A later, explicitly accepted call must not be replaced or ended.
+        check(event(s, "ringing", 4) && s.permission(s.ask(true), true) == ACCEPT);
+        check(!event(s, "dialing", 3) && s.afterControl() == NONE && s.stage == ACCEPTING);
+        check(event(s, "active", 4) && !event(s, "dialing", 3));
+        check(s.playing(TOKEN, 4) && s.afterControl() == NONE);
     }
 
     private static void outgoing() {
@@ -364,8 +431,10 @@ public final class VoiceChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        sharing();
         consent();
         quickCancel();
+        unclaimedDial();
         outgoing();
         delayedFrames();
         synthetic();

@@ -14,6 +14,9 @@ sys.path[:0] = [str(LINUX / "tests"), str(LINUX)]
 from test_voice_lab import IP, PEER, SESSION, event, frame  # noqa: E402
 
 
+RELAY_READY = dict(type="ready", id="ba" * 32, relay="example.test", profile="relay", invite="mmr1.test")
+
+
 class Application:
     def __init__(self, application_id):
         self.application_id = application_id
@@ -32,6 +35,7 @@ class VoiceUiTests(unittest.TestCase):
         gtk.Application = Application
         gtk.Label.side_effect = self.label
         gtk.Button.side_effect = self.button
+        gtk.CheckButton.side_effect = self.check_button
         gtk.ComboBoxText.return_value.get_active_id.return_value = IP
         adjustment = gtk.ScrolledWindow.return_value.get_vadjustment.return_value
         adjustment.get_upper.return_value = adjustment.get_page_size.return_value = 120
@@ -55,8 +59,16 @@ class VoiceUiTests(unittest.TestCase):
         self.child = self.endpoint.return_value
         self.enterContext(patch.object(self.ui.chat.os, "access", return_value=False))
         self.enterContext(patch.object(self.ui.chat, "local_addresses", return_value=[(IP, "eth0")]))
-        self.app = self.ui.MobileChat(self.options, audio_factory=self.factory, audio_name="Synthetic audio")
+        self.app = self.ui.MobileChat(self.options, audio_factory=self.factory,
+                                      audio_name="USB headset · card 3", relay_headset=True)
         self.app.do_activate()
+
+    @staticmethod
+    def check_button():
+        widget = MagicMock()
+        widget.set_active.side_effect = lambda value: setattr(widget, "selected", value)
+        widget.get_active.side_effect = lambda: widget.selected
+        return widget
 
     def label(self, label, **kwargs):
         self.labels.append(label)
@@ -133,6 +145,23 @@ class VoiceUiTests(unittest.TestCase):
         self.audio.stop.assert_called_once_with()
         self.child.stop.assert_called_once_with()
 
+    def test_dial_after_a_queued_ring_and_cancel_ends_the_unclaimed_call(self):
+        self.connect()
+        self.buttons["Call"].clicked()
+        self.child.send.assert_called_with(dict(type="voice_call", session=SESSION))
+        # The core has already returned to ready when it receives Call.
+        # GTK sees a competing ring first and discards its outgoing intent.
+        self.receive(event("ringing", 2), event("ended", 2), event("ready", 0),
+                     event("dialing", 1), event("active", 1))
+        self.child.send.assert_called_with(dict(type="voice_end", session=SESSION, call=1))
+        self.assertEqual(self.app.voice.state, "ending")
+        self.factory.assert_not_called()
+        self.receive(event("ended", 1), event("ready", 0))
+        self.assertEqual(self.app.voice.state, "ready")
+        self.buttons["Call"].clicked()
+        self.receive(event("dialing", 3), event("active", 3))
+        self.audio.start.assert_called_once_with()
+
     def test_unmap_stops_audio_and_no_reactivation_after_focus_returns(self):
         self.active()
         self.window.get_mapped.return_value = False
@@ -185,17 +214,151 @@ class VoiceUiTests(unittest.TestCase):
         self.child.stop.assert_called_once_with()
         self.assertEqual(self.app.page, "setup")
 
-    def test_relay_never_gets_voice(self):
+    def test_relay_defaults_to_text_even_with_voice_build_and_headset(self):
+        self.gtk.CheckButton.assert_not_called()
         self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.relay_option.get_active(), False)
+        self.assertIn("Allow test calls over relay", self.labels)
+        for phrase in ("development service", "IP address", "endpoint ID", "timing", "packet sizes",
+                       "encrypted end to end", "Data charges", "Both people must opt in", "Call or Answer"):
+            self.assertIn(phrase, " ".join(self.labels))
+        self.endpoint.assert_not_called()
         self.buttons["Start via relay"].clicked()
         self.endpoint.assert_called_once_with(self.options.helper, relay=True)
-        self.receive(dict(type="ready", id="ba" * 32, relay="example.test", profile="relay", invite="mmr1.test"))
+        self.receive(RELAY_READY)
         self.receive(dict(type="incoming", peer=PEER))
         self.buttons["Accept"].clicked()
         self.receive(dict(type="connected", peer=PEER), event("ready", 0), event("ringing"))
         self.assertIsNone(self.app.voice)
         self.assertNotIn("Call", self.buttons)
         self.factory.assert_not_called()
+
+    def test_relay_answer_needs_separate_consent_and_relay_loss_clears_it(self):
+        self.app.setup_profile(MagicMock(), True)
+        self.app.relay_option.set_active(True)
+        self.endpoint.assert_not_called()
+        self.buttons["Start via relay"].clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, relay=True, relay_voice=True)
+        self.assertTrue(self.app.relay_voice)
+        self.receive(RELAY_READY, dict(type="incoming", peer=PEER))
+        self.buttons["Accept"].clicked()
+        self.receive(dict(type="connected", peer=PEER), event("ready", 0), event("ringing"))
+        self.factory.assert_not_called()
+        self.buttons["Answer"].clicked()
+        self.child.send.assert_called_with(dict(type="voice_accept", session=SESSION, call=7))
+        self.factory.assert_not_called()
+        self.receive(event("active"))
+        self.audio.start.assert_called_once_with()
+        self.receive(dict(type="error", code="relay_lost"))
+        self.audio.stop.assert_called_once_with()
+        self.child.stop.assert_called_once_with()
+        self.assertFalse(self.app.relay_voice)
+        self.assertEqual(self.app.page, "setup")
+        self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.relay_option.get_active(), False)
+
+    def test_relay_switching_or_unchecking_never_reuses_a_grant(self):
+        self.app.setup_profile(MagicMock(), True)
+        old, stale = self.app.relay_option, self.buttons["Start via relay"]
+        old.set_active(True)
+        self.app.setup_profile(MagicMock(), False)
+        self.assertIs(old.get_active(), False)
+        stale.clicked()
+        self.app.setup_profile(MagicMock(), True)
+        choice = self.app.relay_option
+        self.assertIs(choice.get_active(), False)
+        choice.set_active(True)
+        stale.clicked()
+        self.endpoint.assert_not_called()
+        choice.set_active(False)
+        self.buttons["Start via relay"].clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, relay=True)
+
+    def test_failed_relay_launch_and_stop_reset_the_checkbox(self):
+        self.app.setup_profile(MagicMock(), True)
+        choice = self.app.relay_option
+        choice.set_active(True)
+        self.endpoint.side_effect = OSError("fixture")
+        self.buttons["Start via relay"].clicked()
+        self.assertIs(choice.get_active(), False)
+        self.assertFalse(self.app.relay_voice)
+        self.endpoint.side_effect = None
+        self.buttons["Start via relay"].clicked()
+        self.endpoint.assert_called_with(self.options.helper, relay=True)
+        self.app.stop()
+        self.app.setup_profile(MagicMock(), True)
+        self.app.relay_option.set_active(True)
+        self.buttons["Start via relay"].clicked()
+        self.assertTrue(self.app.relay_voice)
+        self.app.top_action()
+        self.assertFalse(self.app.relay_voice)
+        self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.relay_option.get_active(), False)
+
+    def test_incompatible_helper_never_retries_or_falls_back_automatically(self):
+        self.app.setup_profile(MagicMock(), True)
+        self.app.relay_option.set_active(True)
+        self.buttons["Start via relay"].clicked()
+        self.receive(dict(type="error", code="invalid_start"))
+        self.endpoint.assert_called_once_with(self.options.helper, relay=True, relay_voice=True)
+        self.child.stop.assert_called_once_with()
+        self.app.notice.set_text.assert_called_with(
+            "Could not start with these relay settings. Check the helper version and try again."
+        )
+        self.assertEqual(self.app.page, "setup")
+        self.assertFalse(self.app.relay_voice)
+        self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.relay_option.get_active(), False)
+        self.factory.assert_not_called()
+
+    def test_relay_call_and_foreground_loss_use_the_local_voice_controls(self):
+        self.app.setup_profile(MagicMock(), True)
+        self.app.relay_option.set_active(True)
+        self.buttons["Start via relay"].clicked()
+        self.receive(RELAY_READY, dict(type="incoming", peer=PEER))
+        self.buttons["Accept"].clicked()
+        self.receive(dict(type="connected", peer=PEER), event("ready", 0))
+        self.buttons["Call"].clicked()
+        self.child.send.assert_called_with(dict(type="voice_call", session=SESSION))
+        self.receive(event("dialing"))
+        self.factory.assert_not_called()
+        self.receive(event("active"))
+        self.audio.start.assert_called_once_with()
+        self.window.is_active.return_value = False
+        self.app.focus_changed()
+        self.audio.stop.assert_called_once_with()
+        self.child.send.assert_called_with(dict(type="voice_end", session=SESSION, call=7))
+        self.receive(event("ended"), event("ready", 0))
+        self.assertEqual(self.app.page, "connected")
+        self.buttons["×"].clicked()
+        self.assertFalse(self.app.relay_voice)
+
+    def test_injected_audio_and_loopback_have_no_relay_call_control(self):
+        for loopback in (False, True):
+            self.options.loopback = loopback
+            app = self.ui.MobileChat(self.options, audio_factory=self.factory, relay_headset=loopback)
+            app.do_activate()
+            app.setup_profile(MagicMock(), True)
+            self.assertIsNone(app.relay_option)
+        self.gtk.CheckButton.assert_not_called()
+        self.endpoint.assert_not_called()
+
+    def test_only_desktop_headset_selection_grants_relay_capability(self):
+        headset = Mock(return_value=(self.factory, "USB headset · card 3"))
+        with patch.dict(sys.modules, {"voice_alsa": SimpleNamespace(headset=headset)}), \
+                patch("voice_lab.supported", return_value=True), patch.object(self.ui, "os"), \
+                patch.object(self.ui, "resource"), patch.object(self.ui, "MobileChat") as mobile:
+            self.ui.run(self.options, audio_factory=self.factory)
+            headset.assert_not_called()
+            self.assertIs(mobile.call_args.kwargs["relay_headset"], False)
+            self.ui.run(self.options)
+            headset.assert_called_once_with(None)
+            self.assertIs(mobile.call_args.kwargs["relay_headset"], True)
+            headset.side_effect = OSError
+            mobile.reset_mock()
+            with self.assertRaises(SystemExit):
+                self.ui.run(self.options)
+            mobile.assert_not_called()
 
     def test_default_compact_does_not_require_lab_modules(self):
         with patch.dict(sys.modules, {"voice_alsa": None, "voice_lab": None}):

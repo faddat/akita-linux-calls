@@ -109,23 +109,35 @@ private func checkKey(in dir: String, _ profile: Profile) throws {
 }
 
 private extension Peer {
-    @discardableResult func expect(_ type: String, peer: String? = nil, seconds: Int = 10) throws -> Event {
+    func nextEvent(seconds: Int = 10) throws -> Event {
         let end = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < end {
-            if let event = try poll() {
-                try check(event.type == type && (peer == nil || peer == event.peer))
-                return event
-            }
+            if let event = try poll() { return event }
             Thread.sleep(forTimeInterval: 0.03)
         }
         throw Failed()
+    }
+
+    @discardableResult func expect(_ type: String, peer: String? = nil, seconds: Int = 10) throws -> Event {
+        let event = try nextEvent(seconds: seconds)
+        try check(event.type == type && (peer == nil || peer == event.peer))
+        return event
     }
 
     func start(in work: URL, profile: Profile) throws -> (id: String, invite: String) {
         let directory = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        let command = try Command.start(profile, in: directory, host: profile == .direct ? "127.0.0.1" : nil)
+        let host = profile == .direct ? "127.0.0.1" : nil
+        #if MM_VOICE
+        let command = try Command.start(profile, in: directory, host: host, relayVoice: profile == .relay)
+        switch profile {
+        case .direct: try check(command.voice == true && command.relay_voice == nil)
+        case .relay: try check(command.voice == nil && command.relay_voice == true)
+        }
+        #else
+        let command = try Command.start(profile, in: directory, host: host)
+        #endif
         guard let path = command.dir, URL(fileURLWithPath: path).deletingLastPathComponent().path == directory.path
             else { throw Failed() }
         switch profile {
@@ -141,10 +153,13 @@ private extension Peer {
     }
 }
 
-private struct Endpoint {
+private final class Endpoint {
     let bridge: any Peer
     let id: String
     let invite: String
+    #if MM_VOICE
+    var session = ""
+    #endif
 
     init(_ bridge: any Peer, in work: URL, profile: Profile) throws {
         self.bridge = bridge
@@ -185,17 +200,177 @@ private struct Endpoint {
 
     func end(_ remote: Endpoint) throws {
         try bridge.submit(Command(type: "disconnect"))
+        #if MM_VOICE
+        for (local, other) in [(self, remote), (remote, self)] {
+            var event = try local.bridge.nextEvent()
+            // Closing chat may close the idle voice stream first.
+            if event.type == "voice" {
+                try check(event.state == "unavailable" && event.call == 0 && event.muted == false &&
+                          event.session == local.session && event.peer == other.id)
+                event = try local.bridge.nextEvent()
+            }
+            try check(event.type == "disconnected" && event.reason == "ended")
+        }
+        #else
         try check(bridge.expect("disconnected").reason == "ended")
         try check(remote.bridge.expect("disconnected").reason == "ended")
+        #endif
     }
 }
+
+#if MM_VOICE
+// Synthetic PCM only. A different triangle period in each direction prevents
+// looped-back samples from passing. Vary the phase to identify individual frames.
+private final class MediaProbe {
+    let period: Int
+    let profile: Profile
+    var pending: [Data] = []
+    var lastSequence: UInt64?
+    var sent = 0
+    var received = 0
+
+    init(period: Int, profile: Profile) {
+        self.period = period
+        self.profile = profile
+    }
+
+    func payload() -> String {
+        var bytes = Data(capacity: 640)
+        for i in 0..<320 {
+            let phase = (i + sent * 3) % period
+            let sample = (abs(phase - period / 2) - period / 4) * (48_000 / period)
+            bytes.append(UInt8(truncatingIfNeeded: sample))
+            bytes.append(UInt8(truncatingIfNeeded: sample >> 8))
+        }
+        pending.append(bytes)
+        sent += 1
+        return bytes.base64EncodedString()
+    }
+
+    private func matches(_ pcm: Data, _ original: Data) -> Bool {
+        if profile == .direct { return pcm == original }
+        // Each relay block is independently compressed. Require at least
+        // 20 dB signal-to-error ratio and detect accidental raw PCM passthrough.
+        func sample(_ data: Data, _ offset: Int) -> Int {
+            let word = UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+            return Int(Int16(bitPattern: word))
+        }
+        var energy = 0, error = 0
+        for i in stride(from: 0, to: 640, by: 2) {
+            let expected = sample(original, i)
+            let difference = sample(pcm, i) - expected
+            energy += expected * expected
+            error += difference * difference
+        }
+        return error > 0 && error * 100 <= energy
+    }
+
+    func receive(_ event: Event, session: String, call: Int) throws {
+        // A frame dropped before transmission need not consume a wire sequence.
+        // Require increasing sequence numbers AND increasing source positions.
+        guard event.type == "voice_frame", event.session == session, event.call == call,
+              let sequence = event.seq, sequence < UInt64(sent),
+              lastSequence.map({ $0 < sequence }) ?? true,
+              let encoded = event.data, encoded.utf8.count == 856,
+              let pcm = Data(base64Encoded: encoded), pcm.count == 640,
+              pcm.base64EncodedString() == encoded,
+              let position = pending.firstIndex(where: { matches(pcm, $0) }) else { throw Failed() }
+        pending.removeFirst(position + 1)
+        lastSequence = sequence
+        received += 1
+    }
+}
+
+private extension Endpoint {
+    @discardableResult
+    func control(_ state: String, from other: Endpoint, call: Int? = nil, fresh: Bool = false,
+                 trailing: MediaProbe? = nil) throws -> Int {
+        var event = try bridge.nextEvent()
+        // A datagram already in flight may precede the reliable hangup. Check
+        // it against the remaining bounded set. No media is legal after ended.
+        if let trailing, let call {
+            while event.type == "voice_frame" {
+                try trailing.receive(event, session: session, call: call)
+                event = try bridge.nextEvent()
+            }
+        }
+        guard event.type == "voice", event.peer == other.id, let token = event.session, let number = event.call,
+              event.state == state, event.muted == false else { throw Failed() }
+        if fresh {
+            try check(token != session && token.wholeMatch(of: /[0-9a-f]{16}/) != nil)
+            session = token
+        }
+        try check(token == session && (call.map { $0 == number } ?? (1...2_147_483_647).contains(number)))
+        return number
+    }
+
+    func offer(_ remote: Endpoint) throws -> Int {
+        try bridge.submit(Command(type: "voice_call", session: session))
+        let call = try control("dialing", from: remote)
+        try remote.control("ringing", from: self, call: call)
+        return call
+    }
+
+    func hangup(_ remote: Endpoint, call: Int, inbound: MediaProbe? = nil, outbound: MediaProbe? = nil) throws {
+        try bridge.submit(Command(type: "voice_end", session: session, call: call))
+        for (local, other, probe) in [(self, remote, inbound), (remote, self, outbound)] {
+            try local.control("ended", from: other, call: call, trailing: probe)
+            try local.control("ready", from: other, call: 0)
+        }
+    }
+
+    func exerciseVoice(_ remote: Endpoint, profile: Profile) throws {
+        try control("ready", from: remote, call: 0, fresh: true)
+        try remote.control("ready", from: self, call: 0, fresh: true)
+        let declined = try offer(remote)
+        try remote.hangup(self, call: declined)
+        let call = try offer(remote)
+        try check(call != declined)
+        try remote.bridge.submit(Command(type: "voice_accept", session: remote.session, call: call))
+        try remote.control("active", from: self, call: call)
+        try control("active", from: remote, call: call)
+
+        let outbound = MediaProbe(period: 64, profile: profile)
+        let inbound = MediaProbe(period: 40, profile: profile)
+        func drain(milliseconds: Int) throws {
+            let until = ContinuousClock.now + .milliseconds(milliseconds)
+            repeat {
+                if let frame = try bridge.poll() {
+                    try inbound.receive(frame, session: session, call: call)
+                }
+                if let frame = try remote.bridge.poll() {
+                    try outbound.receive(frame, session: remote.session, call: call)
+                }
+                Thread.sleep(forTimeInterval: 0.005)
+            } while ContinuousClock.now < until
+        }
+        for _ in 0..<18 {
+            try bridge.submit(Command(type: "voice_frame", session: session, call: call, data: outbound.payload()))
+            try remote.bridge.submit(Command(type: "voice_frame", session: remote.session, call: call,
+                                             data: inbound.payload()))
+            try drain(milliseconds: 20)
+        }
+        try drain(milliseconds: profile == .relay ? 800 : 160)
+        try hangup(remote, call: call, inbound: inbound, outbound: outbound)
+        let minimum = profile == .relay ? 4 : 12
+        try check(inbound.received >= minimum && outbound.received >= minimum)
+    }
+}
+#endif
 
 @main private enum Loopback {
     static func run() throws {
         guard CommandLine.arguments.count >= 2,
               let tmp = ProcessInfo.processInfo.environment["TMPDIR"] else { throw Failed() }
         let profile: Profile
-        switch Array(CommandLine.arguments.dropFirst(2)) {
+        let flags = CommandLine.arguments.dropFirst(2)
+        #if MM_VOICE
+        try check(flags.first == "--voice" && mm_voice_version() == 1)
+        let options = Array(flags.dropFirst())
+        #else
+        let options = Array(flags)
+        #endif
+        switch options {
         case []: profile = .direct
         case ["--use-public-relays"]: profile = .relay
         default: throw Failed()
@@ -214,10 +389,16 @@ private struct Endpoint {
         }
         try swift.request(java, accept: false)
         try swift.request(java, accept: true)
+        #if MM_VOICE
+        try swift.exerciseVoice(java, profile: profile)
+        #endif
         try swift.send("សួស្តី 🌿\n\te\u{301}", tag: 1, to: java)
         try java.send("តបវិញ 🥭\n\"backslash\" \\ 👋🏽", tag: 1, to: swift)
         try java.end(swift)
         try java.request(swift, accept: true)
+        #if MM_VOICE
+        try java.exerciseVoice(swift, profile: profile)
+        #endif
         let maximum = String(repeating: "🌏", count: 1024)
         try java.send(maximum, tag: 2, to: swift)
         try swift.send(maximum, tag: 2, to: java)

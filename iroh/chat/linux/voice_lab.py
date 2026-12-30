@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Optional local voice protocol. All call decisions run on the GTK thread."""
+"""Optional foreground voice protocol. All call decisions run on the GTK thread."""
 
 import base64
 from collections import deque

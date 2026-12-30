@@ -49,6 +49,11 @@ import os
 @main @MainActor enum VoiceTests {
     static func main() async throws {
         try profiles()
+        relayConsent()
+        relayEvents(optIn: false)
+        relayEvents(optIn: true)
+        staleControls()
+        unclaimedDialing()
         permission()
         lifecycle()
         frames()
@@ -72,11 +77,20 @@ import os
         let relay = try Command.start(.relay, in: base)
         let encoded = try JSONEncoder().encode(direct)
         let object = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
-        precondition(object["voice"] as? Bool == true && object.count == 5)
+        precondition(Set(object.keys) == ["type", "dir", "bind", "port", "voice"])
+        precondition(object["voice"] as? Bool == true && direct.bind == "127.0.0.1" && direct.port == 0)
         precondition(direct.dir?.hasSuffix("/ManjaroMobileChatVoice") == true)
+        precondition((try? Command.start(.direct, in: base, host: "127.0.0.1", relayVoice: true)) == nil)
+        precondition((try? Command.start(.relay, in: base, host: "127.0.0.1", relayVoice: true)) == nil)
         precondition(relay.profile == "relay" && relay.voice == nil)
         precondition(relay.dir?.hasSuffix("/ManjaroMobileChatVoiceRelay") == true)
         precondition(tryKeys(relay) == ["type", "profile", "dir"])
+        let off = try Command.start(.relay, in: base, relayVoice: false)
+        precondition(tryKeys(off) == tryKeys(relay) && off.dir == relay.dir)
+        let on = try Command.start(.relay, in: base, relayVoice: true)
+        precondition(tryKeys(on) == ["type", "profile", "dir", "relay_voice"])
+        precondition(on.type == "start" && on.profile == "relay" && on.dir == relay.dir)
+        precondition(on.relay_voice == true && on.voice == nil)
         let audio = FakeVoiceDevice()
         let model = Controller(audio: audio)
         model.voice.connected(to: "offline")
@@ -87,6 +101,207 @@ import os
     private static func tryKeys(_ command: Command) -> Set<String> {
         let value = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(command)) as! [String: Any]
         return Set(value.keys)
+    }
+
+    private static func relayConsent() {
+        let audio = FakeVoiceDevice()
+        let model = Controller(audio: audio)
+        model.state.setRelayVoice(true)
+        precondition(model.state.voiceEnabled && !model.state.relayVoice)
+        model.select(.relay)
+        precondition(!model.state.voiceEnabled && !model.state.relayVoice)
+        model.state.setRelayVoice(true)
+        precondition(model.state.voiceEnabled && model.state.relayVoice)
+        model.state.setRelayVoice(false)
+        precondition(!model.state.voiceEnabled && !model.state.relayVoice)
+        model.state.setRelayVoice(true)
+        // Switch the session directly so this test never enumerates host interfaces.
+        model.state.profile = .direct
+        precondition(model.state.voiceEnabled && !model.state.relayVoice)
+        model.select(.relay)
+        precondition(!model.state.voiceEnabled)
+        model.state.setRelayVoice(true)
+        model.stop()
+        precondition(!model.state.relayVoice && audio.requests == 0 && audio.opens == 0)
+    }
+
+    private static func relayEvents(optIn: Bool) {
+        let f = Fixture()
+        let model = Controller(audio: f.audio)
+        // Route events through the controller with an in-memory command sink.
+        // No start(), interface lookup, system permission request or C submission.
+        model.voice = f.voice
+        f.voice.reset()
+        model.select(.relay)
+        if optIn { model.state.setRelayVoice(true) }
+        model.state.phase = .starting
+        model.state.setRelayVoice(!optIn)
+        precondition(model.state.voiceEnabled == optIn)
+        let ready = Event(type: "ready", id: String(repeating: "b", count: 64), profile: "relay",
+                          relay: "node.example.invalid", invite: "mmr1.fixture")
+        precondition(model.consume(ready) == nil && model.state.phase == .listening)
+        precondition(model.consume(f.event("ready")) == nil && f.voice.phase == .unavailable)
+
+        @MainActor func acceptPeer() {
+            precondition(model.consume(Event(type: "incoming", peer: f.peer)) == nil)
+            precondition(model.state.answer(true, expected: f.peer)?.type == "accept")
+            precondition(model.consume(Event(type: "connected", peer: f.peer)) == nil)
+            precondition(model.state.phase == .connected)
+            precondition(f.voice.phase == (optIn ? .waiting : .unavailable))
+            model.state.setRelayVoice(!optIn)
+            precondition(model.state.relayVoice == optIn && f.audio.requests == 0)
+        }
+
+        @MainActor func exchangeText() {
+            model.state.draft = "hello"
+            guard let sent = model.state.send(), let tag = sent.tag else { preconditionFailure() }
+            precondition(sent.text == "hello" && tryKeys(sent) == ["type", "text", "tag"])
+            precondition(model.consume(Event(type: "delivered", tag: tag)) == nil)
+            precondition(model.state.messages.last?.delivery == .delivered)
+            precondition(model.consume(Event(type: "message", peer: f.peer, tag: 1, text: "reply")) == nil)
+            precondition(model.state.phase == .connected && model.state.messages.last?.text == "reply")
+        }
+
+        // Legacy peers can still chat. A disconnect ends the call capability
+        // for this peer while the original share continues listening.
+        acceptPeer()
+        precondition(model.consume(f.event("unavailable")) == nil)
+        f.voice.call()
+        precondition(f.voice.phase == .unavailable && f.audio.requests == 0)
+        exchangeText()
+        let ended = Event(type: "disconnected", reason: "ended")
+        precondition(model.consume(ended) == nil && model.state.phase == .listening)
+        precondition(model.state.relayVoice == optIn && model.state.messages.isEmpty)
+        acceptPeer()
+        precondition(model.consume(f.event("ready")) == nil)
+        precondition(f.voice.phase == (optIn ? .ready : .unavailable))
+        f.audio.permitted = false
+        f.voice.call()
+        precondition(f.audio.requests == (optIn ? 1 : 0) && f.commands.isEmpty)
+        if optIn { precondition(f.voice.phase == .ready && f.voice.notice != nil) }
+        precondition(model.consume(f.event("ringing", 2)) == nil)
+        f.voice.answer()
+        if optIn {
+            f.expect("voice_end", 2)
+            precondition(f.voice.notice != nil && f.audio.requests == 2)
+        } else {
+            precondition(f.voice.phase == .unavailable && f.audio.requests == 0)
+        }
+        precondition(f.audio.opens == 0 && f.commands.isEmpty)
+        exchangeText()
+        if optIn {
+            precondition(model.consume(f.event("ended", 2)) == nil)
+            precondition(model.consume(f.event("ready")) == nil)
+            f.audio.permitted = true
+            f.voice.call()
+            f.expect("voice_call")
+            precondition(model.consume(f.event("dialing", 3)) == nil && f.audio.opens == 0)
+            precondition(model.consume(f.event("active", 3)) == nil && f.audio.active)
+        }
+        precondition(model.consume(ended) == nil && f.voice.phase == .unavailable)
+        precondition(!f.audio.active && f.audio.opens == f.audio.closes)
+    }
+
+    private static func staleControls() {
+        let f = Fixture()
+        f.receive("ready")
+        let originalReady = f.voice.controls
+        f.receive("ringing", 2)
+        // Capture the same snapshot as the rendered buttons, before a tap arrives.
+        let ring = f.voice.controls
+        let answer = { f.voice.perform(.answer, for: ring) }
+        let decline = { f.voice.perform(.end, for: ring) }
+        f.receive("ended", 2)
+        f.receive("ready")
+        f.voice.perform(.call, for: originalReady)
+        precondition(f.voice.phase == .ready && f.audio.requests == 0 && f.commands.isEmpty)
+        f.receive("ringing", 4)
+        answer()
+        decline()
+        precondition(f.voice.phase == .ringing && f.commands.isEmpty)
+        precondition(f.audio.requests == 0 && f.audio.opens == 0)
+
+        f.voice.perform(.answer, for: f.voice.controls)
+        f.expect("voice_accept", 4)
+        precondition(f.audio.requests == 1 && !f.audio.active)
+        f.receive("active", 4)
+        let previousCall = f.voice.controls
+        f.receive("ended", 4)
+        f.dial(1)
+        f.voice.perform(.toggleMute, for: previousCall)
+        f.voice.perform(.end, for: previousCall)
+        precondition(f.voice.phase == .active && f.audio.active && f.commands.isEmpty)
+
+        // Replaying Mute must never unmute, even after the acknowledgement.
+        let unmuted = f.voice.controls
+        f.voice.perform(.toggleMute, for: unmuted)
+        f.expect("voice_mute", 1, muted: true)
+        f.receive("active", 1, muted: true)
+        f.voice.perform(.toggleMute, for: unmuted)
+        precondition(f.voice.muted && !f.voice.mutePending && f.commands.isEmpty)
+        f.voice.perform(.toggleMute, for: f.voice.controls)
+        f.expect("voice_mute", 1, muted: false)
+        f.receive("active", 1)
+        f.voice.perform(.toggleMute, for: unmuted)
+        precondition(!f.voice.muted && !f.voice.mutePending && f.commands.isEmpty)
+        f.voice.perform(.end, for: f.voice.controls)
+        f.expect("voice_end", 1)
+        precondition(!f.audio.active)
+        f.receive("ended", 1)
+
+        // Reconnect with identical synthetic peer, session and call identifiers.
+        f.voice.connected(to: f.peer)
+        f.receive("ready")
+        f.receive("ringing", 2)
+        answer()
+        decline()
+        precondition(f.voice.phase == .ringing && f.audio.requests == 2 && f.commands.isEmpty)
+        f.voice.reset()
+    }
+
+    private static func unclaimedDialing() {
+        let f = Fixture()
+        let model = Controller(audio: f.audio)
+        model.voice = f.voice
+        model.state.peer = f.peer
+        model.state.phase = .connected
+
+        // The worker polls an entire batch before the UI handles its controls.
+        @MainActor func batch(_ events: Event...) {
+            let controls = events.filter { !f.wire.poll($0) }
+            for event in controls { precondition(model.consume(event) == nil) }
+        }
+
+        batch(f.event("ready"))
+        f.voice.perform(.call, for: f.voice.controls)
+        f.expect("voice_call")
+        precondition(f.voice.phase == .requesting && f.audio.requests == 1)
+        batch(f.event("ringing", 2), f.event("ended", 2), f.event("ready"), f.event("dialing", 1))
+        f.expect("voice_end", 1)
+        precondition(f.voice.phase == .ending && f.audio.opens == 0 && f.wire.current == nil)
+        batch(f.event("active", 1))
+        precondition(f.voice.phase == .ending && f.audio.opens == 0 && f.commands.isEmpty)
+        batch(f.event("ended", 1), f.event("ready"))
+        precondition(f.voice.phase == .ready && f.audio.requests == 1 && f.audio.opens == 0)
+
+        var otherPeer = f.event("dialing", 3)
+        otherPeer.peer = String(repeating: "b", count: 64)
+        var otherSession = f.event("dialing", 3)
+        otherSession.session = "1111111111111111"
+        batch(otherPeer, otherSession)
+        precondition(f.voice.phase == .ready && f.commands.isEmpty)
+
+        // A fresh tap is still allowed to place the next call on this chat.
+        f.voice.perform(.call, for: f.voice.controls)
+        f.expect("voice_call")
+        batch(f.event("dialing", 3), f.event("active", 3))
+        precondition(f.voice.phase == .active && f.audio.active && f.audio.opens == 1)
+        batch(f.event("dialing", 1))
+        precondition(f.voice.phase == .active && f.audio.active && f.commands.isEmpty)
+        f.voice.perform(.end, for: f.voice.controls)
+        f.expect("voice_end", 3)
+        batch(f.event("ended", 3), f.event("ready"))
+        precondition(f.voice.phase == .ready && !f.audio.active && f.audio.closes == 1)
     }
 
     private static func permission() {

@@ -54,7 +54,11 @@ python3 -IB iroh/chat/tests/voice.py "$HOME/mm-voice/mac/mm-chat" \
 
 The version probe prints `1` without starting an endpoint. The [voice
 check](../VOICE.md#test-without-live-audio) uses temporary identities on
-loopback. The voice link check also resolves `mm_voice_version`.
+loopback. The voice link check also resolves `mm_voice_version`. Build
+all parts from the same revision. The ABI version does not distinguish
+early LAN-only builds from clients with the separate relay opt-in. The
+[relay check](../VOICE.md#test-across-networks) needs Internet access
+and explicit consent on each device.
 
 ## Integration checks
 

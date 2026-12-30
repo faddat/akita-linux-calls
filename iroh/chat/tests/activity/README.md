@@ -95,7 +95,13 @@ python3 -IB iroh/chat/tests/activity/run.py --voice \
   --jdk "$JAVA_HOME" --sdk "$ANDROID_HOME" --repeat 2
 ```
 
-Each repetition runs two fresh processes. The simulated Android permission
+First, an isolated Android activity checks the relay call opt-in with
+the transport replaced by a mock. It checks the exact start request,
+consent reset on stop or mode change, the separate microphone prompt
+and a stale Answer button pressed after a different call rings.
+This test must never load the JNI bridge or start audio.
+
+Each local repetition then runs two fresh processes. The simulated Android permission
 dialog first denies access followed by a grant in settings, then in the
 other run grants access at the prompt. Both paths check that a quick
 cancellation preserves the draft, that a declined call stays silent and

@@ -17,12 +17,16 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
+#[cfg(feature = "voice")]
+use crate::voice::Codec;
 use crate::{
     Result,
     config::{self, Command, Invite, RelayOnly, Route, Start},
     link::{self, Item, Link},
     relay,
 };
+#[cfg(not(feature = "voice"))]
+use std::convert::Infallible as Codec;
 
 pub(crate) struct Commands {
     pub(crate) chat: Receiver<Result<Command>>,
@@ -105,20 +109,18 @@ async fn chat(
     input: &mut Commands,
     events: &Output,
     inbound: bool,
-    voice: bool,
+    voice: Option<Codec>,
 ) -> Result<()> {
     let peer = link.conn.remote_id().to_string();
     emit(events, json!({"type":"connected","peer":peer}))?;
     #[cfg(feature = "voice")]
-    let _calls = if voice {
-        Some(
+    let _calls = voice
+        .map(|codec| {
             input
                 .calls
-                .start(link.conn.clone(), inbound, events.clone())?,
-        )
-    } else {
-        None
-    };
+                .start(link.conn.clone(), inbound, events.clone(), codec)
+        })
+        .transpose()?;
     #[cfg(not(feature = "voice"))]
     let _ = (inbound, voice);
     let mut waiting = VecDeque::new();
@@ -177,7 +179,7 @@ async fn session(
     inbound: bool,
     input: &mut Commands,
     events: &Output,
-    voice: bool,
+    voice: Option<Codec>,
 ) -> &'static str {
     let (reason, signal) = match consent(ep, &mut link, inbound, input, events).await {
         Err(code) => {
@@ -223,7 +225,7 @@ async fn listen(
     local: Invite,
     mut input: Commands,
     events: &Output,
-    voice: bool,
+    voice: Option<Codec>,
 ) -> Result<()> {
     let mut ready = json!({"type":"ready","id":local.id.to_string(),"invite":local.encode()});
     match &local.route {
@@ -294,33 +296,37 @@ pub async fn run(
     events: &Output,
     stop: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<()> {
+    let Command::Start(start) = config else {
+        return Err("invalid_start");
+    };
     #[cfg(feature = "voice")]
-    let voice = matches!(&config, Command::Start(Start::Local { voice: true, .. }));
+    let voice = start.codec();
     #[cfg(not(feature = "voice"))]
-    let voice = false;
-    let (dir, local) = match config {
-        Command::Start(Start::Local {
+    let voice: Option<Codec> = None;
+    let (dir, local) = match start {
+        Start::Local {
             dir, bind, port, ..
-        }) if config::allowed(bind) => (dir, Some(SocketAddrV4::new(bind, port))),
-        Command::Start(Start::Relay {
+        } if config::allowed(bind) => (dir, Some(SocketAddrV4::new(bind, port))),
+        Start::Relay {
             dir,
             profile: RelayOnly::Relay,
-        }) => (dir, None),
+            ..
+        } => (dir, None),
         _ => return Err("invalid_start"),
     };
     let identity = config::identity(&dir, local.is_none())?;
     let mut token = [0u8; 16];
     getrandom::fill(&mut token).map_err(|_| "identity_failed")?;
     let quic = QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams((if voice { 2u32 } else { 1u32 }).into())
+        .max_concurrent_bidi_streams((if voice.is_some() { 2u32 } else { 1u32 }).into())
         .max_concurrent_uni_streams(0u32.into())
         .stream_receive_window(64_000u32.into())
         .max_idle_timeout(Some(VarInt::from_u32(25_000).into()))
         .keep_alive_interval(Duration::from_secs(6));
     #[cfg(feature = "voice")]
-    let quic = if voice {
-        quic.datagram_send_buffer_size(3 * crate::voice::PACKET)
-            .datagram_receive_buffer_size(Some(8 * crate::voice::PACKET))
+    let quic = if let Some(codec) = voice {
+        quic.datagram_send_buffer_size(3 * codec.packet_size())
+            .datagram_receive_buffer_size(Some(8 * codec.packet_size()))
     } else {
         quic
     };
@@ -395,7 +401,7 @@ pub async fn run(
                 };
                 tokio::select! {
                     _ = relay::lost(&ep, url) => Err("relay_lost"),
-                    result = listen(&ep, invite, input, events, false) => result,
+                    result = listen(&ep, invite, input, events, voice) => result,
                 }
             };
             tokio::select! {

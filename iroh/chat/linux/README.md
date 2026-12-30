@@ -69,10 +69,11 @@ RFC 1918 and eligible IPv4 link-local addresses.
 ## Optional foreground voice lab
 
 The desktop launcher and standard Compact images remain text-only. For the
-[local voice experiment](../VOICE.md), install `voice_lab.py` and `voice_alsa.py`
+[voice experiment](../VOICE.md), install `voice_lab.py` and `voice_alsa.py`
 beside `app.py`. Use a separate trusted Linux build of `mm-chat` with
 `--features voice`. The launcher checks for version 1 before opening the
-lab. Both people need compatible clients. Internet relay stays text-only.
+lab. Both people need compatible clients. Use a matching current helper
+for relay tests. Older builds may reject the start request.
 
 Use Linux with USB host support, a duplex USB headset, Python `ctypes`,
 `libasound.so.2` and the ALSA plug configuration. Connect your headset
@@ -90,8 +91,11 @@ between the headset format and 16 kHz mono PCM. A busy device, denied
 permission or replacement headset can prevent a call. The app never
 switches to the system microphone or speakers.
 
-1. Start a **Local network** chat, check both full IDs and accept the chat.
-   Wait for **Call**. No audio stream opens during pairing.
+1. Start a **Local network** chat or a [relay test](../VOICE.md#test-across-networks).
+   For the test, enable **Allow test calls over relay** on both devices
+   before starting **Internet relay**. It resets when you stop sharing.
+   Check both full IDs and accept the chat. Wait for **Call**. No audio
+   stream opens during pairing. The silent preview remains local.
 2. Choose **Call** on one side. The other person can **Answer** or
    **Decline** within 25 seconds. Call and Answer authorize microphone
    capture and playback once the core confirms both sides agreed.
@@ -135,14 +139,21 @@ stdout. Unexpected input ends the test call. Use these fixtures only with
 synthetic peers. The [silent QEMU pair](../../../native/compact/#silent-call-preview)
 uses the frame generator in an isolated network. Hardware images omit it.
 
-Two more checks run as an ordinary user in an isolated Linux guest.
-The first needs GTK 3, PyGObject, `xvfb-run`, `xauth`, `xdotool` and
-`dbus-run-session`. The second needs libasound with the file and null plugins.
+Three more checks run as an ordinary user in an isolated Linux guest.
+The GTK checks need GTK 3, PyGObject, `xvfb-run`, `xauth`, `xdotool` and
+`dbus-run-session`. The audio check needs libasound with the file and null plugins.
 
 ```sh
+xvfb-run -a -s '-screen 0 360x720x24 -nolisten tcp' dbus-run-session -- \
+  python3 -IB iroh/chat/linux/tests/relay_setup.py
 python3 -IB iroh/chat/linux/tests/windows.py /absolute/path/to/voice/mm-chat
 python3 -IB iroh/chat/linux/tests/alsa_null.py
 ```
+
+The relay setup check runs the text, silent and headset interfaces on
+private displays with mocked transport and audio. It checks that the
+notice and controls fit or scroll into view, and that switching profiles,
+stopping or failing to start clears the call choice. It never contacts a relay.
 
 The window test runs two apps on private displays, accepts calls in both
 directions and tests mute, text delivery and loss of focus. The ALSA test

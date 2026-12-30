@@ -59,7 +59,7 @@ class PipeTests(unittest.TestCase):
             run.side_effect = subprocess.TimeoutExpired("helper", 3)
             self.assertFalse(lab.supported("/test/helper"))
 
-    def test_only_explicit_local_start_adds_voice(self):
+    def test_local_start_preserves_voice_and_rejects_relay_with_local_flag(self):
         with patch.object(chat, "identity_dir", return_value="/test/dir"), \
                 patch.object(chat.subprocess, "Popen") as spawn, patch.object(chat.threading, "Thread"):
             with self.assertRaises(ValueError):
@@ -78,6 +78,23 @@ class PipeTests(unittest.TestCase):
             endpoint.failed.set()
             self.assertEqual(list(endpoint.events()), [{"type": "stopped"}])
             endpoint.stop()
+
+    def test_relay_start_omits_both_voice_fields_without_separate_opt_in(self):
+        with patch.object(chat, "identity_dir", return_value="/test/private") as directory, \
+                patch.object(chat.subprocess, "Popen") as spawn, patch.object(chat.threading, "Thread"):
+            for options in (dict(address=IP, relay_voice=True), dict(relay_voice=True),
+                            dict(relay=True, address=IP, relay_voice=True),
+                            dict(relay=True, voice=True, relay_voice=True),
+                            dict(relay=True, relay_voice=1), dict(relay=True, relay_voice="true")):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    chat.Endpoint("/helper", **options)
+            directory.assert_not_called()
+            spawn.assert_not_called()
+            plain = chat.Endpoint("/helper", relay=True)
+            directory.assert_called_once_with(relay=True)
+            self.assertFalse(plain.voice_enabled)
+            self.assertEqual(plain.outbox.get_nowait(), dict(type="start", dir="/test/private", profile="relay"))
+            plain.stop()
 
     def test_bounded_audio_prioritizes_control_and_drops_late_pcm(self):
         box = lab.Mailbox(1)

@@ -14,6 +14,19 @@ The default is one run. Set `--jdk /path/to/JDK/Contents/Home` to override the J
 python3 -I -B iroh/chat/build/build.py "$HOME/mm-chat-apple" --target mac
 ```
 
+## Synthetic voice on loopback
+
+Use a separate [voice build](../../build/README.md#optional-voice-builds) and add `--voice` to the test. Both processes use the same archive. The runner enables `MM_VOICE` for Swift, its imported C header and the JNI bridge. The bridges require `mm_voice_version() == 1`. Without `--voice`, the test stays text-only even with a voice archive.
+
+```sh
+python3 -IB iroh/chat/build/build.py "$HOME/mm-voice-apple" --target mac --voice
+python3 -IB iroh/chat/tests/bridge/run.py "$HOME/mm-voice-apple/mac/libmm_chat.a" --voice
+```
+
+This uses the LAN profile on IPv4 loopback. Neither process opens a microphone or speaker. Each chat connection gets fresh session handles. The fixture declines one call, answers a new call and waits for both sides to report `active`. Each direction then sends 18 distinct synthetic frames of 320 signed samples at 16 kHz. Both sides must return to `ready` after hangup and deliver the existing chat messages and receipts. Reconnecting reverses the caller and recipient.
+
+The fixture checks session and call IDs, increasing sequence numbers, frame order and a different test signal in each direction. On loopback it requires at least 12 frames each way with exact PCM. It permits datagram loss and rejects duplicate or misdirected samples.
+
 ## Optional public relay test
 
 Only run the following command if you agree to contact n0 public relays. The relay service can observe your IP address, temporary endpoint IDs and traffic metadata. Your system resolver may see relay hostname lookups. Both test peers run on this Mac and exchange synthetic messages. No existing account or identity is used.
@@ -23,6 +36,14 @@ python3 -I -B iroh/chat/tests/bridge/run.py "$HOME/mm-chat-apple/mac/libmm_chat.
 ```
 
 Use a relay-capable archive. The exact flag selects the same relay profile as [the command-line test](../relay.py). The fixture checks that each peer created a separate private relay key, advertised no direct address and supplied an invite matching its ID and configured n0 relay. Self-invites and direct invites must be rejected. A run times out after 120 seconds. There is no fallback to another profile.
+
+To send synthetic call traffic through n0, explicitly opt in to **both** options with a relay voice archive. The same metadata disclosure applies to call timing and traffic volume.
+
+```sh
+python3 -IB iroh/chat/tests/bridge/run.py "$HOME/mm-voice-apple/mac/libmm_chat.a" --voice --use-public-relays
+```
+
+This profile requests `relay_voice` and omits the LAN `voice` flag. Each relay frame goes through independent IMA ADPCM compression. The fixture requires at least four frames each way. Each decoded frame must differ from the original test pattern and have a signal-to-error ratio of at least 20 dB. This checks the data path without measuring real call quality.
 
 ## What runs
 

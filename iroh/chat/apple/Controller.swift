@@ -13,7 +13,8 @@ final class Controller: ObservableObject {
     private let audio: any VoiceDevice
     private let voiceWire = VoiceWire()
     lazy var voice = VoiceCall(audio: audio, wire: voiceWire, submit: { [weak self] command in
-        self?.submit(command)
+        guard let self, self.state.voiceEnabled, self.state.phase == .connected else { return }
+        self.submit(command)
     }, fault: { [weak self] in
         self?.stop("Call control failed. Start sharing again.")
     })
@@ -60,12 +61,29 @@ final class Controller: ObservableObject {
         state.phase = .starting
         generation += 1
         let current = generation
+        #if MM_VOICE
+        // Freeze the wire policy on the same actor and at the same time as Start.
+        let relayVoice = state.relayVoice
+        let wire = state.voiceEnabled ? voiceWire : nil
+        #endif
         worker.async {
             do {
                 let base = try FileManager.default.url(for: .applicationSupportDirectory,
                               in: .userDomainMask, appropriateFor: nil, create: true)
+                #if MM_VOICE
+                let command = try Command.start(profile, in: base, host: host, relayVoice: relayVoice)
+                #else
                 let command = try Command.start(profile, in: base, host: host)
+                #endif
                 guard Bridge.submit(command) else {
+                    #if MM_VOICE
+                    if relayVoice {
+                        Task { @MainActor in
+                            self.fail(current, "Relay calls couldn’t start. Rebuild Voice Lab and its chat library from the same revision, or leave test calls off.")
+                        }
+                        return
+                    }
+                    #endif
                     throw LocalError.unavailable
                 }
             } catch {
@@ -74,9 +92,6 @@ final class Controller: ObservableObject {
         }
         let timer = DispatchSource.makeTimerSource(queue: worker)
         self.timer = timer
-        #if MM_VOICE
-        let wire = voiceWire
-        #endif
         timer.schedule(deadline: .now(), repeating: .milliseconds(100))
         // DispatchSource fires on worker. Explicit Sendable keeps this closure
         // from inheriting the controller's main-actor isolation in Swift 6.
@@ -85,12 +100,16 @@ final class Controller: ObservableObject {
             for _ in 0..<64 {
                 guard let event = Bridge.poll() else { break }
                 #if MM_VOICE
-                if wire.poll(event) { continue }
+                if let wire {
+                    if wire.poll(event) { continue }
+                } else if event.type == "voice" || event.type == "voice_frame" {
+                    continue
+                }
                 #endif
                 batch.append(event)
             }
             #if MM_VOICE
-            if let stream = wire.current, !stream.transmit(Bridge.submit) {
+            if let stream = wire?.current, !stream.transmit(Bridge.submit) {
                 stream.close()
                 Task { @MainActor [weak self] in self?.fail(current, "Call transport failed. Start sharing again.") }
                 return
@@ -100,31 +119,36 @@ final class Controller: ObservableObject {
             DispatchQueue.main.async { [weak self, batch] in
                 guard let self, self.generation == current else { return }
                 for event in batch {
-                    #if MM_VOICE
-                    if event.type == "voice" {
-                        if self.state.phase == .connected && self.state.profile == .direct {
-                            self.voice.receive(event)
-                            self.updateVoicePolling()
-                        }
-                        continue
-                    }
-                    #endif
-                    if let problem = self.state.consume(event) {
+                    if let problem = self.consume(event) {
                         self.stop(problem)
                         break
                     }
-                    #if MM_VOICE
-                    if event.type == "connected", self.state.phase == .connected, self.state.profile == .direct {
-                        self.voice.connected(to: self.state.peer)
-                    } else if event.type == "disconnected" {
-                        self.voice.reset()
-                        self.updateVoicePolling()
-                    }
-                    #endif
                 }
             }
         }
         timer.resume()
+    }
+
+    func consume(_ event: Event) -> String? {
+        #if MM_VOICE
+        if event.type == "voice" {
+            if state.phase == .connected && state.voiceEnabled {
+                voice.receive(event)
+                updateVoicePolling()
+            }
+            return nil
+        }
+        #endif
+        if let problem = state.consume(event) { return problem }
+        #if MM_VOICE
+        if event.type == "connected", state.phase == .connected, state.voiceEnabled {
+            voice.connected(to: state.peer)
+        } else if event.type == "disconnected" {
+            voice.reset()
+            updateVoicePolling()
+        }
+        #endif
+        return nil
     }
 
     private func fail(_ current: Int, _ message: String) {
@@ -163,6 +187,7 @@ final class Controller: ObservableObject {
     func stop(_ message: String? = nil) {
         #if MM_VOICE
         voice.reset()
+        if state.phase == .offline && state.relayVoice { state.setRelayVoice(false) }
         #endif
         guard state.phase != .offline, state.phase != .stopping else { return }
         timer?.cancel()

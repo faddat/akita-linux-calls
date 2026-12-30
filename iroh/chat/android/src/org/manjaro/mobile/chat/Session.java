@@ -40,14 +40,16 @@ final class Session {
     }
 
     private final Listener listener;
+    final boolean relayVoice;
     private volatile boolean closed;
     private final Runnable poll = this::drain;
     private final FrameSlot pendingFrame = new FrameSlot();
     private final AtomicBoolean failing = new AtomicBoolean();
     private boolean quickPoll; // set and read on main
 
-    Session(Listener listener) {
+    Session(Listener listener, boolean relayVoice) {
         this.listener = listener;
+        this.relayVoice = VoiceFeature.ENABLED && relayVoice;
     }
 
     interface Addresses { void update(Map<String, String> addresses); }
@@ -95,6 +97,10 @@ final class Session {
         }
     }
 
+    byte[] startRequest(Model.Profile profile, String path, String bind) {
+        return json("start", VoiceFeature.startFields(profile, path, bind, relayVoice));
+    }
+
     void start(Context context, Model.Profile profile, String bind) {
         Context app = context.getApplicationContext();
         IO.post(() -> {
@@ -106,7 +112,7 @@ final class Session {
             }
             try {
                 File dir = privateRoot(app, profile.directory);
-                byte[] request = json("start", VoiceFeature.startFields(profile, dir.getAbsolutePath(), bind));
+                byte[] request = startRequest(profile, dir.getAbsolutePath(), bind);
                 if (closed) return;
                 owner = this;
                 if (Bridge.start(request) != 0) { fail("invalid_start"); return; }

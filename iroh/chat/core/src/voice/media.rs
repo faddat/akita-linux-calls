@@ -8,15 +8,31 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Deserializer, de::Error};
 use tokio::time::Instant;
 
+use super::{Codec, adpcm};
 use crate::Result;
 
 const PCM: usize = 640;
 const HEADER: usize = 12;
-const MAGIC: &[u8; 4] = b"MMV1";
 pub(super) const PERIOD: Duration = Duration::from_millis(20);
 const MAX_AGE: Duration = Duration::from_millis(120);
 const CAPACITY: usize = 6;
-pub(crate) const PACKET: usize = HEADER + PCM;
+
+impl Codec {
+    pub(crate) const fn packet_size(self) -> usize {
+        HEADER
+            + match self {
+                Self::Pcm => PCM,
+                Self::Adpcm => adpcm::SIZE,
+            }
+    }
+
+    fn magic(self) -> &'static [u8; 4] {
+        match self {
+            Self::Pcm => b"MMV1",
+            Self::Adpcm => b"MMV2",
+        }
+    }
+}
 
 pub(super) type Samples = Box<[u8; PCM]>;
 
@@ -76,15 +92,29 @@ pub(super) fn decode<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Sam
     Err(D::Error::custom("invalid audio"))
 }
 
-#[derive(Default)]
 pub(super) struct Media {
+    codec: Codec,
     seq: u32,
     next_send: Option<Instant>,
     played: Option<u32>,
-    queue: BTreeMap<u32, (Instant, Samples)>,
+    queue: BTreeMap<u32, (Instant, Box<[u8]>)>,
 }
 
 impl Media {
+    pub(super) fn new(codec: Codec) -> Self {
+        Self {
+            codec,
+            seq: 0,
+            next_send: None,
+            played: None,
+            queue: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        *self = Self::new(self.codec);
+    }
+
     pub(super) fn encode(
         &mut self,
         call: u32,
@@ -100,26 +130,36 @@ impl Media {
             return Ok(None);
         }
         self.next_send = Some(slot + PERIOD);
-        let mut out = Vec::with_capacity(PACKET);
-        out.extend_from_slice(MAGIC);
+        let mut out = Vec::with_capacity(self.codec.packet_size());
+        out.extend_from_slice(self.codec.magic());
         out.extend_from_slice(&call.to_be_bytes());
         out.extend_from_slice(&self.seq.to_be_bytes());
-        out.extend_from_slice(samples);
+        match self.codec {
+            Codec::Pcm => out.extend_from_slice(samples),
+            Codec::Adpcm => out.extend_from_slice(&adpcm::encode(samples)),
+        }
         self.seq = self.seq.checked_add(1).ok_or("duration")?;
         Ok(Some(out))
     }
 
     pub(super) fn receive(&mut self, call: u32, input: &[u8], now: Instant) {
-        if input.len() != PACKET || &input[..4] != MAGIC || input[4..8] != call.to_be_bytes() {
+        if input.len() != self.codec.packet_size()
+            || &input[..4] != self.codec.magic()
+            || input[4..8] != call.to_be_bytes()
+        {
             return;
         }
         let seq = u32::from_be_bytes([input[8], input[9], input[10], input[11]]);
         if self.played.is_some_and(|value| seq <= value) || self.queue.contains_key(&seq) {
             return;
         }
-        let mut samples = Box::new([0; PCM]);
-        samples.copy_from_slice(&input[HEADER..]);
-        self.queue.insert(seq, (now, samples));
+        // Reject malformed blocks before they can displace valid ones. Decode
+        // only on playout, never at the rate a peer can send datagrams.
+        let payload = &input[HEADER..];
+        if self.codec == Codec::Adpcm && !adpcm::valid(payload) {
+            return;
+        }
+        self.queue.insert(seq, (now, payload.into()));
         if self.queue.len() > CAPACITY {
             self.played = self.queue.pop_first().map(|entry| entry.0);
         }
@@ -134,8 +174,12 @@ impl Media {
                 return None;
             }
             self.played = Some(seq);
-            let (_, (received, samples)) = self.queue.pop_first()?;
+            let (_, (received, payload)) = self.queue.pop_first()?;
             if age < MAX_AGE {
+                let samples = match self.codec {
+                    Codec::Pcm => payload.try_into().ok()?,
+                    Codec::Adpcm => adpcm::decode(&payload)?,
+                };
                 return Some((seq, samples, received + MAX_AGE));
             }
         }
@@ -147,8 +191,8 @@ impl Media {
 mod tests {
     use super::*;
 
-    fn packets(n: u32) -> Vec<Vec<u8>> {
-        let mut sender = Media::default();
+    fn packets(codec: Codec, n: u32) -> Vec<Vec<u8>> {
+        let mut sender = Media::new(codec);
         let start = Instant::now();
         (0..n)
             .map(|i| {
@@ -162,45 +206,83 @@ mod tests {
     }
 
     #[test]
-    fn reorder_ignore_duplicates_and_foreign_calls() {
+    fn separate_wire_formats_and_independent_relay_blocks() {
         let now = Instant::now();
-        let p = packets(4);
-        let mut m = Media::default();
-        m.receive(1, &p[0], now);
-        m.receive(3, &p[0][..PACKET - 1], now);
-        let mut malformed = p[0].clone();
-        malformed[0] = 0;
-        m.receive(3, &malformed, now);
-        assert!(m.queue.is_empty());
-        m.receive(3, &p[2], now);
-        m.receive(3, &p[1], now);
-        m.receive(3, &p[2], now);
-        assert!(m.play(now).is_none());
-        m.receive(3, &p[3], now);
-        assert_eq!(m.play(now), Some((1, Box::new([1; PCM]), now + MAX_AGE)));
-        m.receive(3, &p[0], now);
-        assert_eq!(m.play(now + 2 * PERIOD).unwrap().0, 2);
-        assert_eq!(m.play(now + 3 * PERIOD).unwrap().0, 3);
-        assert!(m.play(now + 4 * PERIOD).is_none());
+        let mut direct = Media::new(Codec::Pcm);
+        let mut relay = Media::new(Codec::Adpcm);
+        let pcm = std::array::from_fn(|i| (i % 151) as u8);
+        let local = direct.encode(7, &pcm, now, now).unwrap().unwrap();
+        assert_eq!(local.len(), 652);
+        assert_eq!(&local[..4], b"MMV1");
+        assert_eq!(&local[HEADER..], &pcm);
+        // Lose the first relay frame. No state from it is needed by the decoder.
+        relay.encode(7, &[0; PCM], now, now).unwrap().unwrap();
+        let second = relay.encode(7, &pcm, now, now).unwrap().unwrap();
+        assert_eq!(second.len(), 176);
+        assert_eq!(&second[..HEADER], b"MMV2\0\0\0\x07\0\0\0\x01");
+        assert_eq!(&second[HEADER..], &adpcm::encode(&pcm));
+        direct.receive(7, &second, now);
+        relay.receive(7, &local, now);
+        let mut wrong = second.clone();
+        wrong[..4].copy_from_slice(b"MMV1");
+        relay.receive(7, &wrong, now);
+        for (offset, bad) in [(2, 89), (3, 1), (adpcm::SIZE - 1, 0x10)] {
+            let mut invalid = second.clone();
+            invalid[HEADER + offset] = bad;
+            relay.receive(7, &invalid, now);
+        }
+        assert!(direct.queue.is_empty() && relay.queue.is_empty());
+        relay.receive(7, &second, now);
+        let (seq, decoded, expires) = relay.play(now + 2 * PERIOD).unwrap();
+        assert_eq!(seq, 1);
+        assert_eq!(decoded, adpcm::decode(&second[HEADER..]).unwrap());
+        assert_eq!(expires, now + MAX_AGE);
+    }
+
+    #[test]
+    fn reorder_ignore_duplicates_and_foreign_calls() {
+        for codec in [Codec::Pcm, Codec::Adpcm] {
+            let now = Instant::now();
+            let p = packets(codec, 4);
+            let mut m = Media::new(codec);
+            m.receive(1, &p[0], now);
+            m.receive(3, &p[0][..codec.packet_size() - 1], now);
+            let mut malformed = p[0].clone();
+            malformed[0] = 0;
+            m.receive(3, &malformed, now);
+            assert!(m.queue.is_empty());
+            m.receive(3, &p[2], now);
+            m.receive(3, &p[1], now);
+            m.receive(3, &p[2], now);
+            assert!(m.play(now).is_none());
+            m.receive(3, &p[3], now);
+            assert_eq!(m.play(now), Some((1, Box::new([1; PCM]), now + MAX_AGE)));
+            m.receive(3, &p[0], now);
+            assert_eq!(m.play(now + 2 * PERIOD).unwrap().0, 2);
+            assert_eq!(m.play(now + 3 * PERIOD).unwrap().0, 3);
+            assert!(m.play(now + 4 * PERIOD).is_none());
+        }
     }
 
     #[test]
     fn no_replay_after_stall_or_overflow() {
-        let now = Instant::now();
-        let mut m = Media::default();
-        for p in packets(20) {
-            m.receive(3, &p, now);
+        for codec in [Codec::Pcm, Codec::Adpcm] {
+            let now = Instant::now();
+            let mut m = Media::new(codec);
+            for p in packets(codec, 20) {
+                m.receive(3, &p, now);
+            }
+            assert_eq!(m.queue.len(), CAPACITY);
+            assert_eq!(m.play(now).unwrap().0, 14);
+            assert!(m.play(now + 8 * PERIOD).is_none());
+            assert!(m.queue.is_empty());
+            let pcm = [0; PCM];
+            assert!(m.encode(1, &pcm, now, now + 5 * PERIOD).unwrap().is_none());
+            for _ in 0..3 {
+                assert!(m.encode(1, &pcm, now, now).unwrap().is_some());
+            }
+            assert!(m.encode(1, &pcm, now, now).unwrap().is_none());
+            assert_eq!(m.seq, 3);
         }
-        assert_eq!(m.queue.len(), CAPACITY);
-        assert_eq!(m.play(now).unwrap().0, 14);
-        assert!(m.play(now + 8 * PERIOD).is_none());
-        assert!(m.queue.is_empty());
-        let pcm = [0; PCM];
-        assert!(m.encode(1, &pcm, now, now + 5 * PERIOD).unwrap().is_none());
-        for _ in 0..3 {
-            assert!(m.encode(1, &pcm, now, now).unwrap().is_some());
-        }
-        assert!(m.encode(1, &pcm, now, now).unwrap().is_none());
-        assert_eq!(m.seq, 3);
     }
 }

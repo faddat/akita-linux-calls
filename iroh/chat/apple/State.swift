@@ -51,6 +51,7 @@ struct Command: Encodable {
     var text: String?
     #if MM_VOICE
     var voice: Bool?
+    var relay_voice: Bool?
     var session: String?
     var call: Int?
     var muted: Bool?
@@ -94,7 +95,21 @@ struct Session {
     let sharingID = UUID()
     enum Phase { case offline, starting, listening, incoming, dialing, accepting, connected, ending, stopping }
     var phase = Phase.offline
+    #if MM_VOICE
+    var profile = Profile.direct {
+        didSet { if profile != oldValue { relayVoice = false } }
+    }
+    private(set) var relayVoice = false
+    var voiceEnabled: Bool { profile == .direct || relayVoice }
+
+    // Consent belongs to this share, including any subsequent chats on its invite.
+    mutating func setRelayVoice(_ enabled: Bool) {
+        guard phase == .offline, profile == .relay else { return }
+        relayVoice = enabled
+    }
+    #else
     var profile = Profile.direct
+    #endif
     var myID = ""
     var address = ""
     var invite = ""

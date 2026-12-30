@@ -26,7 +26,7 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--helper", default=chat.HELPER, metavar="ABS", help="Absolute path to mm-chat")
     parser.add_argument("--loopback", action="store_true", help="Offer only 127.0.0.1 for local tests")
-    parser.add_argument("--voice", action="store_true", help="Enable foreground calls on the local network")
+    parser.add_argument("--voice", action="store_true", help="Enable local calls and offer optional relay test calls")
     parser.add_argument("--headset-card", type=int, metavar="N", help="USB ALSA card index for --voice")
     options = parser.parse_args()
     if not os.path.isabs(options.helper):
@@ -112,7 +112,7 @@ def focus_composer(view, event):
 
 
 class MobileChat(Gtk.Application):
-    def __init__(self, options, *, audio_factory=None, audio_name=""):
+    def __init__(self, options, *, audio_factory=None, audio_name="", relay_headset=False):
         lab = getattr(options, "voice", False) and audio_factory is not None
         super().__init__(application_id="org.manjaro.MobileChat.VoiceLab" if lab else "org.manjaro.MobileChat")
         self.options = options
@@ -123,6 +123,9 @@ class MobileChat(Gtk.Application):
         self.window = self.endpoint = self.chat = self.page = None
         self.exchange = self.exchange_button = None
         self.relay_setup = False
+        self.relay_capable = lab and relay_headset is True and not options.loopback
+        self.relay_option = None
+        self.relay_voice = False
         self.bubbles = {}
 
     def do_activate(self):
@@ -132,7 +135,7 @@ class MobileChat(Gtk.Application):
         self.window = Gtk.ApplicationWindow(application=self, title="Manjaro Mobile Chat")
         self.window.set_decorated(False)
         self.window.set_default_size(360, 700)
-        self.window.set_size_request(296, 320)
+        self.window.set_size_request(288 if self.relay_capable else 296, 320)
         css = Gtk.CssProvider()
         css.load_from_path(str(HERE / "style.css"))
         Gtk.StyleContext.add_provider_for_screen(
@@ -182,7 +185,9 @@ class MobileChat(Gtk.Application):
             self.bubbles.clear()
             self.entry = self.editor = self.stream = None
             mode = "Voice lab · LAN" if self.audio_factory else "Local network"
-            self.mode.set_text("Internet relay" if self.chat and self.chat.relay_mode else mode)
+            if self.chat and self.chat.relay_mode:
+                mode = "Relay · Test calls" if self.relay_voice else "Internet relay"
+            self.mode.set_text(mode)
             self.mode.set_visible(bool(self.chat))
             for widget in self.body.get_children():
                 widget.destroy()
@@ -215,14 +220,7 @@ class MobileChat(Gtk.Application):
         self.body.pack_start(view, True, True, 0)
         self.setup_profile(view, False)
 
-    def setup_profile(self, view, relay):
-        if self.page != "setup":
-            return
-        self.relay_setup = relay
-        self.banner("")
-        for widget in view.get_children():
-            widget.destroy()
-        content = column(14)
+    def setup_hero(self, relay):
         hero = column(10)
         hero.set_valign(Gtk.Align.CENTER)
         hero.set_vexpand(True)
@@ -235,13 +233,64 @@ class MobileChat(Gtk.Application):
             hero.add(label("Voice lab · " + self.audio_name, "accent", .5))
             consent = getattr(self.audio_factory, "consent", "Call or Answer allows audio once both people agree.")
             hero.add(label(f"{consent} Keep this window active. No emergency calls.", "hint", .5))
-        content.pack_start(hero, True, True, 10)
+        return hero
+
+    def relay_call_panel(self):
+        panel = column(7, "voice")
+        title = "Allow test calls over relay"
+        choice = Gtk.CheckButton()
+        choice.add(label(title, "accent"))
+        choice.set_size_request(-1, 44)
+        choice.get_accessible().set_name(title)
+        choice.set_active(False)
+        self.relay_option = choice
+        panel.add(choice)
+        panel.add(label("This session only. Both people must opt in. "
+                        "Calls use several MB per minute. Data charges may apply.", "hint"))
+        panel.add(label(f"{self.audio_name}. Call or Answer allows microphone and playback after both agree. "
+                        "Keep this window active. No emergency calls.", "hint"))
+        return panel
+
+    def reset_relay_calls(self):
+        self.relay_voice = False
+        if self.relay_option is not None:
+            self.relay_option.set_active(False)
+            self.relay_option = None
+
+    def setup_profile(self, view, relay):
+        if self.page != "setup":
+            return
+        self.reset_relay_calls()
+        self.relay_setup = relay
+        self.banner("")
+        for widget in view.get_children():
+            widget.destroy()
+        content = column(14)
+        # Give the warnings and opt-in the logo's space on small screens.
+        offer_calls = relay and self.relay_capable
+        if offer_calls:
+            call_panel = self.relay_call_panel()
+        else:
+            content.pack_start(self.setup_hero(relay), True, True, 10)
         panel = column(10, "panel")
         if relay:
             panel.add(label("Public n0 relay", "heading"))
-            panel.add(label("n0 can see your IP address, endpoint ID, message timing and traffic volume."))
-            panel.add(label("Messages are encrypted end to end.", "accent"))
-            primary = button("Start via relay", lambda: self.start(relay=True), "primary")
+            if offer_calls:
+                panel.add(label("Internet required. This development service can see your IP address, "
+                                "endpoint ID, traffic timing and packet sizes."))
+                panel.add(label("Messages and audio are encrypted end to end.", "accent"))
+            else:
+                panel.add(label("n0 can see your IP address, endpoint ID, message timing and traffic volume."))
+                panel.add(label("Messages are encrypted end to end.", "accent"))
+
+            choice = self.relay_option
+
+            def start_relay():
+                # A button from a previous profile cannot consume a new opt-in.
+                if self.relay_option is choice:
+                    self.start(relay=True)
+
+            primary = button("Start via relay", start_relay, "primary")
         elif addresses := chat.local_addresses(self.options.loopback):
             panel.add(row(label("Local address", "heading"), button("Refresh", self.refresh, "small")))
             chooser = Gtk.ComboBoxText()
@@ -256,6 +305,8 @@ class MobileChat(Gtk.Application):
             panel.add(label("Join a private Wi-Fi or USB network, then refresh to try again."))
             primary = button("Refresh addresses", self.refresh, "primary")
         content.add(panel)
+        if offer_calls:
+            content.add(call_panel)
         content.add(label("Sharing runs while this window is open. Messages disappear when the chat ends.", "hint", .5))
         view.pack_start(scroll(content), True, True, 0)
         view.pack_end(primary, False, False, 0)
@@ -270,8 +321,16 @@ class MobileChat(Gtk.Application):
             return
         if (relay and (self.options.loopback or address is not None)) or (not relay and not address):
             return
+        calls = (relay and self.relay_capable and self.relay_option is not None
+                 and self.relay_option.get_active() is True)
+        # Consume the checkbox even if starting the helper fails. The user
+        # must explicitly select it again before a retry can include calls.
+        if self.relay_option is not None:
+            self.relay_option.set_active(False)
         try:
-            if relay:
+            if calls:
+                self.endpoint = chat.Endpoint(self.options.helper, relay=True, relay_voice=True)
+            elif relay:
                 self.endpoint = chat.Endpoint(self.options.helper, relay=True)
             elif self.audio_factory:
                 self.endpoint = chat.Endpoint(self.options.helper, address, voice=True)
@@ -280,10 +339,13 @@ class MobileChat(Gtk.Application):
         except OSError:
             self.banner("Cannot start sharing. Check the app installation and private storage.")
             return
+        self.relay_option = None
+        self.relay_voice = calls
         self.chat = chat.Chat(self.endpoint.send, address, relay=relay)
         self.render()
 
     def stop(self, notice=""):
+        self.reset_relay_calls()
         self.close_voice()
         self.previous_sessions.clear()
         if self.endpoint:
@@ -507,7 +569,7 @@ class MobileChat(Gtk.Application):
             self.body.pack_end(row(decline, accept, True), False, False, 0)
 
     def conversation(self):
-        if self.audio_factory and not self.chat.relay_mode:
+        if self.audio_factory and (not self.chat.relay_mode or self.relay_voice):
             from voice_lab import Voice
             self.voice = Voice(self.endpoint, self.chat.peer, self.audio_factory, self.previous_sessions)
             self.voice.focus(self.foreground())
@@ -675,6 +737,7 @@ class MobileChat(Gtk.Application):
             adj.set_value(adj.get_upper() - adj.get_page_size())
 
     def do_shutdown(self):
+        self.reset_relay_calls()
         self.close_voice()
         self.previous_sessions.clear()
         self.end_exchange()
@@ -687,6 +750,7 @@ class MobileChat(Gtk.Application):
 def run(options, *, audio_factory=None, audio_name=""):
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    relay_headset = False
     if options.voice:
         try:
             from voice_lab import supported
@@ -695,11 +759,14 @@ def run(options, *, audio_factory=None, audio_name=""):
             if audio_factory is None:
                 from voice_alsa import headset
                 audio_factory, audio_name = headset(options.headset_card)
+                # Injected test audio and the silent preview stay local.
+                relay_headset = True
         except ImportError:
             raise SystemExit("Install the optional Linux voice modules to use --voice.") from None
         except (OSError, ValueError):
             raise SystemExit("Connect one duplex USB headset or select its --headset-card number.") from None
-    return MobileChat(options, audio_factory=audio_factory, audio_name=audio_name).run([sys.argv[0]])
+    return MobileChat(options, audio_factory=audio_factory, audio_name=audio_name,
+                      relay_headset=relay_headset).run([sys.argv[0]])
 
 
 if __name__ == "__main__":

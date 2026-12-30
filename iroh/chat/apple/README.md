@@ -93,8 +93,8 @@ and confirm real chat delivery. The test harness launches the peer for you.
 
 ## Optional Voice Lab
 
-**Manjaro Voice Lab** is a separate foreground experiment for two people on
-the same private network. It cannot call telephone numbers or emergency
+**Manjaro Voice Lab** is a separate foreground experiment for two people
+using Iroh. It cannot call telephone numbers or emergency
 services. The standard build omits the microphone permission and voice
 sources. Voice Lab uses a separate bundle ID and separate local and relay
 identity folders. Compare both new IDs even if you have chatted before.
@@ -118,12 +118,15 @@ python3 ../build/build.py --voice "$VOICE_LIBS" --target mac ios sim
 
 The output is `Manjaro Voice Lab.app` in each platform folder. The same
 signing rules apply as above. The build checks for the voice ABI export.
-The app verifies version 1 before starting **Local**. See the
+The app verifies version 1 before starting voice. Use current archives on
+both sides for relay tests. See the
 [Xcode guide](xcode/README.md#optional-voice-lab) for a personal iPhone build.
 
-1. Use a headset. Start a [local chat](#chat-without-internet) and verify
-   both full IDs. Wait for **Call**. The other person needs a
-   [voice-capable client](../VOICE.md). Internet relay supports text only.
+1. Use a headset. Start a [local chat](#chat-without-internet) or run a
+   [relay test](../VOICE.md#test-across-networks). For the test, both people
+   enable **Allow test calls over relay** before starting **Internet relay**.
+   The switch resets when sharing stops. Verify both full IDs and wait for
+   **Call**. With a text client or the relay switch off, you can still chat.
 2. Choose **Call** on one side. The other person can **Answer** or
    **Decline**. Only Call and Answer can request
    [microphone access](https://developer.apple.com/documentation/avfaudio/avaudioapplication/requestrecordpermission%28completionhandler%3A%29).
@@ -247,8 +250,9 @@ sends no relay requests. A local network failure never switches modes.
 
 1. Stop any current endpoint, choose **Internet relay** on both devices,
    review the notice and choose **Start Internet relay**. No local IP
-   selection is needed. The client sends only the start type, the relay
-   profile and a private directory to the core.
+   selection is needed. The client sends the start type, the relay profile
+   and a private directory to the core. Voice Lab adds `relay_voice` only
+   after you explicitly enable test calls for this session.
 2. Check that **Internet relay** and the relay hostname appear. Exchange
    the new relay invite privately and paste it on the other device. A local
    invite cannot be used in relay mode. Compare both full relay IDs over

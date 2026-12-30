@@ -33,15 +33,17 @@ final class VoiceFeature {
     private TextView quiet;
     private boolean resumed;
     private int deferred;
+    private long controls;
     private long deadline;
     private String hint = "";
 
-    static Object[] startFields(Model.Profile profile, String path, String bind) {
-        return VoiceState.startFields(profile, path, bind);
+    static Object[] startFields(Model.Profile profile, String path, String bind, boolean relayVoice) {
+        return VoiceState.startFields(profile, path, bind, relayVoice);
     }
 
     void link(MainActivity activity, Model model, Session session) {
         clear();
+        if (!VoiceState.enabled(model.profile, session.relayVoice)) return;
         this.activity = activity;
         this.model = model;
         this.session = session;
@@ -49,9 +51,13 @@ final class VoiceFeature {
     }
 
     void clear() {
+        ++controls;
         closeAudio();
         main.removeCallbacks(check);
-        if (panel != null) panel.setKeepScreenOn(false);
+        if (panel != null) {
+            panel.setKeepScreenOn(false);
+            panel.removeAllViews();
+        }
         if (session != null) session.voicePolling(false);
         state = null;
         activity = null;
@@ -87,11 +93,19 @@ final class VoiceFeature {
         resumed = true;
         int request = deferred;
         deferred = 0;
-        if (visible() && state.waitingPermission(request)) finishRequest(request, true);
+        if (!visible()) return;
+        if (state.waitingPermission(request)) {
+            finishRequest(request, true);
+            return;
+        }
+        // A grant in settings clears the old warning, never retries a call.
+        if (DENIED.equals(hint) && permissionGranted()) hint = "";
+        render();
     }
 
     void pause() {
         resumed = false;
+        ++controls;
         // A runtime permission sheet can pause this Activity. Neither of
         // these states permits capture. A full onStop always clears both.
         if (state != null && state.stage != Stage.ASK_ANSWER && state.stage != Stage.ENDING
@@ -245,8 +259,19 @@ final class VoiceFeature {
     }
 
     private void action(String text, boolean primary, Runnable run) {
+        // Even a repeated READY or ACTIVE stage needs a fresh tap. A queued
+        // button from an earlier draw may still be attached or reattached.
+        long generation = controls;
+        Session target = session;
+        VoiceState owner = state;
+        Stage stage = state.stage;
+        int call = state.call;
         ui.add(panel, ui.button(text, primary, v -> {
-            if (visible()) run.run();
+            if (!visible() || generation != controls || v.getParent() != panel
+                    || target != session || owner != state || stage != state.stage || call != state.call)
+                return;
+            if (stage == Stage.ACTIVE && !permissionGranted()) { end(INTERRUPTED); return; }
+            run.run();
         }), WRAP_CONTENT, WRAP_CONTENT, 0, 0, 6);
     }
 
@@ -257,6 +282,7 @@ final class VoiceFeature {
 
     private void render() {
         if (panel == null) return;
+        ++controls;
         panel.setKeepScreenOn(state.stage == Stage.ACTIVE);
         panel.removeAllViews();
         switch (state.stage) {

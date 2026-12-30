@@ -51,6 +51,7 @@ final class Model {
     String local = "", address = "", invite = "", peer = "";
     final List<Message> messages = new ArrayList<>();
     boolean trimmed;
+    private boolean relayVoice;
     private Phase previous;
     private long nextTag = 1;
     private final ArrayDeque<Integer> pending = new ArrayDeque<>();
@@ -124,7 +125,18 @@ final class Model {
 
     void select(Profile choice) {
         check(phase == Phase.OFF && choice != null);
+        relayVoice = false;
         profile = choice;
+    }
+
+    // A mode change or a new sharing session requires a fresh choice.
+    void allowRelayVoice(boolean allow) {
+        check(phase == Phase.OFF && profile == Profile.RELAY);
+        relayVoice = allow;
+    }
+
+    boolean relayVoice() {
+        return profile == Profile.RELAY && relayVoice;
     }
 
     void start(String bind) {

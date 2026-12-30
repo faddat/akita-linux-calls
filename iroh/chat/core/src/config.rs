@@ -55,7 +55,24 @@ pub enum Start {
     Relay {
         dir: String,
         profile: RelayOnly,
+        #[cfg(feature = "voice")]
+        #[serde(default)]
+        relay_voice: bool,
     },
+}
+
+#[cfg(feature = "voice")]
+impl Start {
+    pub(crate) fn codec(&self) -> Option<crate::voice::Codec> {
+        use crate::voice::Codec;
+        match self {
+            Self::Local { voice: true, .. } => Some(Codec::Pcm),
+            Self::Relay {
+                relay_voice: true, ..
+            } => Some(Codec::Adpcm),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -294,6 +311,13 @@ mod tests {
             r#"{"type":"start","dir":"/private/test","profile":"relay","bind":"127.0.0.1"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","port":0}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","voice":false}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":1}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":null}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":true,"relay_voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":true,"voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"relay_voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"relay_voice":false}"#,
             r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"voice":1}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","profile":"relay"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","url":"https://example.org"}"#,
@@ -304,15 +328,49 @@ mod tests {
     }
 
     #[test]
-    fn voice_requires_a_specific_build_and_local_start() {
+    fn voice_options_require_a_voice_build() {
         for data in [
             r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"voice":false}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":false}"#,
             r#"{"type":"voice_call","session":"0123456789abcdef"}"#,
         ] {
             assert_eq!(
                 Command::parse(data.as_bytes()).is_ok(),
                 cfg!(feature = "voice")
             );
+        }
+    }
+
+    #[cfg(feature = "voice")]
+    #[test]
+    fn each_profile_requires_its_own_explicit_voice_opt_in() {
+        use crate::voice::Codec;
+        use serde_json::json;
+
+        for (mut data, flag, codec) in [
+            (
+                json!({"type":"start","dir":"test","bind":"127.0.0.1","port":0}),
+                "voice",
+                Codec::Pcm,
+            ),
+            (
+                json!({"type":"start","dir":"test","profile":"relay"}),
+                "relay_voice",
+                Codec::Adpcm,
+            ),
+        ] {
+            for enabled in [None, Some(false), Some(true)] {
+                if let Some(value) = enabled {
+                    data[flag] = value.into();
+                }
+                let Command::Start(start) = Command::parse(data.to_string().as_bytes()).unwrap()
+                else {
+                    panic!("expected start")
+                };
+                assert_eq!(start.codec(), enabled.unwrap_or_default().then_some(codec));
+            }
         }
     }
 

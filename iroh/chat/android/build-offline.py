@@ -363,7 +363,7 @@ def main():
     parser.add_argument("--qr-camera", action="store_true",
                         help="Opt into a live Camera2 scanner. Requires --zxing-core.")
     parser.add_argument("--voice", action="store_true",
-                        help="Separate app with foreground LAN calls. Requires a voice-enabled archive.")
+                        help="Separate app with foreground calls and opt-in relay tests. Requires a voice-enabled archive.")
     parser.add_argument("--hotspot", action="store_true",
                         help="Separate Android 13+ app with optional local-only Wi-Fi hotspot sharing.")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -459,7 +459,7 @@ def main():
         elif args.voice:
             manifest = voice_manifest(camera=args.qr_camera)
             test_manifest = voice_test_manifest(test_manifest)
-            print("Opt-in foreground LAN voice app", VOICE_PACKAGE)
+            print("Opt-in foreground voice app", VOICE_PACKAGE)
         main_apk = app(
             "app", manifest, sources + optional,
             zxing=zxing, voice=args.voice, hotspot=args.hotspot,

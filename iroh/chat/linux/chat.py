@@ -153,19 +153,24 @@ def grouped_id(value):
 class Endpoint:
     """Two bounded queues keep pipe I/O and child shutdown off the GTK loop."""
 
-    def __init__(self, helper, address=None, *, relay=False, voice=False):
+    def __init__(self, helper, address=None, *, relay=False, voice=False, relay_voice=False):
+        if type(relay_voice) is not bool or (relay_voice and relay is not True):
+            raise ValueError("Relay calls require explicit relay mode")
         if relay:
             if address is not None or voice:
-                raise ValueError("Relay mode requires text only and no local address")
+                raise ValueError("Relay mode cannot use local options")
             start = {"type": "start", "dir": identity_dir(relay=True), "profile": "relay"}
+            if relay_voice:
+                start["relay_voice"] = True
         else:
             if not address:
                 raise ValueError("Choose a local address")
             start = {"type": "start", "dir": identity_dir(), "bind": address, "port": 0}
-        self.voice_enabled = voice
-        if voice:
+            if voice:
+                start["voice"] = True
+        self.voice_enabled = voice or relay_voice
+        if self.voice_enabled:
             from voice_lab import Mailbox
-            start["voice"] = True
             self.inbox, self.outbox = Mailbox(128), Mailbox(32)
         else:
             self.inbox = queue.Queue(maxsize=128)
@@ -337,6 +342,8 @@ class Chat:
         elif kind == "error":
             code = event.get("code")
             self.notice = ERRORS.get(code, "Chat request failed.")
+            if self.relay_mode and code == "invalid_start":
+                self.notice = "Could not start with these relay settings. Check the helper version and try again."
             if self.state in ("starting", "closing") or code in ("relay_unavailable", "relay_lost"):
                 self.clear()
             elif self.state == "dialing":

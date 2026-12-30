@@ -3,8 +3,8 @@
 The [chat API](API.md) remains available throughout a call. This experiment
 requires a build of the Rust core with `--features voice` and a separate
 voice-enabled client. The standard applications keep their text-only behavior.
-Use a headset. This is an Internet Protocol audio experiment between two
-people on a private network. It cannot dial a phone number or emergency services.
+Use a headset. Two people can try calls on a private network or opt into
+a relay test. These calls cannot reach phone numbers or emergency services.
 
 ## Try it
 
@@ -33,19 +33,44 @@ On Apple devices the microphone can stay open while muted. Use **End call**
 to release audio. The chat stays connected. A lack of received audio for
 five seconds displays a notice that clears when frames arrive again.
 
-Internet relay chat stays text-only. No background ringing, store-and-forward
-delivery, cellular service or disconnected mesh routing is provided. The
-Pixel 8a build still uses peripheral-only USB, with no proven local capture
+There is no background ringing, store-and-forward delivery, cellular
+service or disconnected mesh routing. The Pixel 8a build still uses
+peripheral-only USB, with no proven local capture
 or playback path. The older [Iroh Opus tests](../probe/) use a separate
 protocol. They cannot answer these calls.
 
+## Test across networks
+
+Use the current Voice Lab on both devices. Both need Internet access and
+must stay in the foreground. The relay service can observe the source IPs,
+endpoint IDs, timing and traffic volume. Chat and audio travel over the
+encrypted Iroh connection between the two peers. This mode uses the relay
+for the entire session. n0's [public relays](https://docs.iroh.computer/add-a-relay)
+are for development and testing. Use a private network for the local demo.
+
+1. On **both** devices select **Internet relay** and read the notice.
+   Turn on **Allow test calls over relay** before starting sharing.
+   The switch is off by default. It applies only until sharing stops.
+2. Start the relay on both devices. Send one new `mmr1.` invite privately.
+   Compare the full relay IDs over another trusted channel and accept the
+   chat. Local IDs and `mm1.` invites are separate.
+3. Wait for **Call**. If one person skipped the switch or uses a text
+   client, keep chatting or stop sharing on both sides and start again.
+   No device switches networks or restarts a session for you.
+4. Choose **Call** and **Answer** separately. The sharing switch alone
+   cannot open a microphone. Use **End call** to release audio while
+   keeping chat, or stop sharing to also clear the relay call choice.
+
 ## Client contract
 
-1. Add `"voice":true` to the local `start` object only. Use the ordinary
-   chat invitation and peer confirmation. Do not add it to the relay start.
+1. Add `"voice":true` only to local `start`. For a relay test with consent
+   use `{"type":"start","profile":"relay","dir":"/private/app/mm-chat-relay","relay_voice":true}`.
+   Omit both flags for text. Reject unknown options and do not retry a
+   rejected start automatically. Use the ordinary invitation and peer confirmation.
    The voice core exports `int32_t mm_voice_version(void)` returning 1.
-   The text build does not export this symbol. Check the library at build
-   time. No change to the line-oriented or C message transport is needed.
+   The text build omits this symbol. This is an ABI check. Older voice
+   archives can report 1 and still lack relay support. Build all components
+   from the same revision. The line-oriented and C transports stay the same.
 2. After `connected`, wait for a `voice` event with `state` equal to `ready`
    before offering Call. A peer without support can still chat. No microphone
    or speaker is opened by the core. A chat invitation cannot authorize audio.
@@ -58,7 +83,10 @@ protocol. They cannot answer these calls.
    local end, permission loss, interruption, backgrounding, audio failure,
    `ended`, `unavailable`, chat disconnection or loss of the helper. Reject
    stale permission results and audio callbacks. A user must deliberately
-   start or answer another call. Stop the whole helper if call control fails.
+   start or answer another call. Bind every button to its displayed
+   session, call and state. Discard actions from replaced controls. If a
+   canceled incoming ring displaced a local request, explicitly end a
+   subsequent unclaimed `dialing` ID. Stop the whole helper if call control fails.
 5. Poll at about 10–20 ms while in a call. Use bounded buffers. Drop late
    audio instead of blocking control or replaying a backlog. Suppress local
    audio submission immediately on Mute. Wait for an unmute acknowledgement
@@ -112,10 +140,11 @@ session handles to the other peer.
 
 After chat acceptance the initiator opens a second bidirectional QUIC stream
 on the same `manjaro-mobile/chat/1` connection. Both ends require datagram
-support. The initiator writes the seven bytes `MMVOICE` and version byte
-`0x01`, and the receiver echoes those eight bytes. A negotiation timeout
-of five seconds leaves text available. No call or audio exchange follows
-without a separate request and answer.
+support. The initiator writes the seven bytes `MMVOICE` and one version
+byte. Both sides pin `0x01` for local voice or `0x02` for relay voice
+from their own start options. The receiver echoes those eight bytes only
+after checking an exact match. A mismatch or five-second negotiation
+timeout leaves text available. A call needs a separate request and answer.
 
 Each reliable control is one byte followed by the 32-bit big-endian call
 number. The chat initiator allocates odd numbers from 1, the other peer
@@ -134,11 +163,24 @@ Active peers send a pulse every two seconds and stop after seven seconds
 without a matching pulse. This works while muted. Mute is local and has
 no wire command. The receiving app cannot infer the reason for silence.
 
-One unreliable datagram holds 652 bytes. It begins with ASCII `MMV1`,
-the call number and a sequence number starting at zero, both big-endian
-32-bit integers. The remaining 640 bytes are raw PCM. This is about
-261 kbit/s in each direction before QUIC and IP overhead. The six-frame
-reordering buffer normally holds back about 40 ms and expires frames at
+Every 20 ms, one unreliable datagram carries a four-byte ASCII tag, the
+call number and a sequence number starting at zero, both big-endian
+32-bit integers, followed by the audio block. Rates below are per direction
+before QUIC, IP and any relay overhead.
+
+| Session | Tag | Audio | Total bytes | Rate |
+| --- | --- | --- | --- | --- |
+| Local | `MMV1` | 640 bytes PCM | 652 | 260.8 kbit/s |
+| Relay test | `MMV2` | 164 bytes IMA ADPCM | 176 | 70.4 kbit/s |
+
+Each [ADPCM block](core/src/voice/adpcm.rs) stands alone. The first four
+bytes give the first signed sample in little-endian order, a step index
+from 0 to 88 and a zero byte. The next 160 bytes contain 319 four-bit
+codes, low nibble first, with the final high nibble zero. Reject malformed
+headers, padding or lengths. Loss of one packet cannot change how the next
+one decodes. The app still submits and receives 640-byte PCM frames.
+
+The six-frame reordering buffer normally holds back about 40 ms and expires frames at
 120 ms. Control and outgoing media have separate bounded queues. The
 voice-enabled command-line helper ends the session if its output stays
 blocked for two seconds.
@@ -157,6 +199,19 @@ python3 -IB iroh/chat/tests/voice.py "$VOICE_HELPER" --legacy "$TEXT_HELPER" \
 The helper test checks consent, both call directions, expired and stale
 commands, mute and resume, text and receipts during a call, reconnects,
 a blocked output pipe and text fallback with a legacy peer in either role.
+
+For a short **online** development test, run the following separately.
+It connects two temporary peers through public relays and discloses the
+metadata above. It uses synthetic samples and no audio devices. Add
+`--second /path/to/another/mm-chat` to vary the second trusted helper.
+
+```sh
+python3 -IB iroh/chat/tests/relay_voice.py "$VOICE_HELPER" \
+  --use-public-relays --with-text-fallback
+```
+
+The [Swift/JNI bridge test](tests/bridge/) also accepts `--voice`.
+It needs the separate `--use-public-relays` option for an online check.
 
 | Test | What actually runs |
 | --- | --- |

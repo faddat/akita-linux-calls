@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! An optional second stream and lossy media path on an accepted, local
-//! chat connection. No address exchange, new listener or device access.
+//! An optional second stream and lossy media path on an accepted chat
+//! connection. No address exchange, new listener or device access.
+mod adpcm;
 mod call;
 mod media;
 
@@ -24,12 +25,47 @@ use crate::{
     engine::{Output, emit},
 };
 use call::{Call, Change, Phase};
-pub(crate) use media::PACKET;
 use media::{PERIOD, Samples};
 
-const HELLO: &[u8; 8] = b"MMVOICE\x01";
 const CONTROL: usize = 5;
 const QUEUE: usize = 16;
+
+// The local start option pins one wire version for the entire connection.
+// A peer cannot select a different codec, even on a later call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Codec {
+    Pcm,
+    Adpcm,
+}
+
+impl Codec {
+    async fn handshake(
+        self,
+        inbound: bool,
+        send: impl AsyncFnOnce([u8; 8]) -> Result<()>,
+        receive: impl Future<Output = Result<[u8; 8]>>,
+    ) -> Result<()> {
+        let hello = match self {
+            Self::Pcm => *b"MMVOICE\x01",
+            Self::Adpcm => *b"MMVOICE\x02",
+        };
+        let verify = async {
+            if receive.await? != hello {
+                return Err("unsupported");
+            }
+            Ok(())
+        };
+        // A new stream is visible only after the initiator sends data.
+        // The listener must verify the version before echoing anything.
+        if inbound {
+            verify.await?;
+            send(hello).await
+        } else {
+            send(hello).await?;
+            verify.await
+        }
+    }
+}
 
 // Prefer a pending cancellation over a simultaneous answer. When dialing,
 // cancel is local. When ringing (or resuming audio), hangup is remote.
@@ -141,7 +177,13 @@ impl Drop for Calls {
 }
 
 impl Router {
-    pub(crate) fn start(&self, conn: Connection, inbound: bool, events: Output) -> Result<Calls> {
+    pub(crate) fn start(
+        &self,
+        conn: Connection,
+        inbound: bool,
+        events: Output,
+        codec: Codec,
+    ) -> Result<Calls> {
         let (control, rx) = mpsc::channel(QUEUE);
         let (audio, frames) = mpsc::channel(3);
         *self.0.lock().map_err(|_| "lost")? = Some(Dest { control, audio });
@@ -155,6 +197,7 @@ impl Router {
                 peer: conn.remote_id().to_string(),
                 conn,
                 events,
+                codec,
             };
             if let Err(reason) = side.run(inbound, rx, frames).await
                 && side.state("unavailable", 0, false, Some(reason)).is_err()
@@ -189,6 +232,7 @@ impl Router {
 struct Side {
     conn: Connection,
     events: Output,
+    codec: Codec,
     session: String,
     peer: String,
 }
@@ -212,7 +256,7 @@ impl Side {
     }
 
     async fn negotiate(&self, inbound: bool) -> Result<(SendStream, RecvStream)> {
-        if self.conn.max_datagram_size().unwrap_or(0) < PACKET {
+        if self.conn.max_datagram_size().unwrap_or(0) < self.codec.packet_size() {
             return Err("unsupported");
         }
         let (mut tx, mut rx) = if inbound {
@@ -220,18 +264,17 @@ impl Side {
         } else {
             self.conn.open_bi().await.map_err(|_| "unsupported")?
         };
-        // A stream is visible to the listener only once data is sent.
-        if !inbound {
-            tx.write_all(HELLO).await.map_err(|_| "unsupported")?;
-        }
-        let mut greet = [0; HELLO.len()];
-        rx.read_exact(&mut greet).await.map_err(|_| "unsupported")?;
-        if &greet != HELLO {
-            return Err("unsupported");
-        }
-        if inbound {
-            tx.write_all(HELLO).await.map_err(|_| "unsupported")?;
-        }
+        self.codec
+            .handshake(
+                inbound,
+                async |hello| tx.write_all(&hello).await.map_err(|_| "unsupported"),
+                async {
+                    let mut greet = [0; 8];
+                    rx.read_exact(&mut greet).await.map_err(|_| "unsupported")?;
+                    Ok(greet)
+                },
+            )
+            .await?;
         Ok((tx, rx))
     }
 
@@ -313,7 +356,7 @@ impl Side {
         let (mut tx, mut rx) = timeout(Duration::from_secs(5), self.negotiate(inbound))
             .await
             .map_err(|_| "unsupported")??;
-        let mut call = Call::new(inbound);
+        let mut call = Call::new(inbound, self.codec);
         self.state("ready", 0, false, None)?;
         let mut clock = interval(PERIOD);
         clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -379,6 +422,40 @@ mod tests {
     use crate::config::Command;
 
     #[tokio::test(flavor = "current_thread")]
+    async fn only_echo_the_configured_version_after_verifying_the_peer() {
+        let v1 = *b"MMVOICE\x01";
+        let v2 = *b"MMVOICE\x02";
+        for (codec, expected, other) in [(Codec::Pcm, v1, v2), (Codec::Adpcm, v2, v1)] {
+            for inbound in [true, false] {
+                for peer in [
+                    Ok(expected),
+                    Ok(other),
+                    Ok(*b"MMVOICE\x03"),
+                    Err("unsupported"),
+                ] {
+                    let sent = std::cell::Cell::new(None);
+                    let result = codec
+                        .handshake(
+                            inbound,
+                            async |hello| {
+                                sent.set(Some(hello));
+                                Ok(())
+                            },
+                            async {
+                                assert_eq!(sent.get().is_none(), inbound);
+                                peer
+                            },
+                        )
+                        .await;
+                    let accepted = peer == Ok(expected);
+                    assert_eq!(result, if accepted { Ok(()) } else { Err("unsupported") });
+                    assert_eq!(sent.get(), (!inbound || accepted).then_some(expected));
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn queued_hangup_beats_answer_in_either_direction() {
         let (tx, mut rx) = mpsc::channel(1);
         let session = "0123456789abcdef".to_owned();
@@ -396,7 +473,7 @@ mod tests {
             .await
             .unwrap();
         assert!(local.is_none());
-        let mut call = Call::new(false);
+        let mut call = Call::new(false, Codec::Pcm);
         let now = Instant::now();
         call.remote(call::DIAL, 2, now).unwrap();
         call.remote(call::HANGUP, 2, now).unwrap();

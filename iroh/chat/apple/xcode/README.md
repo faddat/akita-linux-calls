@@ -54,8 +54,9 @@ a distinct bundle ID for this app to keep both installations and their
 identities separate. The generator enables `MM_VOICE` in Debug and Release
 and includes a microphone purpose string in both platform plists.
 Only **Call** or **Answer** can request microphone access. Voice is
-available in **Local** chats with another compatible app. There is no
-background audio mode or photo library permission.
+available in **Local** chats. Use the current project and libraries on
+both sides for [opt-in relay tests](../../VOICE.md#test-across-networks).
+There is no background audio mode or photo library permission.
 
 ## Run on your device
 

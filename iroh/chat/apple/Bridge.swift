@@ -23,6 +23,16 @@ enum Bridge {
 enum LocalError: Error { case unavailable }
 
 extension Command {
+    #if MM_VOICE
+    static func start(_ profile: Profile, in base: URL, host: String? = nil, relayVoice: Bool) throws -> Command {
+        guard relayVoice else { return try start(profile, in: base, host: host) }
+        guard profile == .relay, host == nil, mm_voice_version() == 1 else { throw LocalError.unavailable }
+        var command = try start(.relay, in: base)
+        command.relay_voice = true
+        return command
+    }
+    #endif
+
     static func start(_ profile: Profile, in base: URL, host: String? = nil) throws -> Command {
         switch profile {
         case .direct:

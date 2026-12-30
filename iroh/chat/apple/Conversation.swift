@@ -27,7 +27,7 @@ struct Conversation: View {
                     .buttonStyle(.plain).foregroundStyle(Ink.warm).padding(.vertical, 10)
             }.padding(.horizontal, 16).padding(.vertical, 10).background(Ink.panel)
             #if MM_VOICE
-            if state.profile == .direct { VoiceControls(voice: model.voice) }
+            if state.voiceEnabled { VoiceControls(voice: model.voice) }
             #endif
             ScrollViewReader { proxy in
                 ScrollView {

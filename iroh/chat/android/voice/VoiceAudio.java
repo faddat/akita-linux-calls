@@ -55,7 +55,7 @@ final class VoiceAudio {
         this.device = device;
         this.sink = sink;
         this.muted = muted;
-        thread = new Thread(this::pump, "lan-voice");
+        thread = new Thread(this::pump, "chat-voice");
     }
 
     void start() {

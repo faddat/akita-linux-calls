@@ -5,7 +5,7 @@
 use std::time::Duration;
 use tokio::time::Instant;
 
-use super::media::Media;
+use super::{Codec, media::Media};
 use crate::Result;
 
 pub(super) const DIAL: u8 = 1;
@@ -73,13 +73,13 @@ pub(super) struct Call {
 }
 
 impl Call {
-    pub(super) fn new(inbound: bool) -> Self {
+    pub(super) fn new(inbound: bool, codec: Codec) -> Self {
         let now = Instant::now();
         Self {
             id: 0,
             phase: Phase::Ready,
             muted: false,
-            media: Media::default(),
+            media: Media::new(codec),
             local_next: if inbound { 2 } else { 1 },
             remote_last: 0,
             deadline: now,
@@ -90,7 +90,7 @@ impl Call {
 
     fn end(&mut self, reason: &'static str, notify: bool) -> Change {
         let id = self.id;
-        self.media = Media::default();
+        self.media.reset();
         self.id = 0;
         self.phase = Phase::Ready;
         self.muted = false;
@@ -228,8 +228,8 @@ mod tests {
     #[test]
     fn no_implicit_answer_even_for_crossed_requests() {
         let t = Instant::now();
-        let mut a = Call::new(false);
-        let mut b = Call::new(true);
+        let mut a = Call::new(false, Codec::Pcm);
+        let mut b = Call::new(true, Codec::Pcm);
         assert_eq!(a.dial(t).unwrap().send, Some((DIAL, 1)));
         assert_eq!(b.dial(t).unwrap().send, Some((DIAL, 2)));
         assert_eq!(a.remote(DIAL, 2, t).unwrap().ended, Some((1, "crossed")));
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn late_answer_and_invalid_control_do_not_connect() {
         let t = Instant::now();
-        let mut c = Call::new(true);
+        let mut c = Call::new(true, Codec::Pcm);
         c.remote(DIAL, 1, t).unwrap();
         assert_eq!(c.accept(1, t + RING).ended, Some((1, "timeout")));
         assert!(c.remote(DIAL, 1, t).is_err());
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn muted_calls_need_heartbeats_too() {
         let t = Instant::now();
-        let mut c = Call::new(false);
+        let mut c = Call::new(false, Codec::Pcm);
         c.dial(t).unwrap();
         assert!(!c.mute(1, true, t).announce);
         assert!(c.remote(ANSWER, 1, t).unwrap().announce);
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn queued_unmute_cannot_renew_a_dead_call() {
         let t = Instant::now();
-        let mut call = Call::new(false);
+        let mut call = Call::new(false, Codec::Pcm);
         call.dial(t).unwrap();
         call.remote(ANSWER, 1, t).unwrap();
         assert!(call.mute(1, true, t).announce);
@@ -308,7 +308,7 @@ mod tests {
     fn no_queued_audio_across_answer_or_unmute() {
         let t = Instant::now();
         let before = t - Duration::from_millis(1);
-        let mut c = Call::new(true);
+        let mut c = Call::new(true, Codec::Pcm);
         c.remote(DIAL, 1, before).unwrap();
         assert!(!c.can_send(1, before, t));
         c.accept(1, t);
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn old_actions_are_inert_across_calls() {
         let t = Instant::now();
-        let mut c = Call::new(false);
+        let mut c = Call::new(false, Codec::Pcm);
         c.remote(DIAL, 2, t).unwrap();
         assert_eq!(c.hangup(2).send, Some((HANGUP, 2)));
         c.remote(DIAL, 4, t).unwrap();
@@ -340,5 +340,35 @@ mod tests {
         assert_eq!(c.phase, Phase::Active);
         assert_eq!(c.remote(HANGUP, 4, t).unwrap().ended, Some((4, "peer")));
         assert_eq!(c.phase, Phase::Ready);
+    }
+
+    #[test]
+    fn redial_preserves_codec_but_retires_queued_audio_and_mute() {
+        for (codec, magic) in [(Codec::Pcm, b"MMV1"), (Codec::Adpcm, b"MMV2")] {
+            let t = Instant::now();
+            let mut c = Call::new(false, codec);
+            c.dial(t).unwrap();
+            c.remote(ANSWER, 1, t).unwrap();
+            let stale = c.media.encode(1, &[42; 640], t, t).unwrap().unwrap();
+            c.media.receive(c.id, &stale, t);
+            c.mute(1, true, t);
+            assert!(!c.can_send(1, t, t));
+            c.hangup(1);
+            let next = t + Duration::from_millis(50);
+            assert_eq!(c.dial(next).unwrap().send, Some((DIAL, 3)));
+            c.remote(ANSWER, 3, next).unwrap();
+            assert!(c.can_send(3, next, next));
+            assert!(!c.can_send(3, t, next));
+            c.media.receive(c.id, &stale, t);
+            assert!(c.media.play(next).is_none());
+            let fresh = c
+                .media
+                .encode(c.id, &[0; 640], next, next)
+                .unwrap()
+                .unwrap();
+            assert_eq!(&fresh[..4], magic);
+            assert_eq!(&fresh[4..8], &3u32.to_be_bytes());
+            assert_eq!(&fresh[8..12], &[0; 4]);
+        }
     }
 }

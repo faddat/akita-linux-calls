@@ -72,6 +72,17 @@ import Foundation
         let sender = String(repeating: "f", count: 64)
         precondition(state.consume(Event(type: "connecting", peer: sender)) == nil)
         precondition(state.consume(Event(type: "connected", peer: sender)) == nil)
+        // Newer peers may have call controls. A text build must remain usable.
+        let control = """
+            {"type":"voice","peer":"\(sender)","state":"ringing",
+             "session":"0123456789abcdef","call":2,"muted":false}
+            """
+        let extra = try JSONDecoder().decode(Event.self, from: Data(control.utf8))
+        precondition(state.consume(extra) == nil && state.phase == .connected)
+        precondition(state.consume(Event(type: "message", peer: sender, tag: 1, text: "hello")) == nil)
+        precondition(state.messages.last?.text == "hello")
+        state.draft = "reply"
+        precondition(state.send()?.text == "reply")
         precondition(state.consume(Event(type: "error", code: "relay_lost")) != nil)
         precondition(state.consume(Event(type: "stopped")) != nil)
     }

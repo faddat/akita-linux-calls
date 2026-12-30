@@ -17,6 +17,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -95,6 +96,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             // Keep the chosen IP through selection or cancellation. Require a fresh scan
             // on return, so a missing address cannot silently switch to another network.
             ++scan;
+            if (model.profile == RELAY) model.allowRelayVoice(false);
             resetViews();
             links = Collections.emptyMap();
         } else stop("");
@@ -197,7 +199,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     private void openSession(String bind) {
         model.start(bind);
         draw();
-        session = new Session(this);
+        session = new Session(this, model.relayVoice());
         session.start(this, model.profile, bind);
     }
 
@@ -287,7 +289,7 @@ public final class MainActivity extends Activity implements Session.Listener {
                         break;
                     case "connected":
                         model.connected(required(event, "peer"));
-                        if (model.profile == LAN && model.phase != ENDING) voice.link(this, model, session);
+                        if (model.phase != ENDING) voice.link(this, model, session);
                         break;
                     case "voice": voice.control(event); break;
                     case "message":
@@ -319,7 +321,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         }
     }
 
-    private static String reason(String code) {
+    private String reason(String code) {
         switch (code) {
             case "invalid_invite": return "Paste a complete invite from your friend.";
             case "self_peer": return "That’s your own invite. Ask for your friend’s invite.";
@@ -330,7 +332,11 @@ public final class MainActivity extends Activity implements Session.Listener {
             case "bind_failed": return "Can’t use that address. Refresh and choose an active link.";
             case "relay_unavailable": return "The relay is unavailable. Check your Internet connection and start again.";
             case "relay_lost": return "Relay connection lost. Sharing stopped and messages cleared.";
-            case "invalid_start": return "Chat couldn’t start. Check your connection and try again.";
+            case "invalid_start":
+                if (VoiceFeature.ENABLED && model.relayVoice())
+                    return "Relay calls couldn’t start. Check your connection or rebuild the app with "
+                            + "a matching relay voice core. Leave test calls off for text chat.";
+                return "Chat couldn’t start. Check your connection and try again.";
             case "queue_failed": return "Chat stopped because an action couldn’t be queued.";
             case "voice_stopped": return "Chat stopped because call status couldn’t be confirmed.";
             case "cancelled": return "Connection cancelled.";
@@ -409,6 +415,24 @@ public final class MainActivity extends Activity implements Session.Listener {
             ui.note(consent, "Choose this mode on both devices to chat across networks. It uses a separate identity.", 10);
             ui.note(consent, "n0’s public relay can see your IP address, relay ID, and the timing and volume of traffic. Message content is end-to-end encrypted.", 12);
             ui.note(consent, "This device contacts n0 only when you tap Start Internet relay.", 12);
+            if (VoiceFeature.ENABLED) {
+                CheckBox calls = ui.add(consent, new CheckBox(this), 12);
+                calls.setText("Allow test calls over relay");
+                calls.setTextColor(WHITE);
+                calls.setTextSize(15);
+                calls.setMinHeight(ui.dp(48));
+                calls.setButtonTintList(ColorStateList.valueOf(JADE));
+                calls.setSaveEnabled(false);
+                calls.setChecked(model.relayVoice());
+                calls.setOnClickListener(v -> {
+                    if (v.isAttachedToWindow() && foreground && model.phase == OFF
+                            && model.profile == RELAY && !hotspot.engaged())
+                        model.allowRelayVoice(calls.isChecked());
+                });
+                ui.note(consent, "Beta · Text only unless both people opt in for this share. "
+                        + "Calls use data on n0’s public development service. The relay sees IP addresses, "
+                        + "IDs, timing and traffic sizes. Call audio is end-to-end encrypted.", 4);
+            }
         } else {
             ui.note(page, "Use a local address to chat with a friend on the same network.", 14);
             if (HotspotFeature.ENABLED && !qr.busy()) {
@@ -421,8 +445,8 @@ public final class MainActivity extends Activity implements Session.Listener {
                 true, v -> start()), 20);
         button.setEnabled(!qr.busy() && model.canStart(selected, links.keySet()));
         button.setAlpha(button.isEnabled() ? 1f : 0.5f);
-        if (VoiceFeature.ENABLED) ui.note(page, relay ? "Relay chats are text only."
-                : "Voice calls are optional. Use a headset and keep this app open. "
+        if (VoiceFeature.ENABLED && !relay) ui.note(page,
+                "Voice calls are optional. Use a headset and keep this app open. "
                 + "Calls can’t reach phone numbers or emergency services.", 12);
         qr.setup(this, ui, page, model.profile, this::redrawSetup);
         ui.note(page, "You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);

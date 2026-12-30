@@ -15,7 +15,8 @@ apps open. No login or contact upload is required.
 All four clients use the [same Rust implementation](core/), [commands and
 events](API.md) and [build recipe](build/). Text chat does not open a
 microphone. Optional [Voice Lab builds](VOICE.md) support foreground calls
-within a private-network chat. Try a [silent two-phone call](../../native/compact/#silent-call-preview)
+in a local chat and [opt-in tests across networks](VOICE.md#test-across-networks).
+Try a [silent two-phone call](../../native/compact/#silent-call-preview)
 with test frames. The older [Opus dialer](../) uses a different protocol.
 
 <p>
@@ -117,7 +118,8 @@ The request, conversation and delivery checks work as above.
 Local `mm1.` invites stay local. Failure never changes the mode for you.
 
 This option uses the [Iroh builder](https://docs.rs/iroh/1.7.0/iroh/endpoint/struct.Builder.html)
-with n0's configured production relays. There is no public peer lookup or
+with n0's public relays for [development and testing](https://docs.iroh.computer/add-a-relay).
+There is no public peer lookup or
 direct IP dialing in this mode. The relay sees IP addresses, endpoint
 IDs, timing and traffic volume. Chat content remains encrypted between the
 endpoints. The Internet profile uses its own key and storage location.

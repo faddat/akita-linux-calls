@@ -7,7 +7,7 @@ import org.json.JSONObject;
 final class VoiceFeature {
     static final boolean ENABLED = false;
 
-    static Object[] startFields(Model.Profile profile, String path, String bind) {
+    static Object[] startFields(Model.Profile profile, String path, String bind, boolean relayVoice) {
         return profile.startFields(path, bind);
     }
 
