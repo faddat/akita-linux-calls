@@ -84,6 +84,11 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
   the Rust library. It does not automate pointer clicks or iPhone lifecycle
   events.
 
+The [Android activity test](../tests/activity/) uses `window-peer` to
+build the same Mac test window and send its invite as a QR image to
+Android running under Robolectric. It also checks real chat delivery
+in both directions. The test harness launches the peer for you.
+
 ## Chat without internet
 
 1. Connect both devices to the same private Wi-Fi or wired network. The

@@ -132,6 +132,15 @@ wrong-mode rejection, one-shot field filling and stale picker callbacks.
 These checks use host memory only. Android picker behavior, real image
 providers and camera photos of physical screens need separate testing.
 
+### Activity and Mac window on the desktop
+
+The [Robolectric test](../tests/activity/) runs the Android activity
+against a SwiftUI window on an Apple Silicon Mac. It exercises picker
+cancellation, loss of the selected network, import of a real Mac QR
+image, both dial directions, receipts and a foreground restart.
+Use the [ART test](../tests/art/) to check the APK’s packaged JNI path.
+Neither check requires ADB or a connected phone.
+
 ### Optional setup screen test
 
 The test APK has a separate instrumentation component

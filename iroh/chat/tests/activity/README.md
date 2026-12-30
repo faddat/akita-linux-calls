@@ -1,0 +1,78 @@
+# Android activity and Mac window on one computer
+
+A SwiftUI window generates a real invite QR. The Android activity imports
+the PNG through a test document provider and dials the Mac with the value
+filled in by the app. There is no text copy of the Mac invite in the test
+protocol. Each app has its own Rust Iroh endpoint on IPv4 loopback.
+
+## Run on Apple Silicon
+
+Use a logged-in Mac graphical session, Xcode with Swift 6, Python 3.11+,
+a native arm64 JDK 21 and the Android SDK with platform 36 and Build Tools
+36.0.0. Start at the repository root. Choose ordinary ASCII paths without
+colons. Allow about 2 GB for the optional test dependencies and scratch.
+
+1. Build the [Mac Rust archive](../../build/) and set `LIBS` to its parent
+   directory above `mac/libmm_chat.a`.
+2. Set `JAVA_HOME` to the JDK home and `ANDROID_HOME` to the Android SDK.
+3. Download the pinned fixtures into a **new private directory**. Only this
+   step needs the Internet. It retrieves about 412 MB from Maven Central
+   and Google's Android Maven repository. It verifies the size and SHA-256
+   of every file against [the dependency list](dependencies.txt).
+4. Build the [private Android QR variant](../../android/#optional-qr-support-for-private-testing)
+   using `"$FIXTURES/core-3.6.0.jar"`. Set `APK` to the full path of
+   `manjaro-mobile-chat.apk`. Keep the combined build local.
+
+```sh
+umask 077
+FIXTURES="$HOME/mm-activity-fixtures"
+python3 -IB iroh/chat/tests/activity/fixtures.py "$FIXTURES"
+```
+
+With all inputs prepared, run the test offline. Set `--repeat` from 1 to 10.
+
+```sh
+python3 -IB iroh/chat/tests/activity/run.py \
+  --deps "$FIXTURES" --libs "$LIBS" --apk "$APK" \
+  --jdk "$JAVA_HOME" --sdk "$ANDROID_HOME" --repeat 3
+```
+
+The test rechecks each dependency before loading it. It compiles the
+Android activity and Java/JNI sources from this checkout, then compares
+the generated resources and manifest byte for byte with those entries in
+the supplied APK. It uses the generated resources. To exercise the DEX
+bridge and native code **from the APK**, run the separate [Android Runtime
+test](../art/). Matching resources alone cannot establish matching code.
+
+## What passes
+
+- Android shows the relay notice without starting the relay. When the
+  simulated file picker closes, the selected network stays selected. If
+  that address disappeared, sharing stays disabled until a new choice.
+- Android imports the Mac image with the app's PNG decoder, marks the
+  test clipboard item as sensitive and decodes its own displayed QR.
+  The Mac declines the first request. Both clients then initiate and
+  accept connections and check peer IDs.
+- The two peers confirm four deliveries including Khmer, a line break
+  and a 4,096-byte message in each direction. Each disconnect clears the
+  chat. Stopping and restarting preserves the local ID and rotates the
+  invite. No relay identity is created.
+- The test uses two temporary homes. A private pipe carries setup data
+  and synchronization markers. The chat itself uses Iroh. A 90-second
+  timeout ends the test process group. No real phone, ADB, public relay,
+  system clipboard or user account is needed.
+
+## Limits
+
+The Android side uses Robolectric 4.18.1 with API 35 and native graphics on
+the Mac. Its simulated document provider opens one temporary PNG. The
+isolated test JVM allows Robolectric to transfer the Java file descriptor.
+The standard filesystem shadow reports mode 0777 and UID zero. For the
+two temporary identity paths, the test reads the real host permissions
+without following the final symlink and maps the temporary directory
+owner to the simulated app UID. The production app keeps its checks.
+
+The Mac side runs the same offscreen [SwiftUI controller test](../../apple/tests/Window.swift)
+used by `window-check`. Widget actions on Android and controller actions on
+macOS do not establish real touch, OS permission dialogs, the system
+picker, iOS behavior, camera scanning or radio operation.

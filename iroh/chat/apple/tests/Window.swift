@@ -38,12 +38,21 @@ private func checkStorage() throws -> URL {
     return base
 }
 
-// Each write is either a 140-byte hello or a single synchronization byte.
-private func exchange(_ bytes: Data) throws -> Data {
+// The Android activity receives its first invite only as an image over
+// a private pipe. It must import that picture before it can dial.
+private func imageHello(_ id: String, _ invite: String) throws -> Data {
+    guard let image = InviteQR.image(invite),
+          let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+          !png.isEmpty, png.count <= 256 * 1024 else { throw Failure() }
+    return Data((id + String(format: "%08x", png.count)).utf8) + png
+}
+
+private func exchange(_ bytes: Data, replySize: Int? = nil) throws -> Data {
+    let count = replySize ?? bytes.count
     try FileHandle.standardOutput.write(contentsOf: bytes)
     var result = Data()
-    while result.count < bytes.count {
-        guard let block = try FileHandle.standardInput.read(upToCount: bytes.count - result.count),
+    while result.count < count {
+        guard let block = try FileHandle.standardInput.read(upToCount: count - result.count),
               !block.isEmpty else { throw Failure() }
         result.append(block)
     }
@@ -86,7 +95,7 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
     try require((image.representation(using: .png, properties: [:])?.count ?? 0) > 10_000)
 }
 
-@MainActor private func test(first: Bool) throws {
+@MainActor private func test(first: Bool, activity: Bool) throws {
     let base = try checkStorage()
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
@@ -113,7 +122,8 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
     let id = model.state.myID, invite = model.state.invite
     let local = try loopback(id, invite)
     try require(local == model.state.address)
-    let hello = try exchange(Data((id + invite).utf8))
+    let outgoing = activity ? try imageHello(id, invite) : Data((id + invite).utf8)
+    let hello = try exchange(outgoing, replySize: 140)
     let peer = String(decoding: hello.prefix(64), as: UTF8.self)
     let ticket = String(decoding: hello.dropFirst(64), as: UTF8.self)
     let remote = try loopback(peer, ticket)
@@ -176,8 +186,8 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
         umask(0o077)
         do {
             let args = CommandLine.arguments
-            try require(args.count == 2 && ["first", "second"].contains(args[1]))
-            try test(first: args[1] == "first")
+            try require(args.count == 2 && ["first", "second", "activity"].contains(args[1]))
+            try test(first: args[1] == "first", activity: args[1] == "activity")
         } catch { exit(1) }
     }
 }
