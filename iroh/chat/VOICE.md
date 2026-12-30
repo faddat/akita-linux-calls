@@ -8,7 +8,8 @@ people on a private network. It cannot dial a phone number or emergency services
 
 ## Try it
 
-For a silent demonstration, use the [two virtual Manjaro phones](../../native/compact/#silent-call-preview).
+For a silent demonstration, use the [compact virtual pair](../../native/compact/#silent-call-preview)
+or the [two full Manjaro desktops](../../native/apps/#silent-calls-on-two-desktops).
 They exchange deterministic test frames without a microphone, speakers or
 an Internet route. Both directions, one-way mute, recovery and text delivery
 during a call worked in the virtual pair.
@@ -161,8 +162,10 @@ a blocked output pipe and text fallback with a legacy peer in either role.
 | --- | --- |
 | [Two GTK windows and ALSA](linux/#synthetic-testing) | Real Linux windows on separate private displays and a separate file-backed ALSA test |
 | [Android and Mac](tests/activity/#silent-calls) | Android activity in Robolectric, offscreen SwiftUI, simulated permission choices and synthetic audio |
+| [Swift and ARM64](tests/art/#swift-calls-with-android-or-linux) | Mac Swift bridge paired separately with the APK bridge on ART and the ARM64 Linux helper over two isolated loopbacks |
 | [Simulated Wi-Fi](../../native/compact/wlan/sim/#silent-voice-test) | Two ARM Linux peers or Manjaro and the APK's Java and JNI bridge under Android Runtime |
 | [Virtual phone pair](../../native/compact/#silent-call-preview) | Two booted Manjaro sessions with the GTK client, on-screen keyboard and test audio |
+| [Full app pair](../../native/apps/#silent-calls-on-two-desktops) | Two Manjaro desktops with an additional temporary call launcher and a headless helper test |
 
 These checks do not measure real microphone access, speaker routing, echo,
 latency, battery life or radio coverage. Do not depend on this for emergencies.

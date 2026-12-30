@@ -95,7 +95,7 @@ def check_artifacts(app):
 
 
 class Peer:
-    def __init__(self, stack, prefix, android):
+    def __init__(self, stack, prefix, android, *, voice=False):
         self.command_pipe = android
         self.label = "ART" if android else "Linux"
         command = DEX if android else [WORK + "/mm-chat", "--stdio"]
@@ -104,7 +104,7 @@ class Peer:
             stderr=subprocess.DEVNULL, bufsize=0)
         stack.callback(self.close)
         directory = "/art-test" if android else "/cli-test"
-        self.send("start", dir=WORK + directory, bind="127.0.0.1", port=0)
+        self.send("start", dir=WORK + directory, bind="127.0.0.1", port=0, **({"voice": True} if voice else {}))
         self.accept_ready(self.expect("ready"))
 
     def accept_ready(self, ready):
@@ -146,19 +146,29 @@ class Peer:
         if self.command_pipe:
             check(self.read() == b"ok", self.label + " command")
 
-    def expect(self, kind, **fields):
+    def poll(self):
         if self.command_pipe:
-            until = time.monotonic() + 15
-            while True:
-                self.write(b"poll")
-                line = self.read()
-                if line != b"empty":
-                    break
-                check(time.monotonic() < until, self.label + " poll deadline")
-                time.sleep(.08)
+            self.write(b"poll")
+            line = self.read()
+            if line == b"empty":
+                return None
+        elif not select.select([self.process.stdout], [], [], 0)[0]:
+            return None
         else:
             line = self.read()
         event = json.loads(line.decode("utf-8"))
+        check(type(event) is dict, self.label + " event")
+        return event
+
+    def event(self):
+        until = time.monotonic() + 15
+        while (event := self.poll()) is None:
+            check(time.monotonic() < until, self.label + " poll deadline")
+            time.sleep(.01)
+        return event
+
+    def expect(self, kind, **fields):
+        event = self.event()
         check(event["type"] == kind, self.label + " " + kind)
         for name, value in fields.items():
             check(type(event[name]) is type(value) and event[name] == value, "event mismatch")

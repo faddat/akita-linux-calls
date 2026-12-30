@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Call Preview</title>
+  <defs>
+    <linearGradient id="night" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#254967"/><stop offset="1" stop-color="#102339"/>
+    </linearGradient>
+    <linearGradient id="jade" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#8afad3"/><stop offset="1" stop-color="#37d8a2"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="10" width="114" height="114" rx="30" fill="#071828"/>
+  <rect x="7" y="5" width="114" height="114" rx="30" fill="url(#night)"/>
+  <path d="M36 26c4-2 9 0 11 4l8 15c2 4 1 8-2 11l-7 6c6 10 14 18 24 22l6-8c3-4 7-5 11-3l15 7c4 2 6 7 4 11l-4 8c-2 5-7 7-12 7C56 103 29 77 23 45c-1-6 1-11 6-15z"
+        fill="url(#jade)"/>
+  <path d="M67 40v8m11-20v31m11-23v16m11-12v8" stroke="#cfedff" stroke-width="6" stroke-linecap="round"/>
+</svg>

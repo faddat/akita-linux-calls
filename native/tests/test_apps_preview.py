@@ -200,6 +200,58 @@ class PreviewTests(unittest.TestCase):
             self.assertIn("requires --pair --headless", err.getvalue())
         self.popen.assert_not_called()
 
+    def test_silent_calls_requires_separate_pair(self):
+        for flags in ((), ("--headless",), ("--pair", "--copy-invite"), ("--host-chat",),
+                      ("--pair", "--headless", "--check-chat")):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                self.invoke("--silent-calls", "/helper", "0" * 64, *flags)
+            self.assertIn("--silent-calls requires --pair", err.getvalue())
+        self.popen.assert_not_called()
+
+    def test_silent_calls_refuse_helper_before_qemu(self):
+        with self.assertRaisesRegex(SystemExit, "AKITA_CHAT_SHA256"):
+            self.invoke("--pair", "--silent-calls", "/helper", "wrong")
+        self.popen.assert_not_called()
+
+    def test_silent_calls_installed_after_load_before_first_pin(self):
+        def install(ssh, name, bundle):
+            self.assertIs(self.ssh, ssh)
+            self.assertEqual(self.load.call_count, 2)
+            self.ssh.assert_not_called()
+            self.prompt.assert_not_called()
+            self.assertEqual(bundle, "temporary")
+
+        with patch("apps.silent.prepare", return_value="temporary") as prepare, \
+                patch("apps.silent.install", side_effect=install) as add, \
+                patch("apps.silent_check.run") as check:
+            self.assertEqual(self.invoke("--pair", "--silent-calls", "/helper", "0" * 64), 0)
+            prepare.assert_called_once_with("/helper", "0" * 64)
+            self.assertEqual([c.args[1] for c in add.call_args_list], ["one", "two"])
+            self.assertEqual(self.prompt.call_count, 2)
+            check.assert_not_called()
+        self.assertIn("Open Call Preview", self.output.getvalue())
+
+    def test_silent_call_check_after_both_seats_reaps_guests_on_error(self):
+        def fail():
+            self.assertEqual([c.args[0] for c in self.ssh.call_args_list if c.args[1] == [preview.CHECK]],
+                             ["one", "two"])
+            raise RuntimeError("synthetic call failed")
+
+        with patch("apps.silent.prepare"), patch("apps.silent.install"), \
+                patch("apps.silent_check.run", side_effect=fail), self.assertRaisesRegex(SystemExit, "synthetic call"):
+            self.invoke("--pair", "--headless", "--silent-calls", "/helper", "0" * 64)
+        self.assertEqual([c.args[0] for c in self.ssh.call_args_list if c.args[1] == [preview.POWER_OFF]],
+                         ["two", "one"])
+        self.prompt.assert_not_called()
+
+    def test_silent_install_failure_never_prompts(self):
+        with patch("apps.silent.prepare"), patch("apps.silent.install", side_effect=RuntimeError("install failed")), \
+                self.assertRaisesRegex(SystemExit, "install failed"):
+            self.invoke("--pair", "--silent-calls", "/helper", "0" * 64)
+        self.prompt.assert_not_called()
+        for proc in self.procs:
+            proc.terminate.assert_called_once()
+
     def test_invite_requires_interactive_pair(self):
         for flags in ((), ("--headless",), ("--pair", "--headless"), ("--pair", "--headless", "--check-chat")):
             with self.subTest(flags=flags), redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):

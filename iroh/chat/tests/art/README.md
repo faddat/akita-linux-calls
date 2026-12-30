@@ -74,6 +74,60 @@ The two fixtures exchange their current direct invites. Each binds a test socket
 
 This is an app bridge test. It does not run SwiftUI, open the Android activity, or exercise a real Wi-Fi or cellular link.
 
+## Swift calls with Android or Linux
+
+Use the same private ARM64 test tree. Supply its APK, matching JNI library
+and Linux helper from [voice builds](../../build/#optional-voice-builds).
+Keep all three files present for the sandbox checks, even when testing only
+one endpoint. On the Mac, use the matching voice-enabled static library
+and a fresh private output directory.
+
+```sh
+umask 077
+mkdir -m 700 "$HOME/mm-swift-voice"
+(
+  cd iroh/chat
+  xcrun --sdk macosx swiftc -swift-version 6 -target arm64-apple-macosx14.0 \
+    -DMM_VOICE -Xcc -DMM_VOICE -parse-as-library -import-objc-header mm_chat.h \
+    apple/State.swift apple/Bridge.swift tests/art/ApplePeer.swift \
+    "$VOICE_LIBS/mac/libmm_chat.a" -framework CoreFoundation -framework Security \
+    -framework SystemConfiguration -framework Foundation -framework Network \
+    -lobjc -liconv -lresolv -o "$HOME/mm-swift-voice/ApplePeer"
+)
+```
+
+Prepare a dedicated private wrapper per target as above. Each wrapper
+runs just one of these commands in the loopback-only ARM lab.
+
+```sh
+# ANDROID_WRAPPER
+python3 -IB apple_art.py --voice --android "$LAB_LAUNCHER" "$LAB_DIRECTORY"
+# LINUX_WRAPPER
+python3 -IB apple_art.py --voice --linux "$LAB_LAUNCHER" "$LAB_DIRECTORY"
+```
+
+Run each test separately from the Mac checkout.
+
+```sh
+peer="$HOME/mm-swift-voice/ApplePeer"
+python3 -IB iroh/chat/tests/art/apple_art.py --voice "$peer" "$ANDROID_WRAPPER"
+python3 -IB iroh/chat/tests/art/apple_art.py --voice --linux-peer "$peer" "$LINUX_WRAPPER"
+```
+
+The two sides must agree on mode and target. To test ordinary chat with
+Linux, omit `--voice` from both commands, use the plain Mac fixture and
+keep `--linux-peer` on the Mac and `--linux` on the ARM side.
+
+Each voice run declines an initial chat, connects twice with roles
+reversed, declines a call and then answers a fresh one in each chat.
+The endpoints submit 24 distinct synthetic frames per phase. The receiver
+checks the session, call, sequence and exact pattern. It requires at least
+half the expected frames in each direction, zero caller frames while muted,
+and verifies resumed media. Each call stays active while Khmer text and
+a 4,096-byte reply cross the link. The test uses the actual Swift bridge
+and the APK's Java and JNI bridge or the Linux executable. Audio hardware,
+mobile permissions, the iOS runtime and physical radios are outside its scope.
+
 ## Simulated Wi-Fi
 
 The [Android and Manjaro wireless test](../../../../native/compact/wlan/sim/#android-apk-and-manjaro)

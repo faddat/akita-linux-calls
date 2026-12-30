@@ -67,6 +67,41 @@ the two screens, then choose **Accept** on phone one. Send a message
 and reply. **Delivered** means the other endpoint acknowledged receipt.
 Disconnecting clears the conversation. Use **Stop** to retire the invite.
 
+### Silent calls on two desktops
+
+Keep all the desktop apps and add **Call Preview** for this boot. Use an
+absolute path to the [voice-enabled static ARM64 helper](../../iroh/chat/build/#optional-voice-builds)
+and its SHA-256 from a trusted build. Choose one command.
+
+```sh
+# Interactive
+python3 -IB native/apps/preview.py "$lab" --pair --silent-calls "$VOICE_HELPER" "$VOICE_SHA256"
+
+# Automatic checks and clean power-off
+python3 -IB native/apps/preview.py "$lab" --pair --headless --silent-calls "$VOICE_HELPER" "$VOICE_SHA256"
+```
+
+1. Choose two temporary PINs at the terminal and unlock both phones.
+2. Open **Call Preview** on each. Look for **Silent preview**.
+3. Tap **Start sharing** on each and then **Exchange preview invites**
+   on both within 30 seconds. Tap **Connect** on just one phone.
+4. Compare both full IDs across the screens and choose **Accept** on the
+   other phone. Chat and call consent are separate.
+5. Tap **Call** and then **Answer** on the other phone within 25 seconds.
+   Both should report **Test frames received**. Send a message during the
+   call. Try **Mute** for at least five seconds, **Unmute** and **End call**.
+
+The temporary launcher has its own local identity and uses generated audio
+with no microphone or speaker. It checks the private pair and refuses other
+network layouts. Its files disappear with the guest. The source image and
+regular Mobile Chat launcher stay unchanged. Use this option separately
+from `--copy-invite`, `--host-chat` and `--check-chat`.
+
+The automated check starts both desktops and runs their helpers as
+`handset`. It checks explicit acceptance, decline, test audio in both
+directions, mute, recovery, message receipts, role reversal and clean
+shutdown. The interactive steps above also test the GTK controls.
+
 ### Mac and one phone
 
 Run the [Mac app](../../iroh/chat/apple/) alongside the `--host-chat`

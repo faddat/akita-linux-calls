@@ -108,6 +108,9 @@ def power_off(name, proc):
 def run(args):
     names = lab.NAMES if args.pair else lab.NAMES[:1]
     procs = []
+    if args.silent_calls:
+        from apps import silent
+        bundle = silent.prepare(*args.silent_calls)
     try:
         for i, name in enumerate(names, 1):
             with Path(name, "qemu.log").open("xb") as log:
@@ -121,6 +124,10 @@ def run(args):
             except (TimeoutError, RuntimeError):
                 # The loader can include raw SSH output in its exceptions.
                 raise RuntimeError(f"Phone {name} failed the private loader or Manjaro checks") from None
+        if args.silent_calls:
+            for name in names:
+                silent.install(lab.ssh, name, bundle)
+            del bundle
         for name in names:
             start(name, args.headless)
         if args.headless:
@@ -130,7 +137,13 @@ def run(args):
                 if args.check_chat:
                     from apps import chat_check
                     chat_check.run()
+                if args.silent_calls:
+                    from apps import silent_check
+                    silent_check.run()
         else:
+            if args.silent_calls:
+                print("Open Call Preview on both desktops. Calls use test frames with no microphone or sound.",
+                      flush=True)
             print("Close a QEMU window or press Ctrl+C here to discard the preview.", flush=True)
             if args.copy_invite:
                 from apps import copy_invite
@@ -199,10 +212,14 @@ def main(argv=None):
                         help="Offer to fill phone two’s empty Mobile Chat invite field in an interactive --pair")
     parser.add_argument("--host-chat", action="store_true",
                         help="Offer a private loopback invite for one virtual phone and a local Mac client")
+    parser.add_argument("--silent-calls", nargs=2, metavar=("ARM64_HELPER", "SHA256"),
+                        help="Add Call Preview to a temporary pair. With --headless, test calls and chat")
     parser.add_argument("--accel", choices=("hvf", "kvm", "tcg"), default=(
         "hvf" if sys.platform == "darwin" and platform.machine() == "arm64" else
         "kvm" if platform.machine() == "aarch64" and Path("/dev/kvm").exists() else "tcg"))
     args = parser.parse_args(argv)
+    if args.silent_calls and (not args.pair or args.copy_invite or args.host_chat or args.check_chat):
+        parser.error("--silent-calls requires --pair without --copy-invite, --host-chat or --check-chat")
     if args.check_chat and not (args.pair and args.headless):
         parser.error("--check-chat requires --pair --headless")
     if args.copy_invite and (not args.pair or args.headless):

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Manual invite exchange for the two isolated compact QEMU phones.
+"""Manual invite exchange for two isolated QEMU phones.
 
 On the sharing page show a button only if available(chat). Construct
 Exchange(chat) on a tap and call poll() from the existing GTK timer. None
@@ -20,6 +20,7 @@ import stat
 import time
 
 
+FULL_DESKTOP = Path(__file__).resolve().parent == Path("/usr/local/lib/akita/call-preview")
 PORT = 24771
 MAGIC = b"MMP1"
 EMPTY = bytes(12)
@@ -82,6 +83,11 @@ def _invite(value, address):
 
 def check_link(address):
     """Require one end of the isolated two-machine QEMU link."""
+    if FULL_DESKTOP:
+        # Only the ephemeral full desktop includes the second network adapter.
+        # Never fall back to a different profile if its validation fails.
+        from full_pair import check_link as check_full_link
+        return check_full_link(address)
     _require(address in ("10.77.0.1", "10.77.0.2"))
     marker = "/etc/akita-compact-mode"
     info = os.lstat(marker)

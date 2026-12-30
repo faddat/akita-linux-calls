@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Exercise Swift and an ARM64 APK on separate lab loopbacks over a private pipe."""
+"""Exercise Swift and an ARM64 APK or Linux helper over two isolated loopbacks."""
 import base64
 from contextlib import ExitStack
 from importlib.util import module_from_spec, spec_from_file_location
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 spec = spec_from_file_location("chat_art", Path(__file__).resolve().with_name("run.py"))
 art = module_from_spec(spec)
@@ -24,7 +25,7 @@ check = art.check
 
 
 class ApplePeer(art.Peer):
-    def __init__(self, stack, program):
+    def __init__(self, stack, program, *, voice=False):
         self.command_pipe = True
         self.label = "Swift"
         directory = stack.enter_context(tempfile.TemporaryDirectory())
@@ -32,7 +33,7 @@ class ApplePeer(art.Peer):
             [program], cwd=directory, env=dict(PATH=os.defpath, TMPDIR=directory, HOME=directory),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         stack.callback(self.close)
-        self.write(b"start")
+        self.write(b"start-voice" if voice else b"start")
         check(self.read() == b"ok", "Swift start")
         self.accept_ready(self.expect("ready"))
 
@@ -102,7 +103,7 @@ class Wire:
                     size = int.from_bytes(read(self.rx, 2), "big")
                     if size in (0, END):
                         self.markers += 1
-                        check(self.markers <= 16, "stage limit")
+                        check(self.markers <= 32, "stage limit")
                         self.stages.put(size)
                         if size == END:
                             return
@@ -135,10 +136,113 @@ def private_pipes(rx, tx):
         check(stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode), "private pipe")
 
 
-def exercise(peer, apple, rx, tx):
+TICKS = 24
+
+
+def frames(tag, phase, caller):
+    """Distinct synthetic patterns for every direction, mute phase and tick."""
+    return [base64.b64encode(bytes([tag, phase, int(caller), tick]) +
+                            (bytes(range(256)) * 3)[:636]).decode("ascii") for tick in range(TICKS)]
+
+
+class Audio:
+    def __init__(self, peer, other, caller):
+        self.peer, self.other, self.caller = peer, other, caller
+        self.call = self.last = 0
+        ready = peer.expect("voice", state="ready", call=0, muted=False, peer=other)
+        self.session = ready.get("session")
+        check(type(self.session) is str and re.fullmatch("[a-f0-9]{16}", self.session), "voice session")
+        self.seq = -1
+
+    def send(self, action, **fields):
+        if action != "call":
+            fields["call"] = self.call
+        self.peer.send("voice_" + action, session=self.session, **fields)
+
+    def state(self, name, muted=False):
+        info = self.peer.expect("voice", state=name, peer=self.other, session=self.session, muted=muted)
+        number = info.get("call")
+        check(type(number) is int, "integer call number")
+        if name in ("dialing", "ringing"):
+            check(self.last < number < 2**31 and not self.call, "fresh call")
+            self.call = self.last = number
+        elif name == "ready":
+            self.call = 0
+        check(number == self.call, "matching call")
+
+    def begin(self, wire):
+        for answer in (False, True):
+            if self.caller:
+                self.send("call")
+                self.state("dialing")
+            else:
+                self.state("ringing")
+                self.send("accept" if answer else "end")
+            if answer:
+                self.state("active")
+            else:
+                self.state("ended")
+                self.state("ready")
+            wire.barrier()
+
+    def receive(self, event, pending):
+        seq = event.get("seq")
+        check(event.get("type") == "voice_frame" and event.get("session") == self.session
+              and type(event.get("call")) is int and event["call"] == self.call
+              and type(seq) is int and self.seq < seq < 2**32
+              and type(event.get("data")) is str and event["data"] in pending, "unexpected audio")
+        self.seq = seq
+        pending.remove(event["data"])
+
+    def media(self, wire, tag, phase):
+        # The caller keeps submitting a known test pattern during mute. No
+        # packet from that phase may reach the other endpoint.
+        if self.caller and phase:
+            self.send("mute", muted=phase == 1)
+            self.state("active", muted=phase == 1)
+        outbound = frames(tag, phase, self.caller)
+        pending = set() if phase == 1 and not self.caller else set(frames(tag, phase, not self.caller))
+
+        def drain(until):
+            while (left := until - time.monotonic()) > 0:
+                event = self.peer.poll()
+                if event is None:
+                    time.sleep(min(left, .004))
+                else:
+                    self.receive(event, pending)
+
+        wire.barrier()
+        start = time.monotonic()
+        for tick, data in enumerate(outbound, 1):
+            self.send("frame", data=data)
+            drain(start + tick * .020)
+        drain(time.monotonic() + .28)
+        check(len(pending) <= TICKS // 2, "audio loss")
+        wire.barrier()
+
+    def end(self):
+        if self.caller:
+            self.send("end")
+        self.state("ended")
+        self.state("ready")
+
+
+def disconnect(peer, voice):
+    event = peer.event()
+    if voice and event.get("type") == "voice":
+        check(event.get("state") == "unavailable" and event.get("session") == voice.session
+              and event.get("peer") == voice.other and type(event.get("call")) is int
+              and event["call"] == 0 and event.get("muted") is False, "voice stop")
+        event = peer.event()
+    check(event.get("type") == "disconnected" and event.get("reason") == "ended", "chat end")
+
+
+def exercise(peer, apple, rx, tx, *, voice=False, linux=False):
     private_pipes(rx, tx)
-    write(tx, b"MMT1" + peer.invite.encode("ascii"))
-    check(read(rx, 4) == b"MMT1", "link header")
+    header = {(False, False): b"MMT1", (True, False): b"MMV2",
+              (False, True): b"LMT1", (True, True): b"LMV2"}[voice, linux]
+    write(tx, header + peer.invite.encode("ascii"))
+    check(read(rx, 4) == header, "link header")
     invite = read(rx, 76)
     other, port = remote(invite, peer)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -157,7 +261,12 @@ def exercise(peer, apple, rx, tx):
                 peer.expect("disconnected", reason="declined")
             else:
                 peer.expect("connected", peer=other)
+                audio = Audio(peer, other, caller) if voice else None
                 wire.barrier()
+                if audio:
+                    audio.begin(wire)
+                    for phase in range(3):
+                        audio.media(wire, tag, phase)
                 for send, text in ((caller, "សួស្តី 🌿\n\t\"ឆ្លើយតប\" e\u0301"),
                                    (not caller, "🌏" * 1024)):
                     if send:
@@ -166,34 +275,37 @@ def exercise(peer, apple, rx, tx):
                     else:
                         peer.expect("message", peer=other, text=text, tag=tag)
                     wire.barrier()
+                if audio:
+                    audio.end()
+                    wire.barrier()
                 if not caller:
                     peer.send("disconnect")
-                peer.expect("disconnected", reason="ended")
+                disconnect(peer, audio)
             wire.barrier()
         wire.barrier(END)
     peer.stop()
 
 
-def android(prefix):
+def arm_peer(prefix, *, voice, linux):
     private_pipes(0, 1)
     app = art.check_sandbox(prefix)
     with ExitStack() as stack:
-        key = art.prepare(stack, app, "art-test")
-        peer = art.Peer(stack, prefix, True)
+        key = art.prepare(stack, app, "cli-test" if linux else "art-test")
+        peer = art.Peer(stack, prefix, not linux, voice=voice)
         art.key_check(key)
-        exercise(peer, False, 0, 1)
+        exercise(peer, False, 0, 1, voice=voice, linux=linux)
 
 
-def mac(args):
+def mac(args, *, voice, linux):
     check(sys.platform == "darwin" and len(args) == 2 and
           all(Path(p).is_absolute() and os.access(p, os.X_OK) for p in args),
           "Mac fixture and private lab launcher")
     with ExitStack() as stack:
-        peer = ApplePeer(stack, args[0])
+        peer = ApplePeer(stack, args[0], voice=voice)
         lab = stack.enter_context(subprocess.Popen([args[1]], stdin=subprocess.PIPE,
                                                    stdout=subprocess.PIPE, bufsize=0))
         try:
-            exercise(peer, True, lab.stdout.fileno(), lab.stdin.fileno())
+            exercise(peer, True, lab.stdout.fileno(), lab.stdin.fileno(), voice=voice, linux=linux)
             check(lab.wait(timeout=12) == 0 and not lab.stdout.read(1), "lab shutdown")
         finally:
             if lab.poll() is None:
@@ -206,12 +318,17 @@ if __name__ == "__main__":
     signal.signal(signal.SIGALRM, art.deadline)
     signal.signal(signal.SIGTERM, art.deadline)
     signal.alarm(75)
-    guest = sys.argv[1:2] == ["--android"]
+    args = sys.argv[1:]
+    voice = args[:1] == ["--voice"]
+    if voice:
+        args = args[1:]
+    guest = args[:1] in (["--android"], ["--linux"])
+    linux = args[:1] in (["--linux"], ["--linux-peer"])
     try:
         if guest:
-            android(sys.argv[2:])
+            arm_peer(args[1:], voice=voice, linux=linux)
         else:
-            mac(sys.argv[1:])
+            mac(args[1:] if linux else args, voice=voice, linux=linux)
     except art.Failure as error:
         sys.exit("FAIL Swift/ART: " + str(error))
     except (Exception, KeyboardInterrupt) as error:
@@ -219,4 +336,6 @@ if __name__ == "__main__":
     finally:
         signal.alarm(0)
     if not guest:
-        print("PASS Swift ↔ APK on ART, decline, 2 connections, 4 UTF-8 receipts, clean stop")
+        target = "ARM Linux" if linux else "APK on ART"
+        calls = ", 2 silent calls, mute and resume" if voice else ""
+        print(f"PASS Swift ↔ {target}, decline, 2 connections, 4 UTF-8 receipts{calls}, clean stop")

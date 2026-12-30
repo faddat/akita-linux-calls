@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Call Preview
+Comment=Try a silent test call with the other virtual phone
+Exec=/usr/bin/python3 -I -B /usr/local/lib/akita/call-preview/voice_demo.py --voice
+Icon=/usr/local/lib/akita/call-preview/FullCalls.svg
+Terminal=false
+Categories=Network;Chat;Telephony;
+Keywords=Manjaro;VoIP;Iroh;Chat;Test;
+X-Purism-FormFactor=Workstation;Mobile;

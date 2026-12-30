@@ -54,6 +54,11 @@ def main():
     if sys.argv[1:] != ["--voice"]:
         raise SystemExit("Use the Call Preview launcher.")
     options = app.arguments()
+    if preview_pair.FULL_DESKTOP:
+        # The desktop retains its usual text client. Keep separate helper
+        # binaries and temporary identities even when both are running.
+        options.helper = str(Path(__file__).resolve().with_name("mm-chat"))
+        os.environ["XDG_STATE_HOME"] = "/run/user/1000"
     try:
         addresses = app.chat.local_addresses()
         if len(addresses) != 1:

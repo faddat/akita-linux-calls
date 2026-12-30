@@ -37,7 +37,8 @@ from the Android APK. The physical Pixel radio still needs an association test.
 terminal, settings, calculator, notes, messaging, contacts, maps, dialers,
 camera, photo viewer, music and video. Open two phones on a private LAN
 or [connect the Mac app to one virtual phone](native/apps/#mac-and-one-phone).
-The preview also includes a headless chat test.
+You can add [Call Preview to both desktops](native/apps/#silent-calls-on-two-desktops)
+for one boot. Try the touchscreen controls or run the automatic call and chat test.
 
 <p>
   <img src="docs/screens/mobile-home.png" width="23%" alt="Manjaro Mobile home screen and favorite apps">

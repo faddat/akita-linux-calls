@@ -49,6 +49,44 @@ private func loopback(_ invite: String) throws -> (id: String, port: Int) {
     return (raw.prefix(32).map { String(format: "%02x", $0) }.joined(), port)
 }
 
+#if MM_VOICE
+// Only v1 local control and synthetic PCM pass through these pipes. No device
+// API, peer-supplied sequence number or Linux expiry belongs in a command.
+private func voiceCommand(_ type: String, _ obj: [String: Any], _ data: Data) throws -> Command {
+    // JSONSerialization collapses duplicate keys. This flat schema has no
+    // possible comma inside a valid field, so require one fewer than its keys.
+    guard data.filter({ $0 == 0x2c }).count == obj.count - 1,
+          let session = obj["session"] as? String, session.utf8.count == 16,
+          session.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+        throw Failure()
+    }
+    if type == "voice_call" {
+        try check(obj.count == 2)
+        return Command(type: type, session: session)
+    }
+    guard let number = obj["call"] as? NSNumber, CFGetTypeID(number) == CFNumberGetTypeID(),
+          !CFNumberIsFloatType(number), let call = number as? Int,
+          (1...2_147_483_647).contains(call) else { throw Failure() }
+    var result = Command(type: type, session: session, call: call)
+    switch type {
+    case "voice_accept", "voice_end":
+        try check(obj.count == 3)
+    case "voice_mute":
+        guard obj.count == 4, let muted = obj["muted"] as? NSNumber,
+              CFGetTypeID(muted) == CFBooleanGetTypeID() else { throw Failure() }
+        result.muted = muted.boolValue
+    case "voice_frame":
+        guard obj.count == 4, let encoded = obj["data"] as? String, encoded.utf8.count == 856,
+              let pcm = Data(base64Encoded: encoded), pcm.count == 640,
+              pcm.base64EncodedString() == encoded else { throw Failure() }
+        result.data = encoded
+    default:
+        throw Failure()
+    }
+    return result
+}
+#endif
+
 // Build a fresh app Command from only the fields used by the test protocol.
 private func command(_ data: Data) throws -> Command {
     guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -70,6 +108,10 @@ private func command(_ data: Data) throws -> Command {
     case "disconnect":
         try check(obj.count == 1)
         return Command(type: type)
+    #if MM_VOICE
+    case "voice_call", "voice_accept", "voice_end", "voice_mute", "voice_frame":
+        return try voiceCommand(type, obj, data)
+    #endif
     default:
         throw Failure()
     }
@@ -86,11 +128,22 @@ private func encode(_ event: Event) throws -> Data {
     fields["text"] = event.text
     fields["code"] = event.code
     fields["reason"] = event.reason
+    #if MM_VOICE
+    fields["state"] = event.state
+    fields["session"] = event.session
+    fields["call"] = event.call
+    fields["muted"] = event.muted
+    fields["data"] = event.data
+    fields["seq"] = event.seq
+    #endif
     return try JSONSerialization.data(withJSONObject: fields)
 }
 
 private func serve(_ work: URL) throws {
     let start = try Command.start(.direct, in: work, host: "127.0.0.1")
+    #if MM_VOICE
+    try check(start.voice == true)
+    #endif
     guard let path = start.dir, start.bind == "127.0.0.1", start.port == 0, start.profile == nil,
           URL(fileURLWithPath: path).deletingLastPathComponent().path == work.path else { throw Failure() }
     try directory(path)
@@ -133,7 +186,11 @@ private func serve(_ work: URL) throws {
             var info = stat()
             try check(isatty(fd) == 0 && fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFIFO)
         }
+        #if MM_VOICE
+        try check(line() == Data("start-voice".utf8))
+        #else
         try check(line() == Data("start".utf8))
+        #endif
         let root = URL(fileURLWithPath: tmp, isDirectory: true)
         try directory(root.path)
         let work = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
