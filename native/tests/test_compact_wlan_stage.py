@@ -121,6 +121,8 @@ class StageTests(unittest.TestCase):
         files = stage.additions()
         for p in {str(p) for f in files for p in Path(f).parents} - stage.directories():
             (self.root / p).mkdir(parents=True, exist_ok=True)
+            # Model the base image even when the test host uses umask 0002.
+            (self.root / p).chmod(0o755)
         put(self.root / "etc/akita-compact-mode", b"akita\n", 0o444)
         put(self.root / "etc/passwd", b"root:x:0:0::/root:/bin/sh\nhandset:x:1000:1000::/home/handset:/bin/sh\n")
         put(self.root / "etc/group", b"root:x:0:\nhandset:x:1000:\n")
@@ -289,8 +291,9 @@ class StageTests(unittest.TestCase):
 
     def test_unsafe_source_or_root_parent(self):
         path = self.root / "usr/share/polkit-1/rules.d"
-        path.chmod(0o777)
-        self.refuse()
+        for mode in (0o775, 0o757, 0o777):
+            path.chmod(mode)
+            self.refuse()
         path.chmod(0o755)
         script = self.references[stage.LIB + "/control.py"]
         script.chmod(0o666)
