@@ -148,3 +148,30 @@ acceptance, power management, thermal safety and radio operation cannot be
 inferred from this check. Keep every generated package private. This
 directory contains no installer. Do not pass these images to the existing
 USB root loader, use them as recovery media, or relock a device with them.
+
+### Check the locally signed package on a virtual board
+
+The Wi-Fi and USB variant passed [offline owner signing](../../boot/owner/)
+with a fresh development key and the matching Pixel 8a factory archive.
+The stock Google verification metadata does not match this key. Neither
+signing nor the following test changes a bootloader or contacts a phone.
+
+After the compact audit above and local signing, use the same private
+directory containing `boot/`, `unsigned/` and `owner/`. Use Python 3.11+,
+the owner tools and QEMU. Supply absolute paths. Here `tools` still names
+the `system` subdirectory used for the unsigned build.
+
+```sh
+python3 -IB native/compact/check_handoff.py "$out" \
+  --factory "$FACTORY" --tools "$(cd "$tools/.." && pwd -P)"
+```
+
+The check repeats the local signature and hash checks, extracts the
+packaged kernel and ramdisks, checks them against the board files and
+boots them on a diskless QEMU `virt` machine without a network adapter.
+QEMU supplies the virtual device tree. The Pixel overlay is checked
+offline. The guest verified its embedded root, switched to Manjaro and
+reached systemd 255. The expected final marker is `STOP GUARDS` because
+the Pixel profile must refuse to start a keypad on the wrong board.
+This verifies early boot and board separation. It leaves physical
+bootloader acceptance, Pixel display and touch testing outstanding.
