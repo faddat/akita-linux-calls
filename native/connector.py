@@ -102,6 +102,23 @@ def query_akita(root=Path("/")) -> bool:
              and (root / "run/akita/transport").read_bytes() == b"akita usb0 169.254.42.1\n"
              and b"akita.lab=virt" not in (root / "proc/cmdline").read_bytes().split(),
              "Expected a physical Akita RAM session")
+    return _query_panel(root)
+
+
+def query_embedded(root=Path("/")) -> bool:
+    """Use the same DRM query on the embedded Akita build without USB access."""
+    root = Path(root).resolve(strict=True)
+    _require((root / "proc/device-tree/compatible").read_bytes() == b"google,zuma-akita\0google,zuma\0"
+             and (root / "run/akita/boot-source").read_bytes() == b"embedded\n"
+             and (root / "run/akita/model").read_bytes() == b"akita\n"
+             and (root / "etc/akita-compact-mode").read_bytes() == b"akita\n"
+             and not any(arg == b"--" or arg.startswith((b"akita.lab", b"akita.panel", b"akita.peer"))
+                         for arg in (root / "proc/cmdline").read_bytes().split()),
+             "Expected an embedded Akita RAM session")
+    return _query_panel(root)
+
+
+def _query_panel(root):
     panel, node, rdev, identifier = _panel(root)
     if _connected(panel):
         return False

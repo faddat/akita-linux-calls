@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Set up a temporary Manjaro Mobile PIN on this display
+Wants=systemd-logind.service dbus.socket
+After=systemd-user-sessions.service systemd-logind.service systemd-udev-trigger.service dbus.socket
+ConditionPathExists=/run/akita/boot-source
+ConditionPathExists=!/run/akita/seat-started
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/akita/compact/first_boot.py
+LimitCORE=0
+UMask=0077
+StandardInput=null
+StandardOutput=journal+console
+StandardError=null
+Restart=no
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

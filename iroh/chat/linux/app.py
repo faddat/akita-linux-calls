@@ -15,6 +15,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # The desktop launcher uses Python isolated mode.
 import chat  # noqa: E402
 
+# Only the compact two-phone virtual image includes this optional module.
+preview_pair = None
+if (HERE / "preview_pair.py").is_file():
+    import preview_pair
+
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -91,6 +96,7 @@ class MobileChat(Gtk.Application):
         super().__init__(application_id="org.manjaro.MobileChat")
         self.options = options
         self.window = self.endpoint = self.chat = self.page = None
+        self.exchange = self.exchange_button = None
         self.relay_setup = False
         self.bubbles = {}
 
@@ -140,6 +146,8 @@ class MobileChat(Gtk.Application):
         state = self.chat.state if self.chat else "setup"
         self.banner(self.chat.notice if self.chat else "")
         if state != self.page:
+            self.end_exchange()
+            self.exchange_button = None
             self.page = state
             self.bubbles.clear()
             self.entry = self.editor = self.stream = None
@@ -283,6 +291,8 @@ class MobileChat(Gtk.Application):
                     changed = True
             if changed:
                 self.render()
+            if self.exchange:
+                self.poll_exchange()
             if self.chat and self.page == "starting":
                 elapsed = time.monotonic() - self.chat.started
                 if self.chat.relay_mode and elapsed > 30:
@@ -314,6 +324,49 @@ class MobileChat(Gtk.Application):
 
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).request_text(pasted)
 
+    def end_exchange(self):
+        if self.exchange is not None:
+            self.exchange.close()
+            self.exchange = None
+            self.exchange_button.set_label("Exchange preview invites")
+
+    def toggle_exchange(self):
+        if self.exchange:
+            self.end_exchange()
+            self.banner("")
+            return
+        if self.page != "ready" or self.entry.get_text():
+            return
+        try:
+            self.exchange = preview_pair.Exchange(self.chat)
+        except (ValueError, OSError):
+            self.banner("Check the private preview link and try again.")
+            return
+        self.exchange_button.set_label("Cancel exchange")
+        self.banner("Tap Exchange preview invites on the other phone.")
+
+    def poll_exchange(self):
+        try:
+            value = self.exchange.poll()
+            if value is None:
+                return
+            invite = chat.invite_text(value)
+        except (ValueError, OSError):
+            self.end_exchange()
+            self.banner("Exchange stopped. Try again on both phones.")
+            return
+        self.end_exchange()
+        if self.page == "ready" and not self.entry.get_text():
+            self.entry.set_text(invite)
+            self.banner("Invites exchanged. Tap Connect on one phone.")
+
+    def invite_changed(self, entry, dial):
+        dial.set_sensitive(bool(entry.get_text().strip()))
+        if self.exchange_button is not None:
+            if entry.get_text():
+                self.end_exchange()
+            self.exchange_button.set_sensitive(not entry.get_text())
+
     def sharing(self):
         page = column(14)
         address = "Via " + self.chat.relay if self.chat.relay_mode else "Sharing on " + self.chat.addr
@@ -327,8 +380,11 @@ class MobileChat(Gtk.Application):
         connect.add(self.entry)
         dial = button("Connect", lambda: self.perform(self.chat.connect, self.entry.get_text()), "primary")
         dial.set_sensitive(False)
-        self.entry.connect("changed", lambda entry: dial.set_sensitive(bool(entry.get_text().strip())))
+        self.entry.connect("changed", self.invite_changed, dial)
         self.entry.connect("activate", lambda _: dial.clicked() if dial.get_sensitive() else None)
+        if preview_pair is not None and preview_pair.available(self.chat):
+            self.exchange_button = button("Exchange preview invites", self.toggle_exchange)
+            connect.add(self.exchange_button)
         connect.add(dial)
         page.add(connect)
         own = column(9, "panel")
@@ -492,6 +548,7 @@ class MobileChat(Gtk.Application):
             adj.set_value(adj.get_upper() - adj.get_page_size())
 
     def do_shutdown(self):
+        self.end_exchange()
         if self.endpoint:
             self.endpoint.stop()
             self.chat.clear()

@@ -30,11 +30,15 @@ def platform_display(root, virtual):
         require(compat == [b"linux,dummy-virt"] and transport == "virt eth0 10.0.2.15"
                 and {"akita.lab=virt", "akita.panel=portrait"} <= set(flags),
                 "Use a fresh portrait virtual guest")
-        kind = "Virtual"
     else:
         require(b"google,zuma-akita" in compat and transport == "akita usb0 169.254.42.1"
                 and "akita.lab=virt" not in flags, "Expected an Akita NCM RAM session")
-        kind = "DSI"
+    return connected_display(root, virtual)
+
+
+def connected_display(root, virtual):
+    """Check storage and panel after the caller authenticates its boot profile."""
+    kind = "Virtual" if virtual else "DSI"
     for entry in (root / "sys/block").iterdir():
         if not (virtual and entry.name == "mtdblock0"):
             require(re.fullmatch(r"(?:ram|loop|zram)[0-9]+", entry.name), "Unexpected block device")

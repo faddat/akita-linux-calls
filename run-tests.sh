@@ -10,7 +10,7 @@ for suite in audio/tests boot/tests boot/owner cellular/tests dialer/tests displ
   "$python" -m unittest discover -s "$suite" -q
 done
 for src in native/akita-access native/akita-dialer native/{init,receive,lab-ui} \
-           native/*.sh display/*.sh kernel/*.sh rootfs/*.sh voip/scripts/*.sh audio/usb-gadget/*.sh \
+           native/*.sh native/compact/*.sh display/*.sh kernel/*.sh rootfs/*.sh voip/scripts/*.sh audio/usb-gadget/*.sh \
            husky/kernel/*.sh komodo/kernel/*.sh komodo/peripherals/*.sh \
            iroh/build/*.sh iroh/relay/*.sh cellular/*.sh cellular/*/*.sh audio/capture/*.sh voip/ncm/*.sh wifi/usb-ncm/*.sh; do
   case "$(head -n1 "$src")" in

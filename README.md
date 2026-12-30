@@ -10,6 +10,12 @@ an [Internet relay](iroh/chat/#across-networks) on both devices. Exchange one
 invite and compare the IDs before accepting. Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
+**[Boot two compact phones](native/compact/)** to try chat with an on-screen
+PIN, keyboard and a private network. Each phone boots its own embedded
+Manjaro ARM root with no SSH server or external root transfer. A separate
+touch-only Pixel 8a build fits the five boot partitions and passed offline
+validation. It still needs an on-device boot test.
+
 **[Try Manjaro Mobile in QEMU](native/apps/)** with a browser, files,
 terminal, settings, calculator, notes, messaging, contacts, maps, dialers,
 camera, photo viewer, music and video. Open two phones on a private LAN
@@ -32,7 +38,7 @@ images, keys, invites and owner firmware private.
 **A physical Pixel 8a booted an earlier Manjaro ARM image and ran Phosh.** The 8a and a Mac
 completed an outgoing and a return Iroh call over USB networking. They
 received all 2,000 synthetic Opus frames across the two calls. The phone
-still needs a host to load its root into RAM each boot. The built-in
+used a host to load that earlier root into RAM each boot. The built-in
 microphone, speaker and carrier calls remain unavailable.
 
 [Read the hardware results](docs/AKITA-HARDWARE.md) · [Repeat the USB call check](iroh/probe/) · [Try the touch controls](iroh/touch/)

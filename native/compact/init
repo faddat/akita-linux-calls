@@ -1,0 +1,125 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 for the embedded RAM profile. Never read input from a terminal.
+export PATH=/bin
+umask 077
+say() {
+    if [ -c /dev/console ]; then
+        (printf 'akita-compact: %s\n' "$1" >/dev/console) 2>/dev/null || :
+    fi
+}
+stop() {
+    say "STOP $1"
+    while :; do sleep 600; done
+}
+set -eu
+trap 'stop init' EXIT
+mount -t devtmpfs devtmpfs /dev
+exec </dev/null >/dev/null 2>&1
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755,nosuid,nodev,size=512M tmpfs /run
+mkdir -m 700 /run/akita
+
+release=7.3.0-rc6-akita-lab2-03014b76-display330-tmu
+[ "$(uname -r)" = "$release" ] || stop kernel
+printf '%s\n' "$release" | cmp -s - /etc/kernel.release || stop kernel
+compat=/proc/device-tree/compatible
+if printf 'google,zuma-akita\000google,zuma\000' | cmp -s - "$compat"; then
+    model=akita
+elif printf 'linux,dummy-virt\000' | cmp -s - "$compat"; then
+    model=virt
+else
+    stop board
+fi
+
+# Require exactly one of each virtual selector. No glob expansion of bootargs.
+lab= panel= peer=
+set -f
+cmdline=$(cat /proc/cmdline)
+for arg in $cmdline; do
+    case "$arg" in
+        akita.lab=virt) [ -z "$lab" ] || stop flags; lab=virt ;;
+        akita.panel=portrait) [ -z "$panel" ] || stop flags; panel=portrait ;;
+        akita.peer=1|akita.peer=2) [ -z "$peer" ] || stop flags; peer=${arg#*=} ;;
+        akita.lab*|akita.panel*|akita.peer*|--) stop flags ;;
+    esac
+done
+set +f
+if [ "$model" = virt ]; then
+    [ "$lab" = virt ] && [ "$panel" = portrait ] && [ -n "$peer" ] || stop flags
+else
+    [ -z "$lab$panel$peer" ] || stop flags
+fi
+
+check_storage() {
+    for dev in /sys/block/*; do
+        case "$dev" in
+            '/sys/block/*') continue ;;
+            /sys/block/mtdblock0)
+                # The virt machine may advertise one synthetic NOR bank.
+                [ "$model" = virt ] && [ "$(cat /sys/class/mtd/mtd0/name)" = 0.flash ] || stop storage
+                blockdev --setro /dev/mtdblock0
+                [ "$(cat "$dev/ro")" = 1 ] || stop storage
+                ;;
+            *) printf '%s\n' "${dev##*/}" | grep -Eq '^(ram|loop|zram)[0-9]+$' || stop storage ;;
+        esac
+    done
+}
+check_storage
+
+[ -f /root.sqfs ] && [ ! -L /root.sqfs ] || stop root
+mv /root.sqfs /run/akita/root.sqfs
+size=$(stat -c %s /run/akita/root.sqfs)
+sum=$(sha256sum </run/akita/root.sqfs)
+printf '%s %s\n' "$size" "${sum%% *}" | cmp -s - /etc/root.spec || stop integrity
+printf 'embedded\n' >/run/akita/boot-source
+printf '%s\n' "$model" >/run/akita/model
+say EMBEDDED_VERIFIED
+
+ip link set lo up
+if [ "$model" = virt ]; then
+    for iface in /sys/class/net/*; do
+        case "$iface" in
+            /sys/class/net/lo) ;;
+            /sys/class/net/eth0)
+                driver=$(readlink "$iface/device/driver")
+                [ "${driver##*/}" = virtio_net ] || stop network
+                [ "$(cat "$iface/address")" = "52:54:00:aa:77:0$peer" ] || stop network
+                ;;
+            *) [ ! -e "$iface/device" ] || stop network ;;
+        esac
+    done
+    if [ -d /sys/class/net/eth0 ]; then
+        disable=/proc/sys/net/ipv6/conf/eth0/disable_ipv6
+        if [ -e "$disable" ]; then printf '1\n' >"$disable"; fi
+        ip link set eth0 up
+        ip addr add "10.77.0.$peer/24" dev eth0
+        say LAN_READY
+    fi
+fi
+ipv4=$(ip -4 route show)
+ipv6=$(ip -6 route show)
+if printf '%s\n' "$ipv4" "$ipv6" | grep -Eq '^(default|0\.0\.0\.0/0|::/0) '; then
+    stop route
+fi
+
+mkdir /run/akita/lower /run/akita/upper /run/akita/work
+chmod 0755 /run/akita/upper
+mount -t squashfs -o loop,ro,nodev /run/akita/root.sqfs /run/akita/lower
+grep -Eq '^[^ ]+ /run/akita/lower squashfs ro(,| )' /proc/mounts || stop lower
+mount -t overlay -o lowerdir=/run/akita/lower,upperdir=/run/akita/upper,workdir=/run/akita/work overlay /newroot
+grep -Eq '^[^ ]+ /newroot overlay rw(,| )' /proc/mounts || stop overlay
+[ -x /newroot/usr/lib/systemd/systemd ] || stop systemd
+check_storage
+for dir in sys proc dev run; do
+    [ -d "/newroot/$dir" ] && [ ! -L "/newroot/$dir" ] || stop mountpoint
+done
+say SWITCH_ROOT
+for dir in sys proc dev run; do
+    mount -o move "/$dir" "/newroot/$dir"
+done
+umask 022
+exec switch_root /newroot /usr/lib/systemd/systemd

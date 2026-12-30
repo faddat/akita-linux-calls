@@ -1,0 +1,147 @@
+# Manjaro Mobile in a single RAM image
+
+This experimental build puts the Manjaro ARM root, Phosh, Squeekboard,
+[Mobile Chat](../../iroh/chat/) and a local PIN screen inside the boot
+payload. It needs no separate root transfer, SSH login or host credentials.
+The root is read-only with a RAM overlay. **Power loss discards the PIN,
+chat identity and all changes.** Each boot lets the person holding the
+device choose a new PIN. This is a lab session, unsuitable for personal
+data, persistent identity, emergency calls or unattended use.
+
+<p>
+  <img src="../../docs/screens/compact-start.png" width="27%" alt="Choose a temporary PIN on this boot">
+  <img src="../../docs/screens/compact-sent-one.png" width="27%" alt="First virtual phone showing a delivered message and reply">
+  <img src="../../docs/screens/compact-sent-two.png" width="27%" alt="Second virtual phone showing the reverse conversation">
+</p>
+
+These are real screenshots of two isolated virtual phones. The **virt**
+build booted, unlocked and delivered messages in both directions. A separate
+**akita** build fits the five Pixel 8a boot partitions and passed offline
+package checks. Hardware boot of this revision remains unverified. The
+[earlier physical result](../../docs/AKITA-HARDWARE.md) used a larger root
+transferred over USB. For a browser, files, phone apps, media and a Mac
+link, use the [full apps preview](../apps/).
+
+## Try two phones
+
+On a QEMU host use Python 3.11+ and `qemu-system-aarch64` with virtio-gpu
+and Cocoa or GTK support. The tested Mac used Apple Silicon and HVF. Put
+the private **virt** build folder on the host with its permissions intact.
+Only `boot/` and `SHA256SUMS` are needed. From the repository root run
+
+```sh
+bundle=/absolute/path/to/compact-virt
+(cd "$bundle" && shasum -a 256 -c SHA256SUMS)
+python3 -IB native/compact/preview.py "$bundle/boot" --pair
+```
+
+1. In each window choose a **new** 8–12 digit PIN and confirm it. Use
+   the on-screen keys. Finish within three minutes, with less than one
+   minute between taps. Cancel or timeout leaves the account locked.
+   Close both windows and relaunch for another attempt.
+2. On the lock screen drag up, then tap the same PIN and unlock.
+3. Open **Mobile Chat** on each. In **Local network** tap **Start sharing**.
+4. Tap **Exchange preview invites** on both within 30 seconds. Once the
+   fields fill, tap **Connect** on just one. Compare both full IDs across
+   the two screens before tapping **Accept** on the other.
+5. Type a message. Wait for the keyboard to settle and tap **Send**.
+   **Delivered** means the other core received it. Try a reply, then
+   disconnect. Closing either phone discards both sessions.
+
+The two guests have a private simulated Ethernet link over a Unix socket.
+There is no host network adapter, Internet route, host clipboard transfer or
+admin channel. The manual exchange uses a fixed one-hop unicast port on
+this trusted link. It requires the right guest image, board, boot flags,
+network interfaces, addresses and routes. It does not authenticate people.
+It never dials or accepts. The hardware build omits this helper. The
+ordinary [private invite flow](../../iroh/chat/#send-a-first-message-on-a-local-network)
+still works. Internet relay requires Internet access, unavailable in this
+preview. Omit `--pair` for a single offline phone. The `--headless` option
+only runs the virtual machines. It cannot complete interactive enrollment.
+
+## Build from a trusted apps stage
+
+Use an unprivileged account in a dedicated disposable Debian ARM64 VM.
+Follow the [builder setup](../README.md#build-once-in-an-arm64-linux-vm),
+the [display variant](../../kernel/#explicit-display-lab-variant) and the
+[early thermal build](../../kernel/EARLY-THERMAL.md). Pass that last
+build directory as `kernel` below. The pinned release is
+`7.3.0-rc6-akita-lab2-03014b76-display330-tmu`. Use the same kernel for
+the apps stage and the compact output. A baseline kernel lacks the display
+profile. Install the additional build dependencies in the builder.
+
+```sh
+sudo apt-get install libgtk-3-dev libglib2.0-bin pkg-config
+```
+
+Follow the [apps build](../apps/#build-a-bundle) with `--stage apps`
+and `AKITA_DESKTOP=apps`. Skip sample media if desired. Keep its clean
+root and matching installed modules in `private/stage/root`. The source
+tree must be quiescent and trusted. Never point this at a personal root.
+Use the [Linux ARM64 chat release](../../iroh/chat/build/) with its
+independently recorded digest. Set `repo` to the checkout's absolute
+path. Use fresh output paths without whitespace.
+
+```sh
+umask 077
+kernel="$PWD/akita-early-thermal"
+src="$PWD/private/stage/root"
+export AKITA_CHAT_BINARY="$PWD/linux/mm-chat"
+export AKITA_CHAT_SHA256="$CHAT_SHA256"
+unset AKITA_SAMPLE_DIR
+"$repo/native/compact/assemble.sh" virt "$src" "$kernel" "$PWD/compact-virt"
+python3 -IB "$repo/native/compact/verify.py" "$PWD/compact-virt/boot" \
+  --mode virt --ramdisk-only --enroll-build "$PWD/compact-virt/build" \
+  --chat-sha256 "$AKITA_CHAT_SHA256"
+```
+
+The builder compiles the keypad and credential supervisor, runs their
+checks, and uses sudo for private staging and SquashFS. It rebuilds GTK
+schemas and checks selected executables against the Manjaro ARM loader.
+The pinned [file list](seat4.list) comes from the matching package layout.
+The [selector](select_root.py) drops old login and voice components, locks
+accounts and enforces the masks. The list pins paths. It cannot authenticate
+a package mirror or a hostile input tree. The generated initramfs uses
+legacy LZ4 with a 66,900,000-byte ceiling. The embedded root hash detects
+a transfer or packaging mismatch. It does not establish a trusted signer.
+
+The keypad runs without root on a dedicated compositor. A separate
+supervisor receives a single confirmation over an anonymous local socket,
+checks the sender and client exit, and writes the PIN through a private
+pipe. A failed setup never starts a usable desktop. Phosh explicitly
+starts with `--locked`. The startup check verifies the foreground session
+and the running command line. On Phosh 0.37, login1's initial lock hint
+can be false even while the lock screen is visible.
+
+## Check a Pixel 8a candidate offline
+
+Use `akita` for the touch-only Pixel profile. Omit `--usb-network` on both
+commands for an offline candidate. With it, the optional NCM gadget offers
+`169.254.42.1/16` without a gateway. If the connected Mac has a different
+link-local address on the same interface, select those addresses in the
+two Local network forms. Use a private invite and verify both IDs. This
+compact NCM path still needs a test on hardware.
+
+Use the [pinned AOSP tools](../../boot/) and point `tools` at their
+`system` directory. The commands below never connect to a phone.
+
+```sh
+out="$PWD/compact-akita"
+"$repo/native/compact/assemble.sh" akita "$src" "$kernel" "$out" --usb-network
+python3 -IB "$repo/boot/build.py" --kernel "$out/boot/Image" \
+  --initramfs "$out/boot/initramfs.cpio.lz4" --dtb "$out/boot/zuma-akita.dtb" \
+  --mkbootimg "$tools/tools/mkbootimg/mkbootimg.py" \
+  --mkdtboimg "$tools/libufdt/utils/src/mkdtboimg.py" --out "$out/unsigned"
+python3 -IB "$repo/native/compact/verify.py" "$out/boot" "$out/unsigned" \
+  --unpack-bootimg "$tools/tools/mkbootimg/unpack_bootimg.py" \
+  --mode akita --usb-network --enroll-build "$out/build" \
+  --chat-sha256 "$AKITA_CHAT_SHA256"
+```
+
+The verifier uses `unsquashfs`, `lz4` and device-tree tools. It unpacks the
+actual boot components and checks the expected board inputs, root digest,
+inventory, account locks, startup programs and service links. Bootloader
+acceptance, power management, thermal safety and radio operation cannot be
+inferred from this check. Keep every generated package private. This
+directory contains no installer. Do not pass these images to the existing
+USB root loader, use them as recovery media, or relock a device with them.

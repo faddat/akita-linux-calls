@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Optional local USB network on the embedded Pixel 8a
+Requires=sys-kernel-config.mount
+After=sys-kernel-config.mount
+ConditionPathExists=/run/akita/boot-source
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/akita/compact/ncm.py
+Restart=no
+TimeoutStopSec=8
+LimitCORE=0
+StandardInput=null
+
+[Install]
+WantedBy=multi-user.target

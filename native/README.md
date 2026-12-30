@@ -5,6 +5,10 @@ For a general desktop and messaging, start with the
 chat, a local Mac client and a headless delivery check. The instructions
 below build the smaller voice lab by default.
 
+For an embedded root, on-screen PIN and direct two-phone messaging, see the
+[compact build](compact/). Its virtual preview runs with no SSH login.
+Its separate Pixel 8a boot package has only passed offline checks.
+
 This diskless test covers the [Pixel 8a, 8 Pro and 9 Pro XL](BOARDS.md).
 Two independent AArch64 machines each run an Omamobile-derived Linux kernel, a Manjaro ARM
 root, systemd, Phosh and the [GTK dialer](../dialer/). The guests use QEMU

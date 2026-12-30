@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Private compositor for the Manjaro Mobile PIN keypad
+Conflicts=phosh.service getty@tty1.service
+After=systemd-user-sessions.service systemd-logind.service dbus.socket getty@tty1.service
+ConditionPathExists=/run/akita/boot-source
+ConditionPathExists=/run/akita-keypad.ini
+ConditionPathExists=!/run/akita/seat-started
+
+[Service]
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_DESKTOP=akita-keypad
+Environment=WLR_RENDERER=pixman
+Environment=LANG=C.UTF-8
+User=handset
+Group=handset
+PAMName=login
+WorkingDirectory=~
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+UMask=0077
+ExecStart=/usr/bin/phoc -C /run/akita-keypad.ini
+TimeoutStartSec=20
+TimeoutStopSec=5
+Restart=no

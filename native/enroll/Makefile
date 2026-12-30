@@ -16,6 +16,15 @@ $(DEMO): demo.c gtk.c panel.c entry.c session.c entry.h panel.h session.h
 
 client: $(CLIENT)
 
+# Only the isolated dummy-virt test image includes this secondary target.
+.PHONY: virtual-client
+virtual-client: $(BUILD)/enroll-client-virt
+
+$(BUILD)/enroll-client-virt: demo.c client.c gtk.c panel.c entry.c entry.h panel.h session.h
+	mkdir -p "$(BUILD)"
+	$(CC) $(CFLAGS) $(WARN) -DAKITA_FIRST_BOOT -DAKITA_QEMU_POINTER demo.c client.c gtk.c panel.c entry.c -o "$@" \
+		$$(pkg-config --cflags --libs gtk+-3.0 pangocairo) -lm
+
 $(CLIENT): demo.c client.c gtk.c panel.c entry.c entry.h panel.h session.h
 	mkdir -p "$(BUILD)"
 	$(CC) $(CFLAGS) $(WARN) -DAKITA_FIRST_BOOT demo.c client.c gtk.c panel.c entry.c -o "$@" \
@@ -43,3 +52,15 @@ check-client: check-client.c client.c entry.c entry.h session.h
 	mkdir -p "$(BUILD)"
 	$(CC) $(CFLAGS) $(WARN) -DAKITA_FIRST_BOOT check-client.c client.c entry.c -o "$(BUILD)/check-client"
 	"$(BUILD)/check-client"
+
+.PHONY: supervisor check-supervisor
+supervisor: $(BUILD)/enroll-supervisor
+
+$(BUILD)/enroll-supervisor: supervisor.c entry.h session.h
+	mkdir -p "$(BUILD)"
+	$(CC) $(CFLAGS) $(WARN) supervisor.c -o "$@"
+
+check-supervisor: check-supervisor.c supervisor.c entry.h session.h
+	mkdir -p "$(BUILD)"
+	$(CC) $(CFLAGS) $(WARN) check-supervisor.c -o "$(BUILD)/check-supervisor"
+	"$(BUILD)/check-supervisor"
