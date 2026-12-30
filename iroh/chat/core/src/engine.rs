@@ -7,7 +7,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, RelayMode,
+    Endpoint, RelayMode, Watcher,
     dns::DnsResolver,
     endpoint::{NetReportConfig, PortmapperConfig, QuicTransportConfig, VarInt, presets},
 };
@@ -20,8 +20,9 @@ use tokio::{
 
 use crate::{
     Result,
-    config::{self, Command, Invite},
+    config::{self, Command, Invite, RelayOnly, Route, Start},
     link::{self, Item, Link},
+    relay,
 };
 
 type Commands = Receiver<Result<Command>>;
@@ -190,11 +191,19 @@ async fn dial(ep: &Endpoint, dest: Invite, input: &mut Commands, events: &Output
 }
 
 async fn listen(ep: &Endpoint, local: Invite, mut input: Commands, events: &Output) -> Result<()> {
-    emit(
-        events,
-        json!({"type":"ready","id":local.id.to_string(),"addr":local.addr.to_string(),
-                         "invite":local.encode()}),
-    )?;
+    let mut ready = json!({"type":"ready","id":local.id.to_string(),"invite":local.encode()});
+    match &local.route {
+        Route::Direct(addr) => ready["addr"] = json!(addr.to_string()),
+        Route::Relay(url) => {
+            let host = url
+                .host_str()
+                .ok_or("relay_unavailable")?
+                .trim_end_matches('.');
+            ready["profile"] = json!("relay");
+            ready["relay"] = json!(host);
+        }
+    }
+    emit(events, ready)?;
     let mut inbound = JoinSet::new();
     loop {
         let (pending, remote) = tokio::select! {
@@ -251,13 +260,17 @@ pub async fn run(
     events: &Output,
     stop: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<()> {
-    let Command::Start { dir, bind, port } = config else {
-        return Err("invalid_start");
+    let (dir, local) = match config {
+        Command::Start(Start::Local { dir, bind, port }) if config::allowed(bind) => {
+            (dir, Some(SocketAddrV4::new(bind, port)))
+        }
+        Command::Start(Start::Relay {
+            dir,
+            profile: RelayOnly::Relay,
+        }) => (dir, None),
+        _ => return Err("invalid_start"),
     };
-    if !config::allowed(bind) {
-        return Err("invalid_start");
-    }
-    let identity = config::identity(&dir)?;
+    let identity = config::identity(&dir, local.is_none())?;
     let mut token = [0u8; 16];
     getrandom::fill(&mut token).map_err(|_| "identity_failed")?;
     let quic = QuicTransportConfig::builder()
@@ -272,26 +285,45 @@ pub async fn run(
         .alpns(vec![link::ALPN.to_vec()])
         .transport_config(quic)
         .clear_ip_transports()
-        .bind_addr(SocketAddr::V4(SocketAddrV4::new(bind, port)))
-        .map_err(|_| "bind_failed")?
         .clear_address_lookup()
-        .relay_mode(RelayMode::Disabled)
-        .dns_resolver(DnsResolver::builder().disable_fallback().build())
-        .portmapper_config(PortmapperConfig::Disabled)
-        .net_report_config(NetReportConfig::minimal());
+        .portmapper_config(PortmapperConfig::Disabled);
+    let (builder, failure) = if let Some(addr) = local {
+        (
+            builder
+                .bind_addr(SocketAddr::V4(addr))
+                .map_err(|_| "bind_failed")?
+                .relay_mode(RelayMode::Disabled)
+                .dns_resolver(DnsResolver::builder().disable_fallback().build())
+                .net_report_config(NetReportConfig::minimal()),
+            "bind_failed",
+        )
+    } else {
+        let mut report = NetReportConfig::minimal();
+        report.https_probes = true;
+        (
+            builder
+                .relay_mode(RelayMode::Default)
+                .dns_resolver(DnsResolver::custom(relay::SystemDns))
+                .net_report_config(report),
+            "relay_unavailable",
+        )
+    };
+    let until = Instant::now() + Duration::from_secs(if local.is_some() { 10 } else { 12 });
     tokio::pin!(stop);
     let ep = tokio::select! {
         _ = &mut stop => return Ok(()),
-        result = timeout(Duration::from_secs(10), builder.bind()) =>
-            result.map_err(|_| "bind_failed")?.map_err(|_| "bind_failed")?,
+        result = tokio::time::timeout_at(until, builder.bind()) =>
+            result.map_err(|_| failure)?.map_err(|_| failure)?,
     };
-    let result = match ep.bound_sockets().as_slice() {
-        [SocketAddr::V4(addr)]
-            if *addr.ip() == bind && addr.port() != 0 && (port == 0 || addr.port() == port) =>
+    let result = match (local, ep.bound_sockets().as_slice()) {
+        (Some(requested), [SocketAddr::V4(addr)])
+            if addr.ip() == requested.ip()
+                && addr.port() != 0
+                && (requested.port() == 0 || addr.port() == requested.port()) =>
         {
             let local = Invite {
                 id: ep.id(),
-                addr: *addr,
+                route: Route::Direct(*addr),
                 token,
             };
             tokio::select! {
@@ -299,7 +331,34 @@ pub async fn run(
                 result = listen(&ep, local, input, events) => result,
             }
         }
-        _ => Err("bind_failed"),
+        (None, []) => {
+            let internet = async {
+                tokio::time::timeout_at(until, ep.online())
+                    .await
+                    .map_err(|_| failure)?;
+                let status = ep
+                    .home_relay_status()
+                    .get()
+                    .into_iter()
+                    .find(|s| s.is_connected())
+                    .ok_or(failure)?;
+                let url = status.url().clone();
+                let invite = Invite {
+                    id: ep.id(),
+                    route: Route::Relay(url.clone()),
+                    token,
+                };
+                tokio::select! {
+                    _ = relay::lost(&ep, url) => Err("relay_lost"),
+                    result = listen(&ep, invite, input, events) => result,
+                }
+            };
+            tokio::select! {
+                _ = &mut stop => Ok(()),
+                result = internet => result,
+            }
+        }
+        _ => Err(failure),
     };
     let _ = timeout(Duration::from_secs(2), ep.close()).await;
     result

@@ -1,8 +1,47 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Foundation
 
+enum Profile {
+    case direct, relay
+
+    var name: String { self == .relay ? "Internet relay" : "Local network" }
+    var icon: String { self == .relay ? "globe" : "antenna.radiowaves.left.and.right" }
+
+    func acceptsInvite(_ invite: String) -> Bool {
+        guard Session.validInvite(invite) else { return false }
+        let prefix = "mmr1."
+        if self == .direct { return !invite.hasPrefix(prefix) }
+        guard invite.hasPrefix(prefix), invite.count > prefix.count else { return false }
+        return invite.utf8.dropFirst(prefix.count).allSatisfy {
+            Self.hostCharacter($0) || $0 == 95
+        }
+    }
+
+    private static func hostCharacter(_ byte: UInt8) -> Bool {
+        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || byte == 45
+    }
+
+    func endpoint(_ event: Event) -> String? {
+        switch self {
+        case .direct:
+            guard [nil, "direct", "lan"].contains(event.profile), event.relay == nil,
+                  let addr = event.addr, !addr.isEmpty else { return nil }
+            return addr
+        case .relay:
+            guard event.profile == "relay", event.addr == nil, let host = event.relay,
+                  (1...253).contains(host.utf8.count),
+                  host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
+                      (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&
+                      label.utf8.allSatisfy(Self.hostCharacter)
+                  }) else { return nil }
+            return host
+        }
+    }
+}
+
 struct Command: Encodable {
     let type: String
+    var profile: String?
     var dir: String?
     var bind: String?
     var port: Int?
@@ -15,6 +54,8 @@ struct Command: Encodable {
 struct Event: Decodable, Sendable {
     let type: String
     var id: String?
+    var profile: String?
+    var relay: String?
     var addr: String?
     var invite: String?
     var peer: String?
@@ -37,6 +78,7 @@ struct Message: Identifiable {
 struct Session {
     enum Phase { case offline, starting, listening, incoming, dialing, accepting, connected, ending, stopping }
     var phase = Phase.offline
+    var profile = Profile.direct
     var myID = ""
     var address = ""
     var invite = ""
@@ -67,7 +109,7 @@ struct Session {
     var cleanDraft: String { draft.replacingOccurrences(of: "\r\n", with: "\n") }
 
     mutating func connect() -> Command? {
-        guard phase == .listening, Self.validInvite(cleanInvite) else { return nil }
+        guard phase == .listening, profile.acceptsInvite(cleanInvite) else { return nil }
         let value = cleanInvite
         pendingInvite = ""
         notice = nil
@@ -124,8 +166,8 @@ struct Session {
         switch event.type {
         case "ready":
             guard phase == .starting, let id = event.id, Self.validID(id),
-                  let ticket = event.invite, Self.validInvite(ticket),
-                  let addr = event.addr, !addr.isEmpty else { return invalid }
+                  let ticket = event.invite, profile.acceptsInvite(ticket),
+                  let addr = profile.endpoint(event) else { return invalid }
             myID = id
             invite = ticket
             address = addr
@@ -158,11 +200,14 @@ struct Session {
             guard !myID.isEmpty else { return invalid }
             let statuses = ["cancelled": "Request cancelled.", "declined": "Request declined.",
                             "ended": "Chat ended.", "timeout": "Request timed out.",
-                            "unreachable": "Can't reach that device. Check the local network.",
+                            "unreachable": profile == .relay ? "Peer unavailable. Check Internet access."
+                                                            : "Can't reach that device. Check the local network.",
                             "lost": "Connection lost.", "busy": "That device is busy.",
                             "protocol": "The devices could not agree on a chat protocol."]
             listen(statuses[event.reason ?? ""] ?? "Disconnected.")
         case "error":
+            if event.code == "relay_unavailable" { return "Public relay unavailable. Check Internet access." }
+            if event.code == "relay_lost" { return "Relay connection lost. Sharing stopped." }
             let errors = ["invalid_invite": "Check the invite and try again.",
                           "self_peer": "Use an invite from a different device.",
                           "invalid_text": "Check message length and control characters.",

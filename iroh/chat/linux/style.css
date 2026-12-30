@@ -4,6 +4,7 @@ window { background: #0b1522; color: #eff8ff; }
 scrolledwindow, viewport { background: transparent; border: none; }
 label { color: #eff8ff; font-size: 16px; }
 label.title { font-size: 21px; font-weight: 700; }
+label.mode { color: #6ce4bb; font-size: 13px; font-weight: 600; }
 label.headline { font-size: 26px; font-weight: 700; }
 label.heading { font-size: 17px; font-weight: 700; }
 label.body { color: #c1d5df; }
@@ -53,6 +54,8 @@ button {
 }
 button label { color: inherit; text-shadow: none; font-size: inherit; }
 button:active { background: #315170; }
+button.mode-choice { font-size: 14px; min-height: 36px; padding: 4px 6px; border-radius: 14px; }
+button.mode-choice:checked { background: #104a42; color: #9df5d9; border-color: #4ecfa6; }
 button.primary, button.danger {
     min-height: 42px;
     border-radius: 24px;

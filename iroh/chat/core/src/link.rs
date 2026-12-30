@@ -11,7 +11,7 @@ use tokio::time::timeout;
 
 use crate::{
     Result,
-    config::{Invite, MAX_TEXT, valid_tag, valid_text},
+    config::{Invite, MAX_TEXT, Route, valid_tag, valid_text},
 };
 
 pub const ALPN: &[u8] = b"manjaro-mobile/chat/1";
@@ -38,7 +38,11 @@ pub struct Link {
 
 impl Link {
     pub async fn outgoing(ep: &Endpoint, dest: Invite) -> Result<Self> {
-        let remote = EndpointAddr::new(dest.id).with_ip_addr(dest.addr.into());
+        let peer = EndpointAddr::new(dest.id);
+        let remote = match dest.route {
+            Route::Direct(addr) => peer.with_ip_addr(addr.into()),
+            Route::Relay(url) => peer.with_relay_url(url),
+        };
         let conn = ep.connect(remote, ALPN).await.map_err(|_| "unreachable")?;
         if conn.remote_id() != dest.id || conn.alpn() != ALPN {
             return Err("protocol");

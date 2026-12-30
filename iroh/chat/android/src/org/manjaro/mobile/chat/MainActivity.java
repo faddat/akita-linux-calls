@@ -32,6 +32,7 @@ import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static org.manjaro.mobile.chat.ViewKit.*;
 import static org.manjaro.mobile.chat.Model.Phase.*;
+import static org.manjaro.mobile.chat.Model.Profile.*;
 
 public final class MainActivity extends Activity implements Session.Listener {
     private ViewKit ui;
@@ -124,27 +125,32 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void start() {
-        if (model.phase != OFF || !links.containsKey(selected)) return;
-        model.start(selected);
+        if (!foreground || model.phase != OFF) return;
+        if (model.profile == LAN && !links.containsKey(selected)) return;
+        String bind = model.profile == LAN ? selected : null;
+        model.start(bind);
         draw();
         session = new Session(this);
-        session.start(this, selected);
+        session.start(this, model.profile, bind);
     }
 
     private void connect() {
         if (model.phase != READY) return;
-        String invite = Model.invite(editor.getText().toString());
-        if (invite == null) { show(reason("invalid_invite")); return; }
+        String invite = model.ticket(editor.getText().toString());
+        if (invite == null) {
+            show("Use a complete " + model.profile.label + " invite. Stop sharing to change modes.");
+            return;
+        }
         model.dial();
         draw();
         session.command("connect", "invite", invite);
     }
 
-    private void respond(boolean yes) {
-        if (model.phase != REQUEST) return;
+    private void respond(boolean yes, String expected) {
+        if (model.phase != REQUEST || !model.peer.equals(expected)) return;
         if (yes) model.accept(); else model.ending();
         draw();
-        session.command(yes ? "accept" : "decline", "peer", model.peer);
+        session.command(yes ? "accept" : "decline", "peer", expected);
     }
 
     private void disconnect() {
@@ -186,7 +192,18 @@ public final class MainActivity extends Activity implements Session.Listener {
                 Model.Phase before = model.phase;
                 switch (required(event, "type")) {
                     case "ready":
-                        model.ready(required(event, "id"), required(event, "addr"), required(event, "invite"));
+                        if (model.profile == RELAY) {
+                            if (event.has("addr") || !"relay".equals(required(event, "profile")))
+                                throw new JSONException("profile");
+                            model.readyRelay(required(event, "id"), required(event, "relay"),
+                                    required(event, "invite"));
+                        } else {
+                            if (event.has("relay") || (event.has("profile")
+                                    && !"lan".equals(required(event, "profile"))))
+                                throw new JSONException("profile");
+                            model.ready(required(event, "id"), required(event, "addr"),
+                                    required(event, "invite"));
+                        }
                         break;
                     case "connecting": case "incoming":
                         model.pin(required(event, "peer"), "incoming".equals(event.getString("type")));
@@ -204,7 +221,7 @@ public final class MainActivity extends Activity implements Session.Listener {
                         break;
                     case "error":
                         String code = required(event, "code");
-                        if (before == STARTING) { failed(code); return; }
+                        if (model.shouldStop(code)) { failed(code); return; }
                         model.rejected();
                         hint = reason(code);
                         break;
@@ -230,6 +247,8 @@ public final class MainActivity extends Activity implements Session.Listener {
             case "not_connected": case "wrong_peer": return "This request is no longer active.";
             case "identity_failed": return "Couldn’t open the private identity on this device.";
             case "bind_failed": return "Can’t use that address. Refresh and choose an active link.";
+            case "relay_unavailable": return "The relay is unavailable. Check your Internet connection and start again.";
+            case "relay_lost": return "Relay connection lost. Sharing stopped and messages cleared.";
             case "invalid_start": return "Chat couldn’t start. Check your connection and try again.";
             case "queue_failed": return "Chat stopped because an action couldn’t be queued.";
             case "cancelled": return "Connection cancelled.";
@@ -251,7 +270,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         ui.add(row, mark, ui.dp(38), ui.dp(38), 0, 0, 0);
         LinearLayout title = ui.add(row, ui.column(), 0, WRAP_CONTENT, 1, 0, 10);
         ui.add(title, ui.label(getString(R.string.app_name), 18, WHITE, true), 0);
-        ui.add(title, ui.label(status, 13, model.phase == OFF ? MUTED : JADE, true), 4);
+        String line = model.phase == OFF ? status : model.profile.label + " · " + status;
+        ui.add(title, ui.label(line, 13, model.phase == OFF ? MUTED : JADE, true), 4);
         if (action != null)
             ui.add(row, ui.button(action, false, listener), WRAP_CONTENT, WRAP_CONTENT, 0, 0, 8);
     }
@@ -262,7 +282,8 @@ public final class MainActivity extends Activity implements Session.Listener {
             case OFF: home(); break;
             case STARTING:
                 header("Starting…", "Cancel", v -> stop(""));
-                ui.note(ui.body(), "Opening a private endpoint on " + selected + "…", 24);
+                ui.note(ui.body(), model.profile == RELAY ? "Connecting to n0’s public relay…"
+                        : "Opening a private endpoint on " + selected + "…", 24);
                 break;
             case READY: lobby(); break;
             case CHAT: chat(); break;
@@ -270,11 +291,44 @@ public final class MainActivity extends Activity implements Session.Listener {
         }
     }
 
+    private void mode(LinearLayout row, String label, Model.Profile choice, int gap) {
+        boolean selectedMode = model.profile == choice;
+        Button toggle = ui.button(label, selectedMode, v -> {
+            if (model.phase != OFF || model.profile == choice) return;
+            model.select(choice);
+            draw();
+        });
+        toggle.setSelected(selectedMode);
+        ui.add(row, toggle, 0, WRAP_CONTENT, 1, 0, gap);
+    }
+
     private void home() {
         header("Offline", null, null);
         LinearLayout page = ui.body();
-        ui.add(page, ui.label("Chat on your network", 27, WHITE, true), 24);
-        ui.note(page, "Choose a local address, then exchange an invite with a friend on the same network.", 10);
+        notice(page);
+        ui.add(page, ui.label("Choose a connection", 26, WHITE, true), 18);
+        LinearLayout choices = ui.add(page, ui.row(), 16);
+        mode(choices, "Local network", LAN, 0);
+        mode(choices, "Internet relay", RELAY, 8);
+        boolean relay = model.profile == RELAY;
+        if (relay) {
+            LinearLayout consent = ui.card(page);
+            ui.add(consent, ui.label("Internet required", 18, WHITE, true), 0);
+            ui.note(consent, "Choose this mode on both devices to chat across networks. It uses a separate identity.", 10);
+            ui.note(consent, "n0’s public relay can see your IP address, relay ID, and the timing and volume of traffic. Message content is end-to-end encrypted.", 12);
+            ui.note(consent, "This device contacts n0 only when you tap Start Internet relay.", 12);
+        } else {
+            ui.note(page, "Use a local address to chat with a friend on the same network.", 14);
+            addresses(page);
+        }
+        Button button = ui.add(page, ui.button(relay ? "Start Internet relay" : "Start sharing",
+                true, v -> start()), 20);
+        button.setEnabled(relay || !links.isEmpty());
+        button.setAlpha(button.isEnabled() ? 1f : 0.5f);
+        ui.note(page, "You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);
+    }
+
+    private void addresses(LinearLayout page) {
         LinearLayout panel = ui.card(page);
         LinearLayout row = ui.add(panel, ui.row(), 0);
         ui.add(row, ui.label("Local address", 18, WHITE, true), 0, WRAP_CONTENT, 1, 0, 0);
@@ -296,11 +350,6 @@ public final class MainActivity extends Activity implements Session.Listener {
         }
         if (links.size() == 1) ui.note(panel, "No local link found. Join Wi-Fi and refresh.", 8);
         if (!links.isEmpty()) ui.note(panel, "Loopback reaches this device only.", 8);
-        Button button = ui.add(page, ui.button("Start sharing", true, v -> start()), 20);
-        button.setEnabled(!links.isEmpty());
-        button.setAlpha(button.isEnabled() ? 1f : 0.5f);
-        notice(page);
-        ui.note(page, "Starting makes this device reachable. You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);
     }
 
     private void lobby() {
@@ -309,10 +358,10 @@ public final class MainActivity extends Activity implements Session.Listener {
         notice(page);
         LinearLayout mine = ui.card(page);
         ui.add(mine, ui.label("Invite a friend", 21, WHITE, true), 0);
-        ui.note(mine, model.address, 6);
+        ui.note(mine, model.profile == RELAY ? "n0 relay · " + model.relayHost : model.address, 6);
         ui.add(mine, ui.button("Copy invite", true, v -> copyInvite()), 16);
         ui.note(mine, "Share privately. Keep this app open while connecting.", 12);
-        identity(mine, "Your full ID", model.local);
+        identity(mine, model.profile == RELAY ? "Your full relay ID" : "Your full ID", model.local);
         LinearLayout theirs = ui.card(page);
         ui.add(theirs, ui.label("Have an invite?", 19, WHITE, true), 0);
         editor = ui.add(theirs, ui.field("Paste your friend’s invite", false), 14);
@@ -346,6 +395,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void request() {
+        String displayed = model.peer;
         boolean waiting = model.phase == DIALING;
         boolean incoming = model.phase == REQUEST;
         boolean verify = model.phase == VERIFY;
@@ -362,10 +412,11 @@ public final class MainActivity extends Activity implements Session.Listener {
             identity(panel, "Your full ID", model.local);
         }
         if (incoming) {
-            ui.add(page, ui.button("IDs match · Accept", true, v -> respond(true)), 18);
-            ui.add(page, ui.button("Decline", false, v -> respond(false)), 10);
+            ui.add(page, ui.button("IDs match · Accept", true, v -> respond(true, displayed)), 18);
+            ui.add(page, ui.button("Decline", false, v -> respond(false, displayed)), 10);
         } else if (verify) {
             ui.add(page, ui.button("IDs match · Open chat", true, v -> {
+                if (model.phase != VERIFY || !displayed.equals(model.peer)) return;
                 model.verified();
                 draw();
             }), 18);

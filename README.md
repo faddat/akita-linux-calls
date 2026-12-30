@@ -5,9 +5,10 @@ a Manjaro ARM desktop and peer-to-peer communication apps in one repository.
 
 **[Manjaro Mobile Chat](iroh/chat/)** uses the same Iroh core on
 [Manjaro](iroh/chat/linux/), [macOS and iOS](iroh/chat/apple/) and
-[Android](iroh/chat/android/). Start sharing on a private network, exchange
-one invite and compare the IDs before accepting. Both peers must be online
-together. [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
+[Android](iroh/chat/android/). Start sharing on a private network or opt into
+an [Internet relay](iroh/chat/#across-networks) on both devices. Exchange one
+invite and compare the IDs before accepting. Both peers must be online together.
+[Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
 **A physical Pixel 8a booted Manjaro ARM and ran Phosh.** The 8a and a Mac
 completed an outgoing and a return Iroh call over USB networking. They

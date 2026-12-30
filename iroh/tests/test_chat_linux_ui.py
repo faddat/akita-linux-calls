@@ -17,6 +17,7 @@ APP_ID = "org.manjaro.MobileChat"
 IP = "10.77.0.2"
 OWN, FRIEND = "a2" * 32, "3b" * 32
 READY = dict(type="ready", addr=IP + ":8569", invite="mm1.myinvite", id=OWN)
+RELAY_READY = dict(type="ready", profile="relay", relay="relay.example.", invite="mmr1.myinvite", id=OWN)
 
 
 class Application:
@@ -33,10 +34,12 @@ class Application:
 class LinuxUITests(unittest.TestCase):
     def setUp(self):
         self.buttons = {}
+        self.choices = {}
         self.labels = []
         self.gtk = MagicMock()
         self.gtk.Application = Application
         self.gtk.Button.side_effect = self.button
+        self.gtk.RadioButton.new_with_label_from_widget.side_effect = self.choice
         self.gtk.Label.side_effect = self.label
         self.gtk.Entry.side_effect = self.text_widget
         self.gtk.ComboBoxText.return_value.get_active_id.return_value = IP
@@ -77,6 +80,17 @@ class LinuxUITests(unittest.TestCase):
         self.buttons[label] = widget
         return widget
 
+    def choice(self, group, label):
+        widget = self.text_widget(label)
+        widget.connect.side_effect = lambda signal, handler: setattr(widget, signal, lambda: handler(widget))
+        self.choices[label] = widget
+        return widget
+
+    def select_relay(self, selected=True):
+        radio = self.choices["Internet relay"]
+        radio.get_active.return_value = selected
+        radio.toggled()
+
     def click(self, text):
         self.buttons[text].clicked()
 
@@ -113,6 +127,80 @@ class LinuxUITests(unittest.TestCase):
         self.click("Start sharing")
         self.assertNotIn("private detail", self.app.notice.text)
         self.assertEqual(self.app.page, "setup")
+
+    def test_relay_needs_selection_and_separate_start_even_without_lan(self):
+        self.addresses.return_value = []
+        self.app.do_activate()
+        self.choices["Local network"].set_active.assert_called_once_with(True)
+        self.assertNotIn("Start via relay", self.buttons)
+        self.app.start(relay=True)
+        self.select_relay()
+        self.assertIn("Both devices need Internet access.", self.labels)
+        self.assertIn("Public n0 relay", self.labels)
+        self.assertIn("Messages are encrypted end to end.", self.labels)
+        self.assertTrue(any("IP address, endpoint ID, message timing and traffic volume" in s for s in self.labels))
+        self.addresses.assert_called_once_with(False)
+        self.endpoint.assert_not_called()
+        old = self.buttons["Start via relay"]
+        self.select_relay(False)
+        old.clicked()
+        self.endpoint.assert_not_called()
+        self.select_relay()
+        self.click("Start via relay")
+        self.endpoint.assert_called_once_with("/test/bin/mm-chat", relay=True)
+        self.assertEqual(self.app.mode.text, "Internet relay")
+        self.receive(RELAY_READY)
+        self.assertIn("Via relay.example", self.labels)
+        self.assertEqual(self.app.page, "ready")
+        self.click("Copy invite")
+        self.clipboard.set_text.assert_called_once_with(RELAY_READY["invite"], -1)
+        self.app.top_action()
+        self.assertFalse(self.app.relay_setup)
+        self.assertEqual(self.app.page, "setup")
+
+    def test_relay_wrong_invite_then_connected_loss_requires_new_start(self):
+        self.app.do_activate()
+        self.select_relay()
+        self.click("Start via relay")
+        self.receive(RELAY_READY)
+        self.click("Paste")
+        self.clipboard.request_text.call_args.args[0](self.clipboard, READY["invite"])
+        self.assertEqual(self.app.entry.text, "")
+        self.app.entry.set_text(READY["invite"])
+        self.click("Connect")
+        self.child.send.assert_not_called()
+        self.app.entry.set_text(" mmr1.friend ")
+        self.click("Connect")
+        self.child.send.assert_called_once_with(dict(type="connect", invite="mmr1.friend"))
+        self.receive(dict(type="connecting", peer=FRIEND), dict(type="connected", peer=FRIEND))
+        self.assertEqual(self.app.mode.text, "Internet relay")
+        self.assertEqual(self.app.page, "connected")
+        self.receive(dict(type="error", code="relay_lost"), dict(type="stopped"))
+        self.assertEqual(self.app.notice.text, self.chat.ERRORS["relay_lost"])
+        self.assertFalse(self.app.relay_setup)
+        self.assertIsNone(self.app.chat)
+        self.assertEqual(self.app.page, "setup")
+        self.endpoint.assert_called_once()
+        self.child.stop.assert_called_once_with()
+
+    def test_relay_timeout_is_finite_with_no_automatic_retry(self):
+        self.app.do_activate()
+        self.select_relay()
+        self.click("Start via relay")
+        self.app.chat.started -= 31
+        self.receive()
+        self.assertEqual(self.app.notice.text, self.chat.ERRORS["relay_unavailable"])
+        self.assertEqual(self.app.page, "setup")
+        self.endpoint.assert_called_once()
+        self.child.stop.assert_called_once_with()
+
+    def test_loopback_mode_never_offers_relay(self):
+        self.app.options.loopback = True
+        self.app.do_activate()
+        self.assertFalse(self.choices)
+        self.app.start(relay=True)
+        self.endpoint.assert_not_called()
+        self.addresses.assert_called_once_with(True)
 
     def test_copy_paste_and_late_clipboard_callback(self):
         self.start()

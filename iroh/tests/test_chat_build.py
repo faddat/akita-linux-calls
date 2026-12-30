@@ -4,6 +4,7 @@
 import hashlib
 import importlib.util
 import os
+import shlex
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -81,6 +82,49 @@ class ChatBuildTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 builder.linux_tools(self.work, self.work)
             unpack.assert_not_called()
+
+    def test_path_flags_preserve_linux_options_and_spaces(self):
+        env = {
+            "CARGO_ENCODED_RUSTFLAGS": "--sysroot=/compiler\x1f-Clink-self-contained=yes"
+        }
+        builder.remap(
+            env, "aarch64-unknown-linux-musl", [("/private/build here", "/build")]
+        )
+        flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        self.assertEqual(
+            flags[:2], ["--sysroot=/compiler", "-Clink-self-contained=yes"]
+        )
+        self.assertIn("--remap-path-scope=all", flags)
+        self.assertIn("--remap-path-prefix=/private/build here=/build", flags)
+        self.assertEqual(env["CC_SHELL_ESCAPED_FLAGS"], "1")
+        for key in ("CFLAGS", "CXXFLAGS"):
+            self.assertEqual(
+                shlex.split(env[key + "_aarch64_unknown_linux_musl"]),
+                ["-ffile-prefix-map=/private/build here=/build"],
+            )
+
+    def test_private_path_rejected_without_disclosure(self):
+        output = self.work / "archive.a"
+        for private in (
+            b"/Users/example/",
+            b"/private/var/folders/test/",
+            os.fsencode(self.work),
+        ):
+            output.write_bytes(b"before\x00" + private + b"src/main.rs")
+            with self.assertRaises(ValueError) as error:
+                builder.validate_paths(output, self.work)
+            self.assertNotIn(os.fsdecode(private), str(error.exception))
+        output.write_bytes(b"/build/src/main.rs")
+        builder.validate_paths(output, self.work)
+
+    def test_cleanup_rechecks_linked_input_before_publication(self):
+        release = self.work / "release"
+        release.mkdir()
+        (release / "mm-chat").write_bytes(b"example/Users/example/temporary")
+        with self.assertRaisesRegex(ValueError, "Build path"):
+            builder.clean_release("linux", self.work, release, {})
+        self.assertTrue((release / "mm-chat").is_file())
+        self.assertFalse((self.work / "linux").exists())
 
     def test_output_never_overwrites(self):
         (self.work / "mac").mkdir()

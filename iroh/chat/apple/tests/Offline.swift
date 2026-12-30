@@ -2,6 +2,66 @@
 import Foundation
 
 @main enum Offline {
+    static func profiles(in root: URL, direct: URL) throws {
+        var state = Session()
+        precondition(state.phase == .offline && state.profile == .direct)
+        precondition((try? Command.start(.direct, in: root)) == nil)
+        let local = try Command.start(.direct, in: root, host: "127.0.0.1")
+        let localBytes = try JSONEncoder().encode(local)
+        let localKeys = try JSONSerialization.jsonObject(with: localBytes) as! [String: Any]
+        precondition(Set(localKeys.keys) == ["type", "dir", "bind", "port"])
+        precondition(local.dir == direct.path && local.bind == "127.0.0.1" && local.port == 0)
+        let candidate = try Command.start(.relay, in: root)
+        let bytes = try JSONEncoder().encode(candidate)
+        let fields = try JSONDecoder().decode([String: String].self, from: bytes)
+        let folder = try privateDirectory(in: root, profile: .relay)
+        precondition(fields == ["type": "start", "profile": "relay", "dir": folder.path])
+        precondition(folder != direct && candidate.dir != local.dir)
+        precondition(chmod(folder.path, 0o750) == 0)
+        precondition((try? Command.start(.relay, in: root)) == nil)
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: direct)
+        precondition((try? Command.start(.relay, in: root)) == nil)
+        try FileManager.default.removeItem(at: folder)
+
+        let relayID = String(repeating: "d", count: 64)
+        let ticket = "mmr1." + String(repeating: "b", count: 251)
+        let eventBytes = try JSONEncoder().encode(["type": "ready", "profile": "relay",
+                                                  "relay": "node.example.invalid",
+                                                  "invite": ticket, "id": relayID])
+        let ready = try JSONDecoder().decode(Event.self, from: eventBytes)
+        for bad in ["mmr1.", "mmr1.a/b+", ticket + "a", "mm1.abcd", "mmr1.other.foo"] {
+            precondition(!Profile.relay.acceptsInvite(bad))
+        }
+        precondition(!Profile.direct.acceptsInvite(ticket))
+        state.phase = .starting
+        precondition(state.consume(ready) != nil)
+        state.profile = .relay
+        precondition(state.consume(Event(type: "error", code: "relay_unavailable")) != nil)
+        for host in ["", "node.invalid:443", "https://node.invalid", ".node", "node..invalid"] {
+            var bad = ready
+            bad.relay = host
+            precondition(state.consume(bad) != nil)
+        }
+        var bad = ready
+        bad.addr = "127.0.0.1:1"
+        precondition(state.consume(bad) != nil)
+        bad = ready
+        bad.profile = nil
+        precondition(state.consume(bad) != nil)
+        precondition(state.consume(ready) == nil && state.address == "node.example.invalid")
+        precondition(state.phase == .listening && state.profile == .relay && state.invite == ticket)
+        state.pendingInvite = "mm1.abcd"
+        precondition(state.connect() == nil)
+        state.pendingInvite = "  mmr1.AB-01_ab\n"
+        precondition(state.connect()?.invite == "mmr1.AB-01_ab")
+        let sender = String(repeating: "f", count: 64)
+        precondition(state.consume(Event(type: "connecting", peer: sender)) == nil)
+        precondition(state.consume(Event(type: "connected", peer: sender)) == nil)
+        precondition(state.consume(Event(type: "error", code: "relay_lost")) != nil)
+        precondition(state.consume(Event(type: "stopped")) != nil)
+    }
+
     static func main() throws {
         for host in ["10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.5", "169.254.42.1", "127.0.0.1"] {
             precondition(Interface.allowed(host))
@@ -11,6 +71,7 @@ import Foundation
         }
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!)
         let storage = try privateDirectory(in: root)
+        try profiles(in: root, direct: storage)
         let reopened = try privateDirectory(in: root)
         precondition(reopened == storage)
         let flags = try storage.resourceValues(forKeys: [.isExcludedFromBackupKey])

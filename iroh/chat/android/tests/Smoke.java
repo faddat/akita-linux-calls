@@ -113,8 +113,28 @@ public final class Smoke extends Instrumentation {
         }
     }
 
+    // Build and decode relay configuration in memory only. Never pass this to either DSO.
+    private void profiles() throws Exception {
+        Model m = new Model();
+        check(m.profile == Model.Profile.LAN);
+        JSONObject local = Session.decode(Session.json("start",
+                m.profile.startFields("/test/local", "127.0.0.1")));
+        check(local.length() == 4 && local.getString("type").equals("start")
+                && local.getString("dir").equals("/test/local")
+                && local.getString("bind").equals("127.0.0.1") && local.getInt("port") == 0);
+        m.select(Model.Profile.RELAY);
+        check(m.phase == Model.Phase.OFF);
+        JSONObject relay = Session.decode(Session.json("start",
+                m.profile.startFields("/test/relay", null)));
+        check(relay.length() == 3 && relay.getString("type").equals("start")
+                && relay.getString("dir").equals("/test/relay")
+                && relay.getString("profile").equals("relay"));
+    }
+
     private void test() throws Exception {
         deadline = SystemClock.elapsedRealtime() + 75000;
+        phase = "profiles";
+        profiles();
         try (Endpoint a = new Endpoint(false); Endpoint b = new Endpoint(true)) {
             phase = "local_ready";
             a.ready();

@@ -10,8 +10,15 @@ final class Controller: ObservableObject {
     private var timer: DispatchSourceTimer?
     private var generation = 0
 
-    func refresh() {
+    func select(_ profile: Profile) {
         guard state.phase == .offline else { return }
+        state.profile = profile
+        state.notice = nil
+        if profile == .direct { refresh() }
+    }
+
+    func refresh() {
+        guard state.phase == .offline, state.profile == .direct else { return }
         let firstLoad = interfaces == [.loopback]
         interfaces = Interface.choices()
         if firstLoad || !interfaces.contains(selected) { selected = interfaces[0] }
@@ -19,13 +26,14 @@ final class Controller: ObservableObject {
 
     func start() {
         guard state.phase == .offline else { return }
-        guard Interface.choices().contains(selected) else {
+        let profile = state.profile
+        guard profile == .relay || Interface.choices().contains(selected) else {
             refresh()
             state.notice = "Address changed. Choose an available interface."
             return
         }
-        let host = selected.host
-        state = Session()
+        let host = profile == .direct ? selected.host : nil
+        state.notice = nil
         state.phase = .starting
         generation += 1
         let current = generation
@@ -33,12 +41,12 @@ final class Controller: ObservableObject {
             do {
                 let base = try FileManager.default.url(for: .applicationSupportDirectory,
                               in: .userDomainMask, appropriateFor: nil, create: true)
-                let dir = try privateDirectory(in: base)
-                guard Bridge.submit(Command(type: "start", dir: dir.path, bind: host, port: 0)) else {
+                let command = try Command.start(profile, in: base, host: host)
+                guard Bridge.submit(command) else {
                     throw LocalError.unavailable
                 }
             } catch {
-                Task { @MainActor in self.fail(current, "Could not start sharing. Check private storage and address.") }
+                Task { @MainActor in self.fail(current, "Could not start sharing. Check private storage and settings.") }
             }
         }
         let timer = DispatchSource.makeTimerSource(queue: worker)
@@ -91,12 +99,14 @@ final class Controller: ObservableObject {
         timer?.cancel()
         timer = nil
         generation += 1
+        let profile = state.profile
         state = Session()
+        state.profile = profile
         state.phase = .stopping
         worker.async {
             Bridge.stop()
             DispatchQueue.main.async {
-                self.state.phase = .offline
+                self.state = Session()
                 self.state.notice = message
             }
         }

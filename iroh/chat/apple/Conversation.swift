@@ -16,7 +16,9 @@ struct Conversation: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: state.peer.prefix(6) + "…" + state.peer.suffix(4))
                                 .font(.system(.headline, design: .monospaced))
-                            Text("Compare IDs").foregroundStyle(Ink.jade).font(.callout)
+                            Label(state.profile.name, systemImage: state.profile.icon)
+                                .foregroundStyle(Ink.jade).font(.caption)
+                            Text("Compare IDs").font(.caption)
                         }
                     }
                 }.buttonStyle(.plain)

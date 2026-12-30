@@ -135,7 +135,10 @@ final class ViewKit {
         view.setTextColor(primary ? INK : WHITE);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
                 shape(primary ? JADE : SECONDARY, 15, 0), null));
-        view.setOnClickListener(action);
+        view.setOnClickListener(v -> {
+            // A queued tap from a replaced request or profile must never act on a new one.
+            if (v.isAttachedToWindow()) action.onClick(v);
+        });
         return view;
     }
 

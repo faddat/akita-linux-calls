@@ -2,7 +2,7 @@
 Type=Application
 Name=Mobile Chat
 GenericName=Manjaro Mobile Chat
-Comment=Chat with one person on a private network
+Comment=Chat directly on your local network or choose an Internet relay
 Exec=/usr/bin/python3 -I -B /usr/local/lib/akita/mm-chat/app.py
 Icon=/usr/local/lib/akita/mm-chat/org.manjaro.MobileChat.svg
 Terminal=false

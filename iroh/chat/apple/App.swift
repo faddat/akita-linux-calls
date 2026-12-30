@@ -121,6 +121,10 @@ struct ChatShell: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
                             Brand()
+                            if model.state.phase != .offline {
+                                Label(model.state.profile.name, systemImage: model.state.profile.icon)
+                                    .font(.callout.bold()).foregroundStyle(Ink.jade)
+                            }
                             notice
                             if model.state.phase == .offline {
                                 LocalPanel(model: model)
@@ -140,6 +144,7 @@ struct ChatShell: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Check both IDs").font(.title.bold())
+                    Label(model.state.profile.name, systemImage: model.state.profile.icon).foregroundStyle(Ink.jade)
                     Text("Compare all four lines on each device over a separate trusted channel.")
                         .foregroundStyle(Ink.muted)
                     Identity(title: "Peer ID", value: model.state.peer)

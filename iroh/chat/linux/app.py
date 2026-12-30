@@ -91,6 +91,7 @@ class MobileChat(Gtk.Application):
         super().__init__(application_id="org.manjaro.MobileChat")
         self.options = options
         self.window = self.endpoint = self.chat = self.page = None
+        self.relay_setup = False
         self.bubbles = {}
 
     def do_activate(self):
@@ -110,7 +111,11 @@ class MobileChat(Gtk.Application):
         shell.set_border_width(16)
         self.window.add(shell)
         header = Gtk.Box(spacing=8)
-        header.pack_start(label("Mobile Chat", "title"), True, True, 0)
+        title = column(0)
+        title.add(label("Mobile Chat", "title"))
+        self.mode = label("", "mode")
+        title.add(self.mode)
+        header.pack_start(title, True, True, 0)
         self.action = button("Stop", self.top_action, "small")
         header.pack_start(self.action, False, False, 0)
         close = button("×", self.quit, "close")
@@ -138,6 +143,8 @@ class MobileChat(Gtk.Application):
             self.page = state
             self.bubbles.clear()
             self.entry = self.editor = self.stream = None
+            self.mode.set_text("Internet relay" if self.chat and self.chat.relay_mode else "Local network")
+            self.mode.set_visible(bool(self.chat))
             for widget in self.body.get_children():
                 widget.destroy()
             self.action.set_visible(state not in ("setup", "closing", "incoming"))
@@ -156,17 +163,43 @@ class MobileChat(Gtk.Application):
             self.update_messages()
 
     def setup(self):
+        view = column()
+        if not self.options.loopback:
+            local = Gtk.RadioButton.new_with_label_from_widget(None, "Local network")
+            relay = Gtk.RadioButton.new_with_label_from_widget(local, "Internet relay")
+            for option in (local, relay):
+                option.set_mode(False)
+                styled(option, "mode-choice")
+            local.set_active(True)
+            relay.connect("toggled", lambda option: self.setup_profile(view, option.get_active()))
+            self.body.pack_start(row(local, relay, True), False, False, 0)
+        self.body.pack_start(view, True, True, 0)
+        self.setup_profile(view, False)
+
+    def setup_profile(self, view, relay):
+        if self.page != "setup":
+            return
+        self.relay_setup = relay
+        self.banner("")
+        for widget in view.get_children():
+            widget.destroy()
         content = column(14)
         hero = column(10)
         hero.set_valign(Gtk.Align.CENTER)
         hero.set_vexpand(True)
         hero.pack_start(styled(Gtk.Box(), "logo"), False, False, 0)
         hero.pack_start(label("One-to-one chat", "headline", .5), False, False, 0)
-        hero.pack_start(label("Chat with someone on the same private network.", align=.5), False, False, 0)
+        subtitle = ("Both devices need Internet access." if relay else
+                    "Chat with someone on the same private network.")
+        hero.pack_start(label(subtitle, align=.5), False, False, 0)
         content.pack_start(hero, True, True, 10)
-        addresses = chat.local_addresses(self.options.loopback)
         panel = column(10, "panel")
-        if addresses:
+        if relay:
+            panel.add(label("Public n0 relay", "heading"))
+            panel.add(label("n0 can see your IP address, endpoint ID, message timing and traffic volume."))
+            panel.add(label("Messages are encrypted end to end.", "accent"))
+            primary = button("Start via relay", lambda: self.start(relay=True), "primary")
+        elif addresses := chat.local_addresses(self.options.loopback):
             panel.add(row(label("Local address", "heading"), button("Refresh", self.refresh, "small")))
             chooser = Gtk.ComboBoxText()
             chooser.get_accessible().set_name("Local address")
@@ -181,22 +214,28 @@ class MobileChat(Gtk.Application):
             primary = button("Refresh addresses", self.refresh, "primary")
         content.add(panel)
         content.add(label("Sharing runs while this window is open. Messages disappear when the chat ends.", "hint", .5))
-        self.body.pack_start(scroll(content), True, True, 0)
-        self.body.pack_end(primary, False, False, 0)
+        view.pack_start(scroll(content), True, True, 0)
+        view.pack_end(primary, False, False, 0)
+        view.show_all()
 
     def refresh(self):
         self.page = None
         self.render()
 
-    def start(self, address):
-        if self.endpoint or not address:
+    def start(self, address=None, *, relay=False):
+        if self.page != "setup" or self.endpoint or relay != self.relay_setup:
+            return
+        if (relay and (self.options.loopback or address is not None)) or (not relay and not address):
             return
         try:
-            self.endpoint = chat.Endpoint(self.options.helper, address)
+            if relay:
+                self.endpoint = chat.Endpoint(self.options.helper, relay=True)
+            else:
+                self.endpoint = chat.Endpoint(self.options.helper, address)
         except OSError:
             self.banner("Cannot start sharing. Check the app installation and private storage.")
             return
-        self.chat = chat.Chat(self.endpoint.send, address)
+        self.chat = chat.Chat(self.endpoint.send, address, relay=relay)
         self.render()
 
     def stop(self, notice=""):
@@ -222,7 +261,7 @@ class MobileChat(Gtk.Application):
             self.stop("Sharing stopped. Try again.")
             return False
         except ValueError:
-            self.banner("Check the invite and try again.")
+            self.banner("Check the invite. Both devices must use the same mode.")
             return False
         self.render()
         return result
@@ -244,8 +283,12 @@ class MobileChat(Gtk.Application):
                     changed = True
             if changed:
                 self.render()
-            if self.chat and self.page == "starting" and time.monotonic() - self.chat.started > 15:
-                self.stop("Sharing did not start. Check the local address.")
+            if self.chat and self.page == "starting":
+                elapsed = time.monotonic() - self.chat.started
+                if self.chat.relay_mode and elapsed > 30:
+                    self.stop(chat.ERRORS["relay_unavailable"])
+                elif not self.chat.relay_mode and elapsed > 15:
+                    self.stop("Sharing did not start. Check the local address.")
         except (ValueError, KeyError, TypeError, AttributeError):
             self.stop("Unexpected response. Check the helper version.")
         return True
@@ -262,10 +305,10 @@ class MobileChat(Gtk.Application):
             if self.entry is not entry or entry.get_text() != previous:
                 return
             try:
-                entry.set_text(chat.invite_text(text or ""))
+                entry.set_text(chat.invite_text(text or "", relay=self.chat.relay_mode))
             except ValueError:
                 entry.set_text("")
-                self.banner("Copy your friend's full invite, then tap Paste.")
+                self.banner("Paste a full invite for the same mode.")
             else:
                 self.banner("")
 
@@ -273,7 +316,8 @@ class MobileChat(Gtk.Application):
 
     def sharing(self):
         page = column(14)
-        page.add(label("Sharing on " + self.chat.addr, "accent"))
+        address = "Via " + self.chat.relay if self.chat.relay_mode else "Sharing on " + self.chat.addr
+        page.add(label(address, "accent"))
         connect = column(9, "panel")
         connect.add(row(label("Friend’s invite", "heading"), button("Paste", self.paste, "small")))
         self.entry = Gtk.Entry()

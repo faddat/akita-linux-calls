@@ -90,15 +90,18 @@ final class Session {
         }
     }
 
-    void start(Context context, String bind) {
+    void start(Context context, Model.Profile profile, String bind) {
         Context app = context.getApplicationContext();
         IO.post(() -> {
             if (closed) return;
             if (owner != null) { fail("busy"); return; }
-            if (!Networks.current(app).containsKey(bind)) { fail("bind_failed"); return; }
+            if (profile == Model.Profile.LAN && !Networks.current(app).containsKey(bind)) {
+                fail("bind_failed");
+                return;
+            }
             try {
-                File dir = privateRoot(app, "mm-chat");
-                byte[] request = json("start", "dir", dir.getAbsolutePath(), "bind", bind, "port", 0);
+                File dir = privateRoot(app, profile.directory);
+                byte[] request = json("start", profile.startFields(dir.getAbsolutePath(), bind));
                 if (closed) return;
                 owner = this;
                 if (Bridge.start(request) != 0) { fail("invalid_start"); return; }

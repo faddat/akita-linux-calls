@@ -8,7 +8,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use iroh::{EndpointId, SecretKey};
+use iroh::{EndpointId, RelayMode, RelayUrl, SecretKey};
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -20,26 +20,33 @@ pub const MAX_TEXT: usize = 4096;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    Start {
+    Start(Start),
+    Connect { invite: String },
+    Accept { peer: String },
+    Decline { peer: String },
+    Send { tag: u32, text: String },
+    Disconnect {},
+    Stop {},
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Start {
+    Local {
         dir: String,
         bind: Ipv4Addr,
         port: u16,
     },
-    Connect {
-        invite: String,
+    Relay {
+        dir: String,
+        profile: RelayOnly,
     },
-    Accept {
-        peer: String,
-    },
-    Decline {
-        peer: String,
-    },
-    Send {
-        tag: u32,
-        text: String,
-    },
-    Disconnect {},
-    Stop {},
+}
+
+#[derive(Deserialize)]
+pub enum RelayOnly {
+    #[serde(rename = "relay")]
+    Relay,
 }
 
 impl Command {
@@ -88,50 +95,76 @@ pub fn allowed(ip: Ipv4Addr) -> bool {
 
 pub struct Invite {
     pub id: EndpointId,
-    pub addr: SocketAddrV4,
+    pub route: Route,
     pub token: [u8; 16],
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Route {
+    Direct(SocketAddrV4),
+    Relay(RelayUrl),
 }
 
 impl Invite {
     pub fn encode(&self) -> String {
-        let mut bytes = [0u8; 54];
-        bytes[..32].copy_from_slice(self.id.as_bytes());
-        bytes[32..36].copy_from_slice(&self.addr.ip().octets());
-        bytes[36..38].copy_from_slice(&self.addr.port().to_be_bytes());
-        bytes[38..].copy_from_slice(&self.token);
-        format!("mm1.{}", URL_SAFE_NO_PAD.encode(bytes))
+        let mut bytes = self.id.as_bytes().to_vec();
+        let prefix = match &self.route {
+            Route::Direct(addr) => {
+                bytes.extend_from_slice(&addr.ip().octets());
+                bytes.extend_from_slice(&addr.port().to_be_bytes());
+                bytes.extend_from_slice(&self.token);
+                "mm1."
+            }
+            Route::Relay(url) => {
+                bytes.extend_from_slice(&self.token);
+                bytes.extend_from_slice(url.as_str().as_bytes());
+                "mmr1."
+            }
+        };
+        format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
     pub fn parse(raw: &str, local: &Self) -> Result<Self> {
-        let value = raw.trim().strip_prefix("mm1.").ok_or("invalid_invite")?;
-        if value.len() != 72 {
+        let value = raw.trim();
+        if value.len() > 256 {
             return Err("invalid_invite");
         }
-        let mut bytes = [0u8; 54];
-        if URL_SAFE_NO_PAD.decode_slice(value, &mut bytes).ok() != Some(bytes.len()) {
-            return Err("invalid_invite");
-        }
+        let (prefix, rest) = value.split_once('.').ok_or("invalid_invite")?;
+        let bytes = URL_SAFE_NO_PAD.decode(rest).map_err(|_| "invalid_invite")?;
+        let (route, offset) = match (&local.route, prefix) {
+            (Route::Direct(local), "mm1") if bytes.len() == 54 => {
+                let ip = Ipv4Addr::new(bytes[32], bytes[33], bytes[34], bytes[35]);
+                let port = u16::from_be_bytes([bytes[36], bytes[37]]);
+                if !allowed(ip) || ip.is_loopback() != local.ip().is_loopback() || port == 0 {
+                    return Err("invalid_invite");
+                }
+                (Route::Direct(SocketAddrV4::new(ip, port)), 38)
+            }
+            (Route::Relay(_), "mmr1") if bytes.len() > 48 => {
+                // Only use a URL from this build's production relay map.
+                // Invite text never supplies an arbitrary server to dial.
+                let url = RelayMode::Default
+                    .relay_map()
+                    .urls::<Vec<_>>()
+                    .into_iter()
+                    .find(|url| url.as_str().as_bytes() == &bytes[48..])
+                    .ok_or("invalid_invite")?;
+                (Route::Relay(url), 32)
+            }
+            _ => return Err("invalid_invite"),
+        };
         let id = EndpointId::from_bytes(bytes.first_chunk::<32>().ok_or("invalid_invite")?)
             .map_err(|_| "invalid_invite")?;
-        let ip = Ipv4Addr::new(bytes[32], bytes[33], bytes[34], bytes[35]);
-        let port = u16::from_be_bytes([bytes[36], bytes[37]]);
-        if !allowed(ip) || ip.is_loopback() != local.addr.ip().is_loopback() || port == 0 {
-            return Err("invalid_invite");
-        }
         if id == local.id {
             return Err("self_peer");
         }
         let mut token = [0u8; 16];
-        token.copy_from_slice(&bytes[38..]);
-        Ok(Self {
-            id,
-            addr: SocketAddrV4::new(ip, port),
-            token,
-        })
+        token.copy_from_slice(&bytes[offset..offset + 16]);
+        Ok(Self { id, route, token })
     }
 }
 
-pub fn identity(dir: &str) -> Result<SecretKey> {
+pub fn identity(dir: &str, relay: bool) -> Result<SecretKey> {
     let path = Path::new(dir);
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
@@ -139,7 +172,7 @@ pub fn identity(dir: &str) -> Result<SecretKey> {
     if !path.is_absolute() || !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
         return Err("identity_failed");
     }
-    let key = path.join("identity");
+    let key = path.join(if relay { "relay-identity" } else { "identity" });
     let options = libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
     match OpenOptions::new()
         .write(true)
@@ -187,7 +220,7 @@ mod tests {
     fn test_invite(ip: [u8; 4], port: u16) -> Invite {
         Invite {
             id: SecretKey::generate().public(),
-            addr: SocketAddrV4::new(ip.into(), port),
+            route: Route::Direct(SocketAddrV4::new(ip.into(), port)),
             token: [51; 16],
         }
     }
@@ -204,7 +237,7 @@ mod tests {
             let peer = test_invite(ip, 58123);
             let copy = Invite::parse(&peer.encode(), &local).unwrap();
             assert_eq!(peer.id, copy.id);
-            assert_eq!(peer.addr, copy.addr);
+            assert_eq!(peer.route, copy.route);
             assert_eq!(peer.token, copy.token);
         }
         assert_eq!(
@@ -224,6 +257,74 @@ mod tests {
         assert!(Invite::parse(&test_invite([10, 0, 0, 3], 0).encode(), &local).is_err());
         for s in ["", "mm1.", "mm2.hello", &"x".repeat(8000)] {
             assert!(Invite::parse(s, &local).is_err());
+        }
+    }
+
+    #[test]
+    fn start_profiles_are_disjoint_and_explicit() {
+        for data in [
+            r#"{"type":"start","dir":"/private/test","bind":"10.1.0.2","port":0}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay"}"#,
+        ] {
+            assert!(matches!(
+                Command::parse(data.as_bytes()),
+                Ok(Command::Start(_))
+            ));
+        }
+        for data in [
+            r#"{"type":"start","dir":"/private/test"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"direct"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","bind":"127.0.0.1"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","port":0}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","profile":"relay"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","url":"https://example.org"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","bind":"10.1.0.2","port":0}"#,
+        ] {
+            assert!(Command::parse(data.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn relay_roundtrip_is_pinned_and_cannot_cross_modes() {
+        let lan = test_invite([10, 1, 0, 2], 2010);
+        let urls = RelayMode::Default.relay_map().urls::<Vec<_>>();
+        assert!(!urls.is_empty());
+        for url in urls {
+            let local = Invite {
+                id: SecretKey::generate().public(),
+                route: Route::Relay(url.clone()),
+                token: [5; 16],
+            };
+            let peer = Invite {
+                id: SecretKey::generate().public(),
+                route: Route::Relay(url.clone()),
+                token: [6; 16],
+            };
+            let wire = peer.encode();
+            assert!(wire.starts_with("mmr1.") && wire.len() <= 256);
+            let parsed = Invite::parse(&wire, &local).unwrap();
+            assert_eq!(parsed.route, peer.route);
+            assert_eq!(parsed.id, peer.id);
+            assert_eq!(parsed.token, peer.token);
+            assert_eq!(Invite::parse(&wire, &peer).err(), Some("self_peer"));
+            assert!(Invite::parse(&lan.encode(), &local).is_err());
+            assert!(Invite::parse(&wire, &lan).is_err());
+            for suffix in [
+                "",
+                "http://127.0.0.1/",
+                "https://example.org/",
+                &format!("{}?query", url.as_str()),
+                &format!("{}extra", url.as_str()),
+            ] {
+                let mut raw = peer.id.as_bytes().to_vec();
+                raw.extend_from_slice(&peer.token);
+                raw.extend_from_slice(suffix.as_bytes());
+                let candidate = format!("mmr1.{}", URL_SAFE_NO_PAD.encode(&raw));
+                assert!(Invite::parse(&candidate, &local).is_err());
+            }
+            for n in 0..wire.len() {
+                assert!(Invite::parse(&wire[..n], &local).is_err());
+            }
         }
     }
 

@@ -20,9 +20,33 @@ SELF = "0a" * 32
 FRIEND = "b1" * 32
 IP = "10.77.0.2"
 READY = dict(type="ready", id=SELF, addr=IP + ":32123", invite="mm1.opaque", extra=1)
+RELAY_READY = dict(type="ready", profile="relay", id=SELF, relay="node.example.", invite="mmr1.opaque-A_2")
 
 
 class LinuxTests(unittest.TestCase):
+    def test_explicit_relay_start_uses_separate_private_directory_and_no_bind(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_STATE_HOME=tmp), \
+                patch("chat.subprocess.Popen") as popen, patch("chat.threading.Thread"):
+            with self.assertRaises(ValueError):
+                chat.Endpoint("/test/helper")
+            with self.assertRaises(ValueError):
+                chat.Endpoint("/test/helper", IP, relay=True)
+            popen.assert_not_called()
+            direct = Path(chat.identity_dir())
+            relay = chat.Endpoint("/test/helper", relay=True)
+            directory = Path(tmp, "mm-chat-relay")
+            self.assertNotEqual(directory, direct)
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+            self.assertEqual(chat.identity_dir(relay=True), str(directory))
+            self.assertEqual(relay.outbox.get_nowait(), {"type": "start", "dir": str(directory), "profile": "relay"})
+            self.assertTrue(relay.outbox.empty())
+            relay.stop()
+            directory.rmdir()
+            directory.symlink_to(direct)
+            with self.assertRaises(OSError):
+                chat.Endpoint("/test/helper", relay=True)
+            popen.assert_called_once()
+
     def test_only_eligible_networks_and_explicit_loopback(self):
         addresses = ("10.77.0.2", "172.16.3.2", "192.168.1.2", "169.254.1.20", "169.254.0.22",
                      "169.254.255.8", "172.32.1.2", "100.64.0.1", "192.0.2.1", "8.8.8.8", "127.0.0.1")
@@ -126,6 +150,60 @@ class ChatTests(unittest.TestCase):
         self.c.event(dict(type="connected", peer=FRIEND, unknown="ignored"))
         self.assertEqual(self.c.state, "connected")
         self.assertEqual("".join(chat.grouped_id(FRIEND).split()), FRIEND)
+
+    def test_relay_invites_never_cross_into_lan_and_keep_exact_consent(self):
+        remote = chat.Chat(self.send, relay=True)
+        remote.event(RELAY_READY)
+        self.assertEqual(remote.addr, "")
+        self.assertEqual(remote.relay, "node.example")
+        with self.assertRaises(ValueError):
+            self.c.connect(remote.invite)
+        for bad in (self.c.invite, "mmr1.", "mmr1.invalid.payload", "mmr1.á", "mmr1." + "A" * 252):
+            with self.assertRaises(ValueError):
+                remote.connect(bad)
+        remote.event(dict(type="incoming", peer=FRIEND))
+        remote.respond(SELF, True)
+        self.send.assert_not_called()
+        remote.respond(FRIEND, True)
+        self.send.assert_called_once_with(dict(type="accept", peer=FRIEND))
+        remote.event(dict(type="connected", peer=FRIEND))
+        remote.event(dict(type="disconnected", reason="ended"))
+        self.assertEqual(remote.invite, RELAY_READY["invite"])
+        self.assertEqual(remote.relay, "node.example")
+        other = "mmr1." + "A" * 251
+        remote.connect(" " + other + "\n")
+        self.send.assert_called_with(dict(type="connect", invite=other))
+
+    def test_ready_validates_expected_mode_and_relay_hostname(self):
+        invalid = [dict(RELAY_READY, profile="lan"), dict(RELAY_READY, invite=READY["invite"]),
+                   dict(RELAY_READY, addr=READY["addr"]), READY]
+        invalid += [dict(RELAY_READY, relay=name) for name in
+                    (None, "", ".", "foo..example", "-foo.example", "x" * 64 + ".example",
+                     "https://bad.example", "bad\nname", "foo:1234", "<b>relay</b>")]
+        for event in invalid:
+            remote = chat.Chat(self.send, relay=True)
+            with self.assertRaises(ValueError):
+                remote.event(event)
+            self.assertEqual(remote.state, "starting")
+            self.assertFalse(remote.own_id or remote.invite or remote.relay)
+        for event in (RELAY_READY, dict(READY, profile="relay"), dict(READY, relay="unexpected.example")):
+            with self.assertRaises(ValueError):
+                chat.Chat(self.send, IP).event(event)
+
+    def test_relay_errors_clear_and_preserve_the_failure_notice(self):
+        for code in ("relay_unavailable", "relay_lost"):
+            remote = chat.Chat(self.send, relay=True)
+            if code == "relay_lost":
+                remote.event(RELAY_READY)
+                remote.connect("mmr1.friend")
+                remote.event(dict(type="connecting", peer=FRIEND))
+                remote.event(dict(type="connected", peer=FRIEND))
+                self.assertTrue(remote.send("draft"))
+            remote.event(dict(type="error", code=code))
+            remote.event(dict(type="stopped"))
+            self.assertEqual(remote.state, "stopped")
+            self.assertEqual(remote.notice, chat.ERRORS[code])
+            self.assertFalse(remote.own_id or remote.messages or remote.invite or remote.relay or remote.peer)
 
     def test_refuse_wrong_or_unsolicited_peer_and_wrong_bind(self):
         self.c.event(dict(type="incoming", peer=FRIEND))

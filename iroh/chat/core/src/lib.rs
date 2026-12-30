@@ -3,6 +3,7 @@
 mod config;
 mod engine;
 mod link;
+mod relay;
 
 use std::{
     ffi::{CStr, CString, c_char},
@@ -24,7 +25,7 @@ pub struct Controller {
 impl Controller {
     pub fn start(json: &[u8]) -> Result<(Self, mpsc::Receiver<String>)> {
         let config = Command::parse(json).map_err(|_| "invalid_start")?;
-        if !matches!(config, Command::Start { .. }) {
+        if !matches!(config, Command::Start(_)) {
             return Err("invalid_start");
         }
         let (input, commands) = queue::channel(64);

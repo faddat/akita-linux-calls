@@ -6,6 +6,8 @@ Never log identities, tickets, keys, paths, or messages. No recorded history.
 Messages are plain text. Ignore unknown event fields. No server or Internet
 access is necessary on the same private IPv4 network.
 
+## Starting a local endpoint
+
 Call `mm_start` with `{"type":"start","dir":"/private/app/mm-chat","bind":"192.168.1.23","port":0}`.
 Use an existing private directory owned by this app, mode 0700. Use a stable
 path. The core creates the local key file there. Never share or back it up.
@@ -14,6 +16,28 @@ link-local and 127.0.0.1 are supported by default. Zero picks a free UDP
 port. Users explicitly start sharing. A test can bind loopback. The Linux
 executable `mm-chat --stdio` accepts this as its first line. Then each
 line is one command and stdout carries one event per line, with no banner.
+
+## Starting an Internet endpoint
+
+The alternative start object is exactly
+`{"type":"start","profile":"relay","dir":"/private/app/mm-chat-relay"}`.
+Require a deliberate Internet relay selection and start after showing
+the privacy notice. Never switch profiles automatically. Use another
+private directory. Relay mode uses a separate key file, `relay-identity`.
+Bind and port fields are forbidden. Both people must choose the same mode.
+
+This mode connects to Iroh's configured production relays via the system
+resolver. It disables direct IP transports and public address lookup.
+The relay can observe source IPs, endpoint IDs, traffic timing and volume.
+Either start can fail. The initial relay registration deadline is 12 seconds.
+A relay ready event has the form
+`{"type":"ready","profile":"relay","id":"…","relay":"hostname","invite":"mmr1.…"}`
+with no `addr`. Look up the current hostname for display only. Do not construct
+a connection from that field. When startup fails or the advertised relay
+is lost, expect `relay_unavailable` or `relay_lost` in an error event,
+then `stopped`. Stop the controller and let the user choose a new start.
+
+## Shared interface
 
 - `mm_command` accepts one command per call. Both it and `mm_start` return
   0 if queued and nonzero on immediate failure.
@@ -42,12 +66,14 @@ line is one command and stdout carries one event per line, with no banner.
 | `{"type":"connected","peer":"…"}` | Both sides have accepted |
 | `{"type":"message","peer":"…","text":"Hello","tag":1}` | Incoming plain text |
 | `{"type":"delivered","tag":1}` | Peer core received and acknowledged a message, not a read receipt |
-| `{"type":"disconnected","reason":"…"}` | End of call or attempt. Listener can be reused. The invite remains the same |
+| `{"type":"disconnected","reason":"…"}` | End of conversation or attempt. Listener can be reused. The invite remains the same |
 | `{"type":"error","code":"…"}` | Local failure or invalid command. Startup errors need stop then restart |
 | `{"type":"stopped"}` | Endpoint closed |
 
-IDs are 64 lowercase hexadecimal digits. The invite includes the remote ID
-and a direct address. Exchange it privately. A new connection always needs
+IDs are 64 lowercase hexadecimal digits. The invite includes the remote ID,
+a fresh random token and either the LAN address or the exact URL of a
+configured relay. The core rejects unknown relay URLs and cross-mode
+invites before dialing. Exchange it privately. A new connection always needs
 explicit consent. Compare the full peer ID using a separate trusted channel.
 The session is foreground only. No background delivery, attachment storage,
 phone numbers, automatic discovery, carrier voice or emergency service.

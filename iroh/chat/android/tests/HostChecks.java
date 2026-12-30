@@ -43,6 +43,51 @@ public final class HostChecks {
                 "\udc00", "x\u007f", repeat("🌿", 1025), repeat("a", 4097)}) check(Model.text(bad) == null);
     }
 
+    static void profiles() {
+        Model m = new Model();
+        check(m.profile == Model.Profile.LAN && m.phase == OFF);
+        check(!Model.Profile.LAN.directory.equals(Model.Profile.RELAY.directory));
+        check(Model.Profile.LAN.directory.equals("mm-chat"));
+        check(Arrays.equals(m.profile.startFields("/test/local", "127.0.0.1"),
+                new Object[]{"dir", "/test/local", "bind", "127.0.0.1", "port", 0}));
+        reject(() -> m.profile.startFields("/test/local", null));
+        String ticket = "mmr1." + repeat("a", 249) + "_-";
+        check(ticket.length() == 256 && m.ticket(ticket) == null);
+        m.select(Model.Profile.RELAY);
+        check(m.phase == OFF && m.address.isEmpty() && m.invite.isEmpty());
+        check(Arrays.equals(m.profile.startFields("/test/relay", null),
+                new Object[]{"dir", "/test/relay", "profile", "relay"}));
+        reject(() -> m.profile.startFields("/test/relay", "127.0.0.1"));
+        reject(() -> m.start("192.168.1.1"));
+        check(ticket.equals(m.ticket("  " + ticket + "\n")));
+        for (String bad : new String[]{"mm1.A", "mmr1.", ticket + "x", "mmr1.test=",
+                "mmr1.a b", "mmr1.//", "mmr1.សួស្តី", "mmr1.."})
+            check(m.ticket(bad) == null);
+        m.start(null);
+        check(m.phase == STARTING && m.address.isEmpty());
+        reject(() -> m.select(Model.Profile.LAN));
+        reject(() -> m.ready(A, "127.0.0.1:1234", "mm1.alice"));
+        reject(() -> m.readyRelay(A, "relay.example", "mm1.local"));
+        reject(() -> m.readyRelay("bad", "relay.example", ticket));
+        for (String host : new String[]{"", ".", "relay..example", "-host", "bad/host",
+                "host:443", "x\\y", "bad\nname", repeat("x", 64)})
+            reject(() -> m.readyRelay(A, host, ticket));
+        m.readyRelay(A, "s1.relay.example.", ticket);
+        check(m.phase == READY && m.relayHost.equals("s1.relay.example.") && m.address.isEmpty());
+        check(m.shouldStop("relay_unavailable") && !m.shouldStop("invalid_invite"));
+        m.pin(B, true);
+        m.accept();
+        m.connected(B);
+        check(m.phase == CHAT && m.shouldStop("relay_lost"));
+        m.disconnected();
+        check(m.profile == Model.Profile.RELAY && m.invite.equals(ticket));
+        Model next = new Model();
+        check(next.profile == Model.Profile.LAN && next.relayHost.isEmpty());
+        next.start("127.0.0.1");
+        reject(() -> next.readyRelay(A, "host", ticket));
+        reject(() -> next.ready(A, "127.0.0.1:1", ticket));
+    }
+
     static void lifecycle() {
         Model m = new Model();
         reject(() -> m.start("0.0.0.0"));
@@ -116,6 +161,7 @@ public final class HostChecks {
 
     public static void main(String[] args) {
         validation();
+        profiles();
         lifecycle();
         bridge();
         System.out.println("Host model and JNI checks passed (" + count + ")");

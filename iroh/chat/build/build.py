@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -175,6 +176,9 @@ def android_tools(ndk):
 
 def target_env(name, work, env, ndk):
     env = env.copy()
+    root = subprocess.check_output(
+        ["rustc", "--print", "sysroot"], cwd=work, env=env, text=True
+    ).strip()
     if name == "mac":
         env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
     if name == "android":
@@ -185,9 +189,6 @@ def target_env(name, work, env, ndk):
             CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=cc,
         )
     if name == "linux":
-        root = subprocess.check_output(
-            ["rustc", "--print", "sysroot"], cwd=work, env=env, text=True
-        ).strip()
         linker = Path(root) / "lib/rustlib" / HOST / "bin/rust-lld"
         if not os.access(linker, os.X_OK):
             raise ValueError("Missing rust-lld for the selected toolchain")
@@ -205,11 +206,67 @@ def target_env(name, work, env, ndk):
                     f"--sysroot={work / STD}",
                     "-Clink-self-contained=yes",
                     "-Ctarget-feature=+crt-static",
-                    f"--remap-path-prefix={work}=/build",
                 )
             ),
         )
+    # Remap both Rust panic locations (including std) and native __FILE__.
+    maps = [(Path.home(), "/builder"), (Path(root), "/rust"), (work, "/build")]
+    if name == "android":
+        maps.append((ndk, "/ndk"))
+    remap(env, TARGETS[name], maps)
     return env
+
+
+def remap(env, target, maps):
+    paths = [f"{source}={replacement}" for source, replacement in maps]
+    flags = ["--remap-path-scope=all", *("--remap-path-prefix=" + p for p in paths)]
+    if env.get("CARGO_ENCODED_RUSTFLAGS"):
+        flags.insert(0, env["CARGO_ENCODED_RUSTFLAGS"])
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    env["CC_SHELL_ESCAPED_FLAGS"] = "1"
+    flags = shlex.join(["-ffile-prefix-map=" + p for p in paths])
+    for key in ("CFLAGS", "CXXFLAGS"):
+        env[key + "_" + target.replace("-", "_")] = flags
+
+
+def validate_paths(path, work):
+    data = path.read_bytes()
+    patterns = [
+        b"/Users/",
+        b"/private/var/folders/",
+        os.fsencode(work),
+        os.fsencode(Path.home()) + b"/",
+    ]
+    if any(marker in data for marker in patterns):
+        raise ValueError("Build path found in " + path.name)
+
+
+def clean_release(name, work, release, env):
+    clean = Path(tempfile.mkdtemp(dir=work, prefix=f"checked-{name}-"))
+    if name != "linux":
+        # The precompiled compiler-builtins archive can carry producer paths in DWARF.
+        strip = shutil.which("llvm-strip", path=env["PATH"])
+        if name == "android":
+            strip = Path(env["AR_aarch64_linux_android"]).with_name("llvm-strip")
+        if not strip:
+            raise ValueError("Install LLVM's llvm-strip for static archive cleanup")
+        subprocess.run(
+            [
+                strip,
+                "--strip-debug",
+                "-o",
+                clean / "libmm_chat.a",
+                release / "libmm_chat.a",
+            ],
+            cwd=work,
+            env=env,
+            check=True,
+        )
+    if name in ("linux", "mac"):
+        shutil.copy2(release / "mm-chat", clean / "mm-chat")
+    for filename in artifacts(name):
+        validate_paths(clean / filename, work)
+    return clean
 
 
 def cargo_args(name):
@@ -277,6 +334,7 @@ def compile_one(name, work, env, ndk):
     env = target_env(name, work, env, ndk)
     subprocess.run(cargo_args(name), cwd=project, env=env, check=True)
     release = Path(env["CARGO_TARGET_DIR"]) / TARGETS[name] / "release"
+    release = clean_release(name, work, release, env)
     if name != "linux":
         link_check(name, release / "libmm_chat.a", work, env)
     if name in ("linux", "mac"):

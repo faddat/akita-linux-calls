@@ -8,6 +8,25 @@ import java.util.List;
 
 /** Main-thread state only. A peer ID must remain pinned for the whole session. */
 final class Model {
+    enum Profile {
+        LAN("mm-chat", "LAN"), RELAY("mm-chat-relay", "Relay");
+
+        final String directory, label;
+        Profile(String directory, String label) {
+            this.directory = directory;
+            this.label = label;
+        }
+
+        Object[] startFields(String directoryPath, String bind) {
+            if (this == RELAY) {
+                check(bind == null);
+                return new Object[]{"dir", directoryPath, "profile", "relay"};
+            }
+            check(ipv4(bind));
+            return new Object[]{"dir", directoryPath, "bind", bind, "port", 0};
+        }
+    }
+
     enum Phase {
         OFF, STARTING, READY, DIALING, REQUEST, ACCEPTING, VERIFY, CHAT, ENDING
     }
@@ -26,6 +45,8 @@ final class Model {
     }
 
     Phase phase = Phase.OFF;
+    Profile profile = Profile.LAN;
+    String relayHost = "";
     String local = "", address = "", invite = "", peer = "";
     final List<Message> messages = new ArrayList<>();
     boolean trimmed;
@@ -54,6 +75,18 @@ final class Model {
         return result.matches("[!-~]{1,256}") ? result : null;
     }
 
+    String ticket(String raw) {
+        String value = invite(raw);
+        if (value == null) return null;
+        if (profile == Profile.RELAY)
+            return value.matches("mmr1[.][A-Za-z0-9_-]{1,251}") ? value : null;
+        return value.startsWith("mmr1.") ? null : value;
+    }
+
+    boolean shouldStop(String code) {
+        return phase == Phase.STARTING || code.equals("relay_unavailable") || code.equals("relay_lost");
+    }
+
     static String text(String input) {
         if (input == null || input.length() > 8192) return null;
         String s = input.replace("\r\n", "\n");
@@ -76,20 +109,38 @@ final class Model {
         return value != null && value.matches("[0-9a-f]{64}");
     }
 
-    void start(String bind) {
-        check(phase == Phase.OFF && ipv4(bind));
-        phase = Phase.STARTING;
-        address = bind;
+    void select(Profile choice) {
+        check(phase == Phase.OFF && choice != null);
+        profile = choice;
     }
 
-    void ready(String own, String bound, String ticket) {
-        check(phase == Phase.STARTING && id(own) && ticket != null
-                && ticket.equals(invite(ticket)) && bound.startsWith(address + ":"));
+    void start(String bind) {
+        check(phase == Phase.OFF && (profile == Profile.RELAY ? bind == null : ipv4(bind)));
+        phase = Phase.STARTING;
+        address = bind == null ? "" : bind;
+    }
+
+    void readyRelay(String own, String hostname, String value) {
+        check(phase == Phase.STARTING && profile == Profile.RELAY && id(own)
+                && value != null && value.equals(ticket(value)));
+        check(hostname != null && !hostname.isEmpty() && hostname.length() <= 254);
+        String host = hostname.endsWith(".") ? hostname.substring(0, hostname.length() - 1) : hostname;
+        for (String label : host.split("[.]", -1))
+            check(label.matches("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"));
+        local = own;
+        relayHost = hostname;
+        invite = value;
+        phase = Phase.READY;
+    }
+
+    void ready(String own, String bound, String value) {
+        check(phase == Phase.STARTING && profile == Profile.LAN && id(own) && value != null
+                && value.equals(ticket(value)) && bound != null && bound.startsWith(address + ":"));
         String port = bound.substring(address.length() + 1);
         check(port.matches("[1-9][0-9]{0,4}") && Integer.parseInt(port) <= 65535);
         local = own;
         address = bound;
-        invite = ticket;
+        invite = value;
         phase = Phase.READY;
     }
 

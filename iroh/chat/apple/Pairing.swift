@@ -59,27 +59,46 @@ struct LocalPanel: View {
         switch model.state.phase {
         case .offline:
             VStack(alignment: .leading, spacing: 15) {
-                Text("Local address").font(.headline)
-                Text("Choose the Wi-Fi or wired network you share. Loopback stays on this device.")
-                    .foregroundStyle(Ink.muted)
-                HStack {
-                    Picker("Local address", selection: $model.selected) {
-                        ForEach(model.interfaces) { item in Text(item.label).tag(item) }
-                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
-                    Button(action: model.refresh) { Image(systemName: "arrow.clockwise").frame(width: 38, height: 42) }
-                        .buttonStyle(.plain).accessibilityLabel("Refresh addresses")
+                Text("Connection").font(.headline)
+                Picker("Connection mode", selection: Binding(get: { model.state.profile }, set: model.select)) {
+                    Text("Local").tag(Profile.direct)
+                    Text("Internet relay").tag(Profile.relay)
+                }.pickerStyle(.segmented).labelsHidden()
+                if model.state.profile == .relay {
+                    Label("Internet required", systemImage: "globe").font(.headline).foregroundStyle(Ink.jade)
+                    Text("The n0 public relay can see your IP address and chat ID, plus traffic timing and volume. Message content is encrypted.")
+                        .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    Text("Relay mode uses a separate identity on this device.")
+                        .font(.callout).foregroundStyle(Ink.muted)
+                    Button("Start Internet relay", action: model.start).buttonStyle(ActionStyle(primary: true))
+                } else {
+                    Text("Choose the Wi-Fi or wired network you share. Loopback stays on this device.")
+                        .foregroundStyle(Ink.muted)
+                    HStack {
+                        Picker("Local address", selection: $model.selected) {
+                            ForEach(model.interfaces) { item in Text(item.label).tag(item) }
+                        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                        Button(action: model.refresh) { Image(systemName: "arrow.clockwise").frame(width: 38, height: 42) }
+                            .buttonStyle(.plain).accessibilityLabel("Refresh addresses")
+                    }
+                    Button("Start sharing", action: model.start).buttonStyle(ActionStyle(primary: true))
                 }
-                Button("Start sharing", action: model.start).buttonStyle(ActionStyle(primary: true))
             }.card()
         case .starting, .stopping:
-            HStack {
-                ProgressView()
-                Text(model.state.phase == .starting ? "Starting sharing…" : "Stopping sharing…")
+            VStack(alignment: .leading, spacing: 14) {
+                Label(model.state.profile.name, systemImage: model.state.profile.icon).foregroundStyle(Ink.jade)
+                HStack {
+                    ProgressView()
+                    Text(model.state.phase == .starting ? "Starting…" : "Stopping…")
+                }
+                if model.state.phase == .starting {
+                    Button("Cancel") { model.stop() }.buttonStyle(ActionStyle())
+                }
             }.card()
         default:
             VStack(alignment: .leading, spacing: 15) {
                 VStack(alignment: .leading, spacing: 7) {
-                    Label("Sharing locally", systemImage: "antenna.radiowaves.left.and.right")
+                    Label(model.state.profile.name, systemImage: model.state.profile.icon)
                         .font(.headline).foregroundStyle(Ink.jade)
                     Text(verbatim: model.state.address).font(.system(.callout, design: .monospaced))
                     if model.state.phase == .listening {
@@ -106,11 +125,17 @@ struct RemotePanel: View {
         switch model.state.phase {
         case .offline:
             VStack(alignment: .leading, spacing: 16) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
+                Image(systemName: model.state.profile.icon)
                     .font(.system(size: 42)).foregroundStyle(Ink.jade)
-                Text("Chat on the same network").font(.largeTitle.bold())
-                Text("No internet connection needed. Allow local network access on each device, then exchange a private invite.")
-                    .foregroundStyle(Ink.muted)
+                if model.state.profile == .relay {
+                    Text("Chat across networks").font(.largeTitle.bold())
+                    Text("Choose Internet relay on both devices and exchange a relay invite privately. Compare the relay IDs before chatting.")
+                        .foregroundStyle(Ink.muted)
+                } else {
+                    Text("Chat on the same network").font(.largeTitle.bold())
+                    Text("No internet connection needed. Allow local network access on each device, then exchange a private invite.")
+                        .foregroundStyle(Ink.muted)
+                }
                 Label("One person at a time", systemImage: "person.2")
                 Label("No saved chat history", systemImage: "clock.arrow.circlepath")
             }.card()
@@ -122,11 +147,12 @@ struct RemotePanel: View {
                 TextField("Paste invite", text: $model.state.pendingInvite, axis: .vertical)
                     .plainInput().textFieldStyle(.plain).lineLimit(2...5).padding(12)
                     .background(Ink.navy, in: RoundedRectangle(cornerRadius: 12))
-                if !model.state.cleanInvite.isEmpty && !Session.validInvite(model.state.cleanInvite) {
-                    Text("Check for spaces or an incomplete invite.").font(.callout).foregroundStyle(Ink.warm)
+                if !model.state.cleanInvite.isEmpty && !model.state.profile.acceptsInvite(model.state.cleanInvite) {
+                    Text("Check the invite and make sure both devices use the same mode.")
+                        .font(.callout).foregroundStyle(Ink.warm)
                 }
                 Button("Connect", action: model.connect).buttonStyle(ActionStyle(primary: true))
-                    .disabled(!Session.validInvite(model.state.cleanInvite))
+                    .disabled(!model.state.profile.acceptsInvite(model.state.cleanInvite))
             }.card()
         case .incoming:
             let expected = model.state.peer

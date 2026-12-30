@@ -1,8 +1,9 @@
 # Manjaro Mobile Chat
 
-Chat directly between two devices on the same private network. Share an
-invite, check identities and accept the connection. Both people need to
-keep Chat open. No login, contact upload or Internet service is required.
+Chat directly between two devices on the same private network. When
+they're on different networks, both people can opt into an Internet relay.
+Share an invite, check identities and accept the connection. Keep both
+apps open. No login or contact upload is required.
 
 | Platform | Client | Build and test |
 | --- | --- | --- |
@@ -15,7 +16,7 @@ All four clients use the [same Rust implementation](core/), [commands and
 events](API.md) and [build recipe](build/). The [voice lab](../) is a
 separate experiment. Text chat does not open a microphone.
 
-## Send a first message
+## Send a first message on a local network
 
 1. Get both devices on a private Wi-Fi network or a direct IPv4 link.
    The network must allow UDP between the devices. A hotspot that isolates
@@ -31,12 +32,28 @@ separate experiment. Text chat does not open a microphone.
    arrival at the receiving core. The recipient may not have read it.
    Disconnect ends this conversation. Stop sharing invalidates the invite.
 
+## Across networks
+
+With Internet access on both devices, choose **Internet relay** on each,
+review the notice and explicitly start the relay. No manual IP selection
+is needed. Share one fresh `mmr1.` invite and compare the new relay IDs.
+The request, conversation and delivery checks work as above.
+Local `mm1.` invites stay local. Failure never changes the mode for you.
+
+This option uses the [Iroh builder](https://docs.rs/iroh/1.7.0/iroh/endpoint/struct.Builder.html)
+with n0's configured production relays. There is no public peer lookup or
+direct IP dialing in this mode. The relay sees IP addresses, endpoint
+IDs, timing and traffic volume. Chat content remains encrypted between the
+endpoints. The Internet profile uses its own key and storage location.
+If the advertised relay disconnects, start again to get a fresh invite.
+
 ## What stays private
 
-The listener starts only after a user action. This profile binds one
+The listener starts only after a user action. The default profile binds one
 private or link-local IPv4 address. It disables relay use, public endpoint
 lookup and port mapping. Each invite contains the listening address and
-port, the endpoint ID and a random 16-byte session token. Anyone with the
+port or a configured relay URL, the endpoint ID and a random 16-byte
+session token. Anyone with the
 current invite and network access can request a chat. The same invite
 can be used again while sharing. The receiver must approve each session.
 Keep invites off public channels and remember that other software can
@@ -69,3 +86,12 @@ screen behavior on a handset.
 
 The [Swift to Java/JNI test](tests/bridge/) exercises the actual client
 bridges and Rust core in two independent processes on a Mac.
+
+The following test explicitly uses the public relay service. Two local
+processes generate disposable identities and exchange synthetic messages.
+No application storage is read. The relay receives the metadata described
+above. This command is separate from the offline suites.
+
+```sh
+python3 -I -B iroh/chat/tests/relay.py --use-public-relays "$HOME/mm-chat-apple/mac/mm-chat"
+```

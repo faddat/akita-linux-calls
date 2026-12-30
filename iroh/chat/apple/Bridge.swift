@@ -22,8 +22,23 @@ enum Bridge {
 
 enum LocalError: Error { case unavailable }
 
-func privateDirectory(in base: URL) throws -> URL {
-    var folder = base.appendingPathComponent("ManjaroMobileChat", isDirectory: true)
+extension Command {
+    static func start(_ profile: Profile, in base: URL, host: String? = nil) throws -> Command {
+        switch profile {
+        case .direct:
+            guard let host, Interface.allowed(host) else { throw LocalError.unavailable }
+            let dir = try privateDirectory(in: base, profile: .direct)
+            return Command(type: "start", dir: dir.path, bind: host, port: 0)
+        case .relay:
+            let dir = try privateDirectory(in: base, profile: .relay)
+            return Command(type: "start", profile: "relay", dir: dir.path)
+        }
+    }
+}
+
+func privateDirectory(in base: URL, profile: Profile = .direct) throws -> URL {
+    let name = profile == .relay ? "ManjaroMobileChatRelay" : "ManjaroMobileChat"
+    var folder = base.appendingPathComponent(name, isDirectory: true)
     let path = folder.path
     guard mkdir(path, 0o700) == 0 || errno == EEXIST else { throw LocalError.unavailable }
     let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
