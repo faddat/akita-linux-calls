@@ -198,7 +198,9 @@ python3 -IB iroh/chat/tests/voice.py "$VOICE_HELPER" --legacy "$TEXT_HELPER" \
 
 The helper test checks consent, both call directions, expired and stale
 commands, mute and resume, text and receipts during a call, reconnects,
-a blocked output pipe and text fallback with a legacy peer in either role.
+blocked output pipes and text fallback with a legacy peer in either role.
+The relay pipe check forces a startup error with an empty identity path
+before any endpoint opens. It runs offline.
 
 For a short **online** development test, run the following separately.
 It connects two temporary peers through public relays and discloses the

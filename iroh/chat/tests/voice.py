@@ -337,6 +337,38 @@ def blocked_reader(first, second):
               "blocked reader test stopped before filling its pipe")
 
 
+def blocked_relay_start(binary):
+    """Use an invalid empty directory to fail before binding or contacting a relay."""
+    command = b'{"type":"start","dir":"","profile":"relay","relay_voice":true}\n'
+    with ExitStack() as stack:
+        path = stack.enter_context(tempfile.TemporaryDirectory(prefix="mm-voice-"))
+        read, write = os.pipe()
+        stack.callback(os.close, read)
+        stack.callback(os.close, write)
+        os.set_blocking(write, False)
+        filled = 0
+        for block in (bytes(4096), bytes(1)):
+            while filled <= 1 << 20:
+                try:
+                    filled += os.write(write, block)
+                except BlockingIOError:
+                    break
+        check(0 < filled <= 1 << 20, "unexpected pipe size")
+        os.set_blocking(write, True)
+        process = stack.enter_context(subprocess.Popen(
+            [binary, "--stdio"], stdin=subprocess.PIPE, stdout=write, stderr=subprocess.DEVNULL,
+            cwd=path, env={"HOME": path, "TMPDIR": path, "PATH": os.defpath, "RUST_LOG": "off"},
+        ))
+        start = monotonic()
+        try:
+            process.communicate(command, timeout=6)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        check(process.returncode == 1 and monotonic() - start >= 1.9,
+              "blocked relay helper did not stop at its output deadline")
+
+
 def fallback(binary, plain, reverse):
     with ExitStack() as stack:
         a, b = Peer(stack, binary, True), Peer(stack, plain, False)
@@ -371,7 +403,8 @@ def main():
         exercise(first, second, args.timeout)
         if args.blocked_reader:
             blocked_reader(first, second)
-            print("PASS blocked voice output closes the helper")
+            blocked_relay_start(first)
+            print("PASS blocked local and relay voice output closes the helper")
         fallback(first, second, False)
         if args.legacy:
             fallback(second, args.legacy.resolve(strict=True), True)

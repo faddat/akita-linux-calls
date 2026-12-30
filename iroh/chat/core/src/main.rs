@@ -32,6 +32,13 @@ mod output {
 
     const LIMIT: Duration = Duration::from_secs(2);
 
+    // Controller::start has validated the profile, field types and exclusions.
+    // Both audio transports send identical PCM records over this local pipe.
+    pub(super) fn enabled(first: &[u8]) -> bool {
+        serde_json::from_slice::<serde_json::Value>(first)
+            .is_ok_and(|start| start["voice"] == true || start["relay_voice"] == true)
+    }
+
     // Each write sends its deadline, then its completion time. Waiting for
     // the first of the pair is unbounded: a silent or muted call is normal.
     fn healthy(rx: Receiver<Instant>) -> bool {
@@ -79,6 +86,21 @@ mod output {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn protect_both_voice_profiles_but_leave_text_pipes_alone() {
+            assert!(enabled(
+                br#"{"type":"start","bind":"127.0.0.1","voice":true}"#
+            ));
+            assert!(enabled(
+                br#"{"type":"start","profile":"relay","relay_voice":true}"#
+            ));
+            assert!(!enabled(
+                br#"{"type":"start","profile":"relay","relay_voice":false}"#
+            ));
+            assert!(!enabled(br#"{"type":"start","profile":"relay"}"#));
+            assert!(!enabled(br#"{"type":"start","bind":"127.0.0.1"}"#));
+        }
 
         #[test]
         fn idle_timely_and_stalled_writers() {
@@ -154,9 +176,7 @@ fn main() -> ExitCode {
     };
     drop(input);
     #[cfg(feature = "voice")]
-    let watch = serde_json::from_slice::<serde_json::Value>(&first)
-        .is_ok_and(|start| start["voice"] == true)
-        .then(output::watchdog);
+    let watch = output::enabled(&first).then(output::watchdog);
     thread::spawn(move || {
         let mut stdin = io::stdin().lock();
         while let Ok(Some(bytes)) = next(&mut stdin) {
