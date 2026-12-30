@@ -120,6 +120,7 @@ class BuilderTests(unittest.TestCase):
         put(self.lib / "ld-linux-aarch64.so.1", elf(), 0o755)
         put(self.lib / "libc.so.6", elf("ld-linux-aarch64.so.1"))
         put(self.lib / "libnl.so.1", b"must prefer the extracted library")
+        self.tools.mkdir(mode=0o755)
         (self.tools / "usr/lib/aarch64-linux-gnu").mkdir(parents=True)
         self.link = self.tools / "usr/lib/aarch64-linux-gnu/libnl.so.1"
         self.actual = put(self.link.parent / "libnl.so.1.2", elf("libc.so.6"))

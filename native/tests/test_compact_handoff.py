@@ -60,6 +60,7 @@ class CandidateTests(unittest.TestCase):
         top = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.root = top / "private candidate"
         self.tools = top / "public tools"
+        self.tools.mkdir(mode=0o755)
         self.factory = top / "factory.zip"
         self.board, self.owner = self.root / "boot", self.root / "owner"
         for folder in (self.root, self.root / "unsigned", self.board, self.owner):
@@ -174,6 +175,10 @@ class CandidateTests(unittest.TestCase):
         self.popen.assert_not_called()
 
     def test_refuse_unsafe_paths_tampered_signed_bytes_and_board_mismatch(self):
+        self.tools.chmod(0o775)
+        self.assertEqual(h.main(self.args), 1)
+        self.run_tool.assert_not_called()
+        self.tools.chmod(0o755)
         self.factory.chmod(0o666)
         self.assertEqual(h.main(self.args), 1)
         self.factory.chmod(0o644)
