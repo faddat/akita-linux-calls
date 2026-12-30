@@ -6,6 +6,10 @@ conversation runs at a time. **Local** is the default. **Internet relay**
 requires explicit selection and a separate start action. There is no
 discovery service, background receiver or saved message history.
 
+For a personal iPhone or iPad build, follow the [Xcode project and
+device setup guide](xcode/README.md). It creates an editable local project
+and leaves team selection and signing to you.
+
 ## Build on Apple Silicon
 
 Use a Mac with Xcode, Swift 6 and the macOS, iOS and iOS Simulator SDKs.
