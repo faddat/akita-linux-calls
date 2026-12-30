@@ -6,6 +6,21 @@ BCM4383 exchanges two-way voice packets with Linux over its UART. That
 route is unverified on Akita. The [physical Iroh calls](../docs/AKITA-HARDWARE.md)
 used synthetic audio over USB networking.
 
+## What works on a virtual controller
+
+The [offline headset lab](headset-lab/) paired two software controllers in
+a separate ARM64 Linux guest. It ran two Iroh calls over one chat with
+BlueZ, BlueALSA, RFCOMM signalling and SCO voice packets. Both calls
+delivered the other endpoint's tone. The gateway released its audio link
+after each hangup. The test also checked mute, resume and text delivery.
+Both HVF and software emulation passed on an Apple Silicon Mac.
+
+The emulator forwards SCO in software. The lab uses no Akita firmware,
+UART pins, real speech or Manjaro audio policy. In particular, starting
+the same BlueALSA daemon on a Broadcom controller can touch its SCO
+routing. The disposable VM has no physical controller. Keep the
+guest scripts and pairing policy off the handset.
+
 ## What is in the build
 
 Offline checks on 27 December 2026 used the compiled

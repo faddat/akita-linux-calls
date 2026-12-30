@@ -27,6 +27,12 @@ phones without granting microphone access. Both phones received synthetic
 frames while exchanging text. Live audio on the Pixel, cellular data and
 carrier calls remain unverified. The standard chat apps have no audio controls.
 
+**[Test a Bluetooth headset in QEMU](audio/headset-lab/)** with no
+physical radio or microphone. Two virtual controllers paired, carried
+distinct tones through the hands-free profile and Iroh in both directions,
+and released audio after a call and a return call. This Linux test does
+not establish a [Bluetooth voice route on the Pixel](audio/BLUETOOTH.md).
+
 **[Boot two compact phones](native/compact/)** to try chat with an on-screen
 PIN, keyboard and a private network. Each phone boots its own embedded
 Manjaro ARM root with no SSH server or external root transfer. A separate

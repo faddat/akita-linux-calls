@@ -1,0 +1,58 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 of an isolated QEMU initramfs only. No physical radio drivers or mounts.
+test "$$" = 1 || exit 1
+export PATH=/bin
+/bin/busybox --install -s /bin
+set -eu
+umask 077
+ulimit -c 0
+mount -t devtmpfs devtmpfs /dev
+exec </dev/null >/dev/console 2>&1
+trap 'echo "HF: refused"; sleep 120' EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+printf 'linux,dummy-virt\000' | cmp -s - /proc/device-tree/compatible
+test "$(cat /proc/cmdline)" = 'console=ttyAMA0 rdinit=/init mm.headset=1 loglevel=3 panic=0'
+test "$(uname -r)" = "$(cat /etc/hfp-release)"
+test "$(ls /sys/class/net)" = lo
+test ! -e /sys/class/ieee80211
+test ! -e /sys/class/bluetooth
+test ! -e /dev/snd
+for dev in /sys/block/*; do
+    case "$dev" in
+        '/sys/block/*') continue ;;
+        /sys/block/mtdblock0)
+            test "$(cat /sys/class/mtd/mtd0/name)" = 0.flash
+            blockdev --setro /dev/mtdblock0 ;;
+        *) printf '%s\n' "$dev" | grep -Eq '^/sys/block/(loop|ram|zram)[0-9]+$' ;;
+    esac
+done
+for c in /sys/bus/pci/devices/*/class; do
+    test -f "$c" || continue
+    case "$(cat "$c")" in 0x01*|0x02*|0x04*|0x0c03*|0x0d*) exit 1 ;; esac
+done
+echo "HF: isolated"
+mount -t tmpfs -o size=64M,nodev,nosuid,mode=0700 tmpfs /run
+mkdir -p /dev/pts /run/hfp /run/dbus /run/home
+mount -t devpts devpts /dev/pts
+ln -s /run /var/run
+for m in /modules/[0-9][0-9]-*.ko;do
+    test -f "$m" && test ! -L "$m"
+    insmod "$m"
+done
+test -d /sys/class/bluetooth
+test -z "$(ls /sys/class/bluetooth)"
+ip link set lo up
+echo "HF: kernel"
+cat /proc/sys/kernel/random/uuid | tr -d '-' > /etc/machine-id
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' > /etc/passwd
+printf '%s\n' 'root:x:0:' > /etc/group
+export HOME=/run/home TMPDIR=/run LC_ALL=C.UTF-8
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+export GI_TYPELIB_PATH=/usr/lib/aarch64-linux-gnu/girepository-1.0
+timeout 110 /usr/bin/python3.13 -ISB /opt/lab.py
+trap - EXIT
+echo "HF: complete"
+poweroff -f
+sleep 120

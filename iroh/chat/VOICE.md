@@ -202,6 +202,11 @@ blocked output pipes and text fallback with a legacy peer in either role.
 The relay pipe check forces a startup error with an empty identity path
 before any endpoint opens. It runs offline.
 
+The [virtual Bluetooth headset test](../../audio/headset-lab/) also uses
+the ARM64 Linux helper. It measures a different tone in each direction,
+checks for silence on the muted uplink, ends the call and answers a
+return call. The adapter exists only in that offline VM.
+
 For a short **online** development test, run the following separately.
 It connects two temporary peers through public relays and discloses the
 metadata above. It uses synthetic samples and no audio devices. Add

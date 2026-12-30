@@ -174,12 +174,17 @@ def module_bytes(path, release):
 
 
 def modules(release):
+    # The guest checks for no radios before loading this exact module with radios=2.
+    yield from module_plan(release, MODULES, ("mac80211_hwsim",))
+
+
+def module_plan(release, requested, required_files):
     # --show-depends only lists the dependency plan. Never pass that plan to a shell.
     directories = (SYSTEM / "lib/modules" / release, SYSTEM / "usr/lib/modules" / release)
     base = directories[0].resolve(strict=True)
     require(base in directories and base.is_dir())
     seen = {}
-    for request in MODULES:
+    for request in requested:
         report = subprocess.run(
             ["/usr/sbin/modprobe", "--show-depends", "--ignore-install", "--set-version", release, request],
             cwd="/", env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"},
@@ -208,8 +213,7 @@ def modules(release):
             require(len(seen) <= 99)
             yield f"modules/{len(seen):02d}-{name}", 0o644, module_bytes(real, release)
         require(found)
-    # The guest checks for no radios before loading this exact module with radios=2.
-    require("mac80211_hwsim" in seen)
+    require(all(name in seen for name in required_files))
 
 
 def records(root_data, digest, release, tools):
@@ -225,12 +229,13 @@ def records(root_data, digest, release, tools):
     yield from modules(release)
 
 
-def newc(stream, files):
+def newc(stream, files, *, directories=DIRS):
     """Emit reproducible, single-link root-owned records and a padded trailer."""
     names = set()
 
     def add(name, mode, data=b""):
-        require(name not in names and (str(Path(name).parent) in DIRS or "/" not in name)
+        require(name != "." and not Path(name).is_absolute() and str(Path(name)) == name
+                and name not in names and (str(Path(name).parent) in directories or "/" not in name)
                 and re.fullmatch(r"[A-Za-z0-9_+.@/-]+", name) and ".." not in Path(name).parts)
         names.add(name)
         raw = name.encode("ascii") + b"\0"
@@ -242,7 +247,7 @@ def newc(stream, files):
         stream.write(bytes(-stream.tell() % 4))
         require(stream.tell() <= 128*MIB)
 
-    for directory in DIRS:
+    for directory in directories:
         add(directory, stat.S_IFDIR | 0o755)
     for name, permissions, data in files:
         require(data and permissions in (0o600, 0o644, 0o755))

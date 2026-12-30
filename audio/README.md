@@ -62,6 +62,10 @@ maintenance path. The current Akita build uses the USB-C port as an NCM
 peripheral. The [separate UAC2 gadget study](usb-gadget/) has only verified
 virtual enumeration.
 
+The [virtual headset test](headset-lab/) connects two software Bluetooth
+controllers and runs an Iroh call and return call through BlueALSA. See
+the [Akita Bluetooth status](BLUETOOTH.md) for the remaining hardware work.
+
 ## UCM install paths
 
 For the first capture-only target, install
