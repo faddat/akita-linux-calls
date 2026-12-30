@@ -95,7 +95,8 @@ Keep the code private. Only one person needs to scan.
 | --- | --- |
 | [Android](android/#optional-live-scanner) | Select the same mode. Before sharing, tap **Scan QR** in the optional camera build or **Import QR image** in either QR build. Then start sharing. |
 | [iPhone or iPad](apple/#exchange-an-invite-by-qr-code) | Start sharing in the same mode. With an empty invite field, tap **Scan QR** or **Import QR image**. |
-| Mac or iOS Simulator | Start sharing and use **Import QR image** with an empty invite field. |
+| [Mac](apple/#optional-mac-camera) | Start sharing. Use **Import QR image** or, in the optional QR build, **Scan QR** and confirm the named camera. |
+| iOS Simulator | Start sharing and use **Import QR image** with an empty invite field. |
 | Manjaro | Show a code for another device to scan, or paste the other person's invite as text. |
 
 Only **Scan QR** requests camera access. It processes frames on the

@@ -44,6 +44,8 @@ the current route. The relay named in the sidebar handles invitations.
 3. Choose **Start Internet peer mode** on Apple and Android or **Start
    with direct option** on GTK. Share a single fresh `mmp1.` invite
    privately. Paste it on the other device or use a [QR code](README.md#use-a-qr-image).
+   The [optional Mac camera build](apple/#optional-mac-camera) can read
+   an invite from a phone that only has a working display.
    On Android, scan or import **before** starting the receiving app’s
    share. After returning from the picker, re-enable the direct option
    and any test calls before starting. An imported invite never dials.

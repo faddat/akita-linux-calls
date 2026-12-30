@@ -173,8 +173,8 @@ def info_plist(simulator=False, voice=False):
     if voice:
         info["CFBundleDisplayName"] = "Manjaro Voice Lab"
         info["NSMicrophoneUsageDescription"] = (
-            "Send your voice to your chat partner during a call you place or answer "
-            "on a local network or via an Internet relay."
+            "Send your voice during a call you place or answer. Audio travels "
+            "directly to your chat partner or through an Internet relay."
         )
     if not simulator:
         info["NSCameraUsageDescription"] = (

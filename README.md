@@ -8,8 +8,9 @@ a Manjaro ARM desktop and peer-to-peer communication apps in one repository.
 [Android](iroh/chat/android/). Start sharing on a private network or choose
 an [Internet relay](iroh/chat/#across-networks) on both devices. Exchange one
 invite and compare the IDs before accepting. The [QR guide](iroh/chat/#use-a-qr-image)
-shows how to pair a Manjaro screen with an iPhone or the optional Android
-scanner. Both peers must be online together.
+shows how to pair a Manjaro screen with an iPhone or the optional
+[Mac](iroh/chat/apple/#optional-mac-camera) and Android scanners.
+Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
 **[Try a direct connection across networks](iroh/chat/PEER.md)** with a

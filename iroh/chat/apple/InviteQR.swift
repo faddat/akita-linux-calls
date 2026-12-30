@@ -85,7 +85,7 @@ enum InviteQR {
         return text
     }
 
-    private static func barcodes(_ image: CGImage) throws -> [String?] {
+    static func barcodes(_ image: CGImage) throws -> [String?] {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
         if (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil,

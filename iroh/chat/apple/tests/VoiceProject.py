@@ -16,6 +16,9 @@ def check():
         for simulator in (False, True):
             info = make["info_plist"](simulator=simulator, voice=voice)
             assert ("NSMicrophoneUsageDescription" in info) == voice
+            if voice:
+                notice = info["NSMicrophoneUsageDescription"]
+                assert "directly" in notice and "Internet relay" in notice
             assert ("NSCameraUsageDescription" in info) != simulator
             assert not any(key.startswith("NSPhotoLibrary") for key in info)
             assert info["CFBundleDisplayName"] == ("Manjaro Voice Lab" if voice else "Manjaro Mobile Chat")

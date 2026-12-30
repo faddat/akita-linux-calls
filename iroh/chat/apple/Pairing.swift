@@ -37,14 +37,14 @@ private struct ImportInviteCode: View {
     @LocalState private var choosing = false
     @LocalState private var job: Task<Void, Never>?
     @LocalState private var problem: QRProblem?
-    #if os(iOS) && !targetEnvironment(simulator)
+    #if (os(iOS) && !targetEnvironment(simulator)) || (os(macOS) && MM_MAC_SCAN)
     @LocalState private var scan: InviteScan?
     #endif
 
     var body: some View {
         let sharing = model.state.sharingID
         VStack(alignment: .leading, spacing: 8) {
-            #if os(iOS) && !targetEnvironment(simulator)
+            #if (os(iOS) && !targetEnvironment(simulator)) || (os(macOS) && MM_MAC_SCAN)
             Button {
                 problem = nil
                 scan = InviteScan(model.state)
@@ -324,7 +324,7 @@ struct RemotePanel: View {
                 if model.state.profile == .peer {
                     Text("Use a peer invite (mmp1.) from someone you trust.").font(.callout).foregroundStyle(Ink.jade)
                 }
-                #if os(iOS) && !targetEnvironment(simulator)
+                #if (os(iOS) && !targetEnvironment(simulator)) || (os(macOS) && MM_MAC_SCAN)
                 Text("Scan a private QR code, import an image or paste an invite. Compare the full IDs before chatting.")
                     .foregroundStyle(Ink.muted)
                 #else

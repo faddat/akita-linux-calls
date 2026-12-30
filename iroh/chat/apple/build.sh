@@ -3,15 +3,23 @@
 set -euo pipefail
 umask 077
 voice=0
-if [[ "${1:-}" == --voice ]]; then
-    voice=1
-    shift
-fi
+mac_scan=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --voice) [[ $voice == 0 ]] || exit 2; voice=1; shift ;;
+        --mac-scan) [[ $mac_scan == 0 ]] || exit 2; mac_scan=1; shift ;;
+        *) break ;;
+    esac
+done
 if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|qr-check|host-check|fixture|window-check|window-peer)$ ]]; then
-    echo "usage: build.sh [--voice] {mac|sim|ios|check|qr-check|host-check|fixture|window-check|window-peer} LIB_ROOT OUTPUT_ROOT" >&2
+    echo "usage: build.sh [--voice] [--mac-scan] {mac|sim|ios|check|qr-check|host-check|fixture|window-check|window-peer} LIB_ROOT OUTPUT_ROOT" >&2
     exit 2
 fi
 mode=$1
+if [[ "$mac_scan" == 1 && ! "$mode" =~ ^(mac|check|qr-check|window-check)$ ]]; then
+    echo "Use --mac-scan with mac, check, qr-check or window-check." >&2
+    exit 2
+fi
 if [[ "$voice" == 1 && ! "$mode" =~ ^(mac|sim|ios|check|host-check|window-peer)$ ]]; then
     echo "Use --voice with mac, sim, ios, check, host-check or window-peer." >&2
     exit 2
@@ -42,6 +50,9 @@ configure() {
            -module-cache-path "$out/ModuleCache" -parse-as-library
            -import-objc-header ../mm_chat.h)
     if [[ "$voice" == 1 ]]; then swift+=(-DMM_VOICE -Xcc -DMM_VOICE); fi
+    if [[ "$mac_scan" == 1 && "$1" == mac ]]; then
+        swift+=(-DMM_MAC_SCAN -warnings-as-errors)
+    fi
 }
 
 if [[ "$mode" == check ]]; then
@@ -57,6 +68,12 @@ if [[ "$mode" == check ]]; then
         "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "$work/stub.o" -o "$work/check"
     fi
     "$work/check" "$mode"
+    if [[ "$mac_scan" == 1 ]]; then
+        # The fixture sees only generated video buffers and fake device metadata.
+        "${swift[@]}" -DMM_WINDOW_CHECK "${sources[@]}" tests/MacScan.swift "$work/stub.o" -o "$work/scan-check"
+        "$work/scan-check"
+        echo "Mac camera selection, frame limits and invite checks passed without capture."
+    fi
     exit 0
 fi
 target=$mode
@@ -76,6 +93,11 @@ link=("$lib" -framework CoreFoundation -framework Security -framework SystemConf
 if [[ "$mode" == qr-check ]]; then
     "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "${link[@]}" -o "$work/reader"
     "$work/reader" qr-check
+    if [[ "$mac_scan" == 1 ]]; then
+        "${swift[@]}" -DMM_WINDOW_CHECK -DMM_SCAN_PIXELS "${sources[@]}" tests/MacScan.swift \
+            "${link[@]}" -o "$work/scan-frames"
+        "$work/scan-frames"
+    fi
     exit 0
 fi
 if [[ "$mode" == window-* ]]; then
@@ -108,6 +130,10 @@ if [[ "$voice" == 1 ]]; then
     name='Manjaro Voice Lab'
     exe=ManjaroVoiceLab
     identifier=org.manjaro.mobilechat.voice
+fi
+if [[ "$mac_scan" == 1 ]]; then
+    name="$name QR"
+    identifier="$identifier.scan"
 fi
 app="$work/$name.app"
 dest="$out/$target"
@@ -154,10 +180,10 @@ PLIST
 if [[ "$voice" == 1 ]]; then
     cat >> "$info" <<'PLIST'
 <key>NSMicrophoneUsageDescription</key>
-<string>Send your voice to your chat partner during a call you place or answer on a local network or via an Internet relay.</string>
+<string>Send your voice during a call you place or answer. Audio travels directly to your chat partner or through an Internet relay.</string>
 PLIST
 fi
-if [[ "$target" == ios ]]; then
+if [[ "$target" == ios || "$mac_scan" == 1 ]]; then
     cat >> "$info" <<'PLIST'
 <key>NSCameraUsageDescription</key>
 <string>Scan another person’s chat invitation QR code. Chat does not save camera images.</string>

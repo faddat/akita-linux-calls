@@ -232,14 +232,59 @@ Only **Scan QR** requests camera access. The live scanner uses
 [AVFoundation QR metadata](https://developer.apple.com/documentation/avfoundation/avcapturemetadataoutput)
 on the device. It saves no images, sends no camera data and requests no
 microphone or photo library access. Leaving the scanner closes the camera.
-Sending Chat to the background also ends sharing. The Mac and Simulator
-offer image import and paste without a camera permission request.
+Sending the iPhone or iPad app to the background also ends sharing. The
+standard Mac and Simulator apps support image import and paste without
+requesting camera permission.
 
 The app uses Apple’s file picker and processes the selected image in
 memory. If Vision is unavailable or detects no QR code, a local software
 reader checks the same thumbnail. Any detection of multiple codes stops
 the import. Keep the original file private. Your file provider may retain or
 sync it. Stopping sharing clears the invite field and displayed code.
+
+### Optional Mac camera
+
+Use the Mac's built-in camera to read a private code from the screen of
+a phone running Manjaro. This is useful when that phone can display a QR
+code but has no working camera or shared clipboard.
+
+Build the optional version in the same private output directory as the
+standard app. Each QR build has a separate bundle identifier and its own
+camera permission. Use the same text libraries as above and a voice-enabled
+library for the last command.
+
+```sh
+./build.sh --mac-scan check "$LIBS" "$OUT"
+./build.sh --mac-scan qr-check "$LIBS" "$OUT"
+./build.sh --mac-scan window-check "$LIBS" "$OUT"
+./build.sh --mac-scan mac "$LIBS" "$OUT"
+./build.sh --voice --mac-scan mac "$VOICE_LIBS" "$OUT"
+```
+
+1. Quit older copies of Chat. Open **Manjaro Mobile Chat QR** or
+   **Manjaro Voice Lab QR**. Choose the same connection mode and start
+   sharing on both devices. On the phone choose **Show QR**.
+2. With an empty invite field on the Mac, choose **Scan QR**. Allow
+   [camera access](https://developer.apple.com/documentation/avfoundation/requesting-authorization-to-capture-and-save-media)
+   only if you want to scan. Check the name on the **Use** button before
+   starting the preview. If it is unexpected, cancel and paste instead.
+3. Hold the phone screen in the preview with just one code visible.
+   The scanner stops after a read, cancellation, an interruption, loss
+   of focus or 30 seconds. Check the filled invite before choosing
+   **Connect**. Compare both complete IDs before accepting.
+
+The app requires a single available video device reporting a built-in
+wide-angle camera. It filters out reported Continuity, virtual transport,
+unavailable and audio-capable inputs. It checks the selected device
+again before capture. Device reports cannot prove the physical source.
+When QR metadata is unavailable, a local decoder examines at most four
+frames per second, each no larger than 1280 × 720. The scanner discards
+late frames. It does not record video or request microphone access.
+
+The checks above use synthetic device reports, generated video buffers,
+stub sessions and offscreen windows. A test decoded one QR frame and
+rejected an ambiguous pair without opening a camera. The permission
+prompt and scanning a physical screen still need a hardware test.
 
 ## Optional Internet relay
 
