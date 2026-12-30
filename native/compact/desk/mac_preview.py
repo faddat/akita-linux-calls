@@ -120,12 +120,17 @@ def decode(reader, frame, work):
 @contextmanager
 def running(folder, pack, digest, *, headless=False):
     preview.require_private(folder)
+    check((pack is None) == (digest is None))
     with ExitStack() as stack:
-        source, size = stack.enter_context(upload.checked(pack, digest))
+        if pack is not None:
+            source, size = stack.enter_context(upload.checked(pack, digest))
         work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="mm-mac-"))).resolve()
         session, channel = stack.enter_context(peer.private_pair())
-        ports = upload.ports_for(1)
-        args = virtual.command(folder, ports=ports, peer_fd=channel.fileno(), headless=headless)
+        if pack is None:
+            args = virtual.compact_link(folder, channel.fileno(), headless=headless)
+        else:
+            ports = upload.ports_for(1)
+            args = virtual.command(folder, ports=ports, peer_fd=channel.fileno(), headless=headless)
         args.extend(["-qmp", "stdio"])
         process = subprocess.Popen(args, cwd=work, pass_fds=(channel.fileno(),), bufsize=0,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -134,8 +139,9 @@ def running(folder, pack, digest, *, headless=False):
         stack.callback(preview.stop, [process])
         channel.close()
         monitor = Monitor(process)
-        deadline = time.monotonic() + (240 if preview.accelerator() == "tcg" else 55)
-        upload.send_virtual(ports[0], source, size, digest, [process], deadline=deadline)
+        if pack is not None:
+            deadline = time.monotonic() + (240 if preview.accelerator() == "tcg" else 55)
+            upload.send_virtual(ports[0], source, size, digest, [process], deadline=deadline)
         check(process.poll() is None and not session.done.is_set())
         yield work, monitor, session
 
@@ -157,7 +163,7 @@ def display(procs, session, local):
 
 def prompt(work, monitor, session, reader):
     procs = [monitor.process]
-    print("Apps mounted. Choose and confirm an 8–12 digit PIN. Drag up and unlock.\n"
+    print("Choose and confirm an 8–12 digit PIN. Drag up and unlock.\n"
           "On the virtual phone open Mobile Chat, choose Local network, Start sharing and Show QR.\n"
           "On the Mac open Mobile Chat, select Local and Loopback (127.0.0.1), then Start sharing.\n"
           "Keep the invite private. Clipboard history can retain it.", flush=True)
@@ -181,13 +187,27 @@ def prompt(work, monitor, session, reader):
         return
 
 
+def image_arguments(parser):
+    parser.add_argument("boot", type=Path)
+    parser.add_argument("pack", type=Path, nargs="?")
+    parser.add_argument("sha256", nargs="?")
+    parser.add_argument("--compact", action="store_true", help="Use the embedded apps with no pack or upload port")
+
+
+def check_arguments(parser, args):
+    if args.compact:
+        if args.pack is not None or args.sha256 is not None:
+            parser.error("Omit the pack and digest with --compact")
+    elif args.pack is None or args.sha256 is None:
+        parser.error("Supply a pack and digest or specify --compact")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("boot", type=Path)
-    parser.add_argument("pack", type=Path)
-    parser.add_argument("sha256")
+    image_arguments(parser)
     parser.add_argument("reader", type=Path, help="Trusted private ReadInvite executable")
     args = parser.parse_args(argv)
+    check_arguments(parser, args)
     if sys.platform != "darwin" or not host_chat._terminal():
         parser.error("Use a foreground Mac terminal on a trusted computer")
 
@@ -199,8 +219,11 @@ def main(argv=None):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:
         reader_path(args.reader)
-        print("Booting one virtual Manjaro phone with the desktop app pack.", flush=True)
+        print("Booting one compact Manjaro phone." if args.compact else
+              "Booting one virtual Manjaro phone with the desktop app pack.", flush=True)
         with running(args.boot, args.pack, args.sha256) as (work, monitor, session):
+            if not args.compact:
+                print("Apps mounted.", flush=True)
             prompt(work, monitor, session, args.reader)
     except KeyboardInterrupt:
         return 130

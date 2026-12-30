@@ -30,7 +30,7 @@ def check(ok, error):
         raise ValueError(error)
 
 
-def settings(chat=False, wifi=False):
+def settings(chat=False, wifi=False, *, extra=()):
     favorites = [item + ".desktop" for item in FAVORITES]
     visible = [item + ".desktop" for item in APPS] + ["org.akita.Calls.desktop"]
     if chat:
@@ -41,6 +41,7 @@ def settings(chat=False, wifi=False):
         launcher = "org.manjaro.MobileWifi.desktop"
         visible.append(launcher)
         favorites = [favorites[0], launcher, *favorites[1:3]]
+    visible.extend(extra)
     return f"""[sm.puri.phosh]
 favorites={favorites!r}
 force-adaptive={visible!r}

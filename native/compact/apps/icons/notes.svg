@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Notes</title>
+  <rect x="3" y="4" width="58" height="58" rx="15" fill="#b16a29"/>
+  <rect x="3" y="2" width="58" height="58" rx="15" fill="#ffb334"/>
+  <path d="M3 20h58v19L40 60H18A15 15 0 0 1 3 45Z" fill="#fff7d7"/>
+  <path d="M40 60V46a7 7 0 0 1 7-7h14Z" fill="#f8d56d"/>
+  <path d="M17 9v6m15-6v6m15-6v6" fill="none" stroke="#59374a" stroke-width="5" stroke-linecap="round"/>
+  <path d="M15 29h33m-33 9h20m-20 9h14" fill="none" stroke="#39435d" stroke-width="4" stroke-linecap="round"/>
+</svg>

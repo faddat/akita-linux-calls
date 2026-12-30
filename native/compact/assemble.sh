@@ -12,8 +12,13 @@ if [[ $# -ge 7 && ${*: -3:1} == --app-pack ]]; then
     pack=("${@: -3}")
     set -- "${@:1:$#-3}"
 fi
+apps=()
+if [[ $# -ge 5 && ${!#} == --built-in-apps ]]; then
+    apps=(--built-in-apps)
+    set -- "${@:1:$#-1}"
+fi
 [[ $# == 4 || $# == 5 || $# == 7 || $# == 8 ]] ||
-    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--silent-calls | [--usb-network] [--wifi-lan WIFI REGDB]] [--app-pack ABS SHA256]'
+    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--silent-calls | [--usb-network] [--wifi-lan WIFI REGDB]] [--built-in-apps] [--app-pack ABS SHA256]'
 [[ $1 == akita || $1 == virt ]] || fail 'Choose virt or akita.'
 [[ $# == 4 || $1 == akita || ( $# == 5 && $5 == --silent-calls ) ]] || fail 'Hardware options require akita.'
 usb=no
@@ -82,7 +87,7 @@ make -C "$src/../enroll" BUILD="$out/build" \
     CFLAGS='-Os -fstack-protector-strong -D_FORTIFY_SOURCE=2' check check-supervisor supervisor "$client"
 sudo mkdir -m 700 -- "$out/stage"
 sudo env -u AKITA_SAMPLE_DIR AKITA_CHAT_BINARY="$AKITA_CHAT_BINARY" AKITA_CHAT_SHA256="$AKITA_CHAT_SHA256" \
-    python3 -IB "$src/stage.py" "$profile" "$base" "$out/build" "$out/stage/root" "${@:5}" "${pack[@]}"
+    python3 -IB "$src/stage.py" "$profile" "$base" "$out/build" "$out/stage/root" "${@:5}" "${apps[@]}" "${pack[@]}"
 # Keep the complete tree inaccessible to the non-root account. Copy only
 # its final SquashFS back to the builder's private folder.
 sudo mksquashfs "$out/stage/root" "$out/stage/root.sqfs" -no-xattrs -no-exports \

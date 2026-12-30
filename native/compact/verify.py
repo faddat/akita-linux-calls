@@ -230,7 +230,7 @@ LOCK = str(STAGE["PHOSH_OVERRIDE"])
 PAIR = CHAT + "/preview_pair.py"
 
 
-def additions(mode, usb, paired, *, silent=False, pack=None):
+def additions(mode, usb, paired, *, silent=False, pack=None, builtin=False):
     """Return the reviewed files and links added by compact/stage.py."""
     require(mode in ("akita", "virt") and (not usb or mode == "akita")
             and (not paired or mode == "virt") and (not silent or paired),
@@ -245,6 +245,8 @@ def additions(mode, usb, paired, *, silent=False, pack=None):
     }
     for name in PAYLOAD["ASSETS"]:
         files[CHAT + "/" + name] = (PAYLOAD["SOURCE"] / name, 0o644)
+    if builtin:
+        files.update(STAGE["TOOLS"]["additions"](pack=pack is not None))
     if paired:
         files[PAIR] = (PAYLOAD["SOURCE"] / "preview_pair.py", 0o644)
     if silent:
@@ -304,13 +306,15 @@ def wireless_profile(entries, content, spec, wifi, regdb):
 
 
 def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wireless=None,
-            silent=False, pack=None):
-    files, links = additions(mode, usb, PAIR in entries, silent=silent, pack=pack)
+            silent=False, pack=None, builtin=False):
+    files, links = additions(mode, usb, PAIR in entries, silent=silent, pack=pack, builtin=builtin)
     client, supervisor = LIB + "/enroll-client", LIB + "/enroll-supervisor"
     applications = {client, supervisor, EXE, "usr/bin/qrencode", "usr/lib/libqrencode.so.4.1.1"}
     font = "usr/share/fonts/noto/NotoSansKhmer-Regular.ttf"
     names = (set(SELECT["manifest"]()) | {".", LIB, CHAT, LOCK, "usr/share/fonts/noto", font}
              | set(files) | set(links) | applications)
+    if builtin:
+        names.add(STAGE["TOOLS"]["LIB"])
     if pack is not None:
         names.update({f"{LIB}/desk", f"{UNIT}/akita-compact.service.requires"})
     if wireless is not None:
@@ -379,8 +383,11 @@ def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wi
         item = entries[name]
         require(item.mode.startswith("-rwx") and item.uid == 0 and item.size > 0, "missing startup program")
     require(content(font, 2 << 20).startswith(b"\x00\x01\x00\x00"), "missing Khmer font")
-    require(STAGE["FAVORITE"].encode() in content("usr/share/glib-2.0/schemas/gschemas.compiled", 8 << 20),
-            "missing Mobile Chat favorite")
+    schemas = content("usr/share/glib-2.0/schemas/gschemas.compiled", 8 << 20)
+    require(STAGE["FAVORITE"].encode() in schemas, "missing Mobile Chat favorite")
+    if builtin:
+        require(all(app.encode() in schemas for app in STAGE["TOOLS"]["preferences"]()[1]),
+                "missing built-in launcher settings")
     keypad = content(client)
     service = content(supervisor)
     elf(keypad)
@@ -423,7 +430,8 @@ def verify(args, work):
     with checking("profile assets, accounts or program verification failed"):
         profile(metadata, lambda name: inspect("-cat", root, name), args.mode, args.usb_network,
                 enroll_build=args.enroll_build, chat_sha256=args.chat_sha256, wireless=args.wifi_lan,
-                silent=args.silent_calls, pack=STAGE["app_spec"](args.app_pack, program=args.unsquashfs)
+                silent=args.silent_calls, builtin=args.built_in_apps,
+                pack=STAGE["app_spec"](args.app_pack, program=args.unsquashfs)
                 if args.app_pack else None)
 
 
@@ -431,6 +439,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("board", type=Path, help="Private reference directory from the builder")
     parser.add_argument("package", type=Path, nargs="?", help="Unsigned five-image package")
+    parser.add_argument("--built-in-apps", action="store_true", help="Require the built-in handset applications")
     parser.add_argument("--unpack-bootimg", type=Path, help="Pinned AOSP unpack_bootimg.py")
     parser.add_argument("--mode", choices=("akita", "virt"), default="akita")
     parser.add_argument("--silent-calls", action="store_true", help="Require the virtual pair's silent call preview")

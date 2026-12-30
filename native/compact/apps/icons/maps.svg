@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Maps</title>
+  <rect x="3" y="4" width="58" height="58" rx="15" fill="#0b6b6b"/>
+  <rect x="3" y="2" width="58" height="58" rx="15" fill="#19aca0"/>
+  <path d="m10 21 14-5 15 5 15-5v30l-15 5-15-5-14 5Z" fill="#fff5cb"/>
+  <path d="m24 16 15 5v30l-15-5Z" fill="#8de7c7"/>
+  <path d="m10 41 14-9 15 9 15-8" fill="none" stroke="#265779" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M39 38C36 34 28 26 28 20a11 11 0 0 1 22 0c0 6-8 14-11 18Z" fill="#ec4055" stroke="#6b2241" stroke-width="2.5" stroke-linejoin="round"/>
+  <circle cx="39" cy="20" r="4.5" fill="#fffaf4"/>
+</svg>

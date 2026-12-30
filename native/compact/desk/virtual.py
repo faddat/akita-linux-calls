@@ -6,6 +6,18 @@ from pathlib import Path
 from .. import preview
 
 
+def compact_link(folder: Path, peer_fd: int, *, headless=False, accel=None) -> list[str]:
+    """One compact handset and an inherited private link, without an uploader."""
+    if type(peer_fd) is not int or peer_fd < 3:
+        raise ValueError("Expected a private datagram socket")
+    argv = preview.command(folder, pair=True, headless=headless, accel=accel)
+    lan = argv.index("-netdev") + 1
+    if argv.count("-netdev") != 1 or not argv[lan].startswith("stream,id=lan,"):
+        raise ValueError("Unexpected preview network")
+    argv[lan] = f"socket,id=lan,fd={peer_fd}"
+    return argv
+
+
 def _upload(backend, ports):
     forwards = ",".join(f"hostfwd=tcp:127.0.0.1:{port}-10.77.0.{peer}:24829"
                         for peer, port in enumerate(ports, 1))

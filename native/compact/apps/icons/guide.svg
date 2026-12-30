@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Guide</title>
+  <rect x="3" y="4" width="58" height="58" rx="15" fill="#084d47"/>
+  <rect x="3" y="2" width="58" height="58" rx="15" fill="#087968"/>
+  <path d="M10 16q10-5 20 2v32q-10-7-20-2Z" fill="#fffdf3"/>
+  <path d="M34 18q10-7 20-2v32q-10-5-20 2Z" fill="#bcfae3"/>
+  <path d="M40 13q4-1.5 8-1v18l-4-3-4 3Z" fill="#ffb82e"/>
+</svg>

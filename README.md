@@ -32,6 +32,20 @@ touch-only Pixel 8a build fits the five boot partitions and passed
 [offline signing and early boot checks](native/compact/#check-the-locally-signed-package-on-a-virtual-board).
 It still needs an on-device boot test.
 
+**[Keep ten apps on the compact phone](native/compact/apps/)** with
+`--built-in-apps`. Open Files, Notes, Calculator, Settings, Contacts,
+Terminal, Clock, Sketch, Gallery and Guide without an app transfer.
+The [compact Mac link](native/compact/apps/#pair-with-a-mac-without-an-app-pack)
+also works with just the boot bundle. Files and chat identity disappear
+on restart.
+
+<p>
+  <img src="docs/screens/tools-home.png" width="22%" alt="Manjaro Mobile with the built-in apps">
+  <img src="docs/screens/tools-notes.png" width="22%" alt="Editing a checklist">
+  <img src="docs/screens/tools-gallery.png" width="22%" alt="Gallery with the built-in landscape">
+  <img src="docs/screens/tools-both.png" width="22%" alt="Compact tools alongside the optional full desktop">
+</p>
+
 **[Load the full app suite on a compact boot](native/compact/desk/)** from
 a trusted host. The embedded Manjaro system can start on its own. A
 separate 250 MB app pack adds the browser, utilities, dialers and media

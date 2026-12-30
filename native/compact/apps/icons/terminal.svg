@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Terminal</title>
+  <rect x="3" y="4" width="58" height="58" rx="15" fill="#071326"/>
+  <rect x="3" y="2" width="58" height="58" rx="15" fill="#12273e"/>
+  <path d="M3 20v-3A15 15 0 0 1 18 2h28a15 15 0 0 1 15 15v3Z" fill="#31516d"/>
+  <circle cx="15" cy="12" r="3" fill="#ff9582"/>
+  <circle cx="25" cy="12" r="3" fill="#ffda74"/>
+  <circle cx="35" cy="12" r="3" fill="#69e8bd"/>
+  <path d="m15 29 10 9-10 9" fill="none" stroke="#61f6bd" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 48h16" stroke="#f2fbff" stroke-width="5" stroke-linecap="round"/>
+</svg>

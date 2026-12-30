@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Music</title>
+  <rect x="3" y="4" width="58" height="58" rx="15" fill="#771456"/>
+  <rect x="3" y="2" width="58" height="58" rx="15" fill="#bc2988"/>
+  <path d="M20 20q0-3 3-4l22-6q4-1 4 3v27h-6V22l-17 5v19h-6Z" fill="#fff9fd"/>
+  <ellipse cx="18" cy="46" rx="8" ry="6.5" fill="#fff9fd"/>
+  <ellipse cx="41" cy="40" rx="8" ry="6.5" fill="#fff9fd"/>
+</svg>

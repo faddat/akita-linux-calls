@@ -261,12 +261,11 @@ def exercise(phone, session, apple, voice):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("boot", type=Path)
-    parser.add_argument("pack", type=Path)
-    parser.add_argument("sha256")
+    mac.image_arguments(parser)
     parser.add_argument("tools", type=Path, help="Private output of build-mac.sh")
     parser.add_argument("--silent-calls", action="store_true")
     args = parser.parse_args(argv)
+    mac.check_arguments(parser, args)
     if sys.platform != "darwin" or mac.preview.accelerator() != "hvf":
         parser.error("Run this UI test on an Apple silicon Mac")
 
@@ -285,7 +284,8 @@ def main(argv=None):
             mac.reader_path(path)
         print("Starting a disposable Manjaro phone. No physical devices or live audio.", flush=True)
         with mac.running(args.boot, args.pack, args.sha256, headless=True) as (work, monitor, session):
-            print("The phone mounted the app pack. Testing the on-screen keypad.", flush=True)
+            print("Testing the compact keypad without an upload." if args.compact else
+                  "The phone mounted the app pack. Testing the on-screen keypad.", flush=True)
             with ExitStack() as stack:
                 apple = ApplePeer(stack, client, voice=args.silent_calls)
                 exercise(Phone(work, monitor, reader), session, apple, args.silent_calls)

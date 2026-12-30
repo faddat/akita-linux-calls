@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+window, scrolledwindow, viewport, stack {
+    background-color: #0b1723;
+    color: #f4f9fc;
+}
+* {
+    font-size: 14px;
+    outline-width: 0;
+}
+label { color: inherit; }
+.header {
+    border-bottom: 1px solid #233b4b;
+    background-color: #0e1e2c;
+    padding: 5px 10px;
+}
+.card {
+    border-radius: 15px;
+    background-color: #172b3d;
+    color: #f4f9fc;
+    padding: 8px;
+}
+.title, .numeric, .numeric label { font-size: 18px; font-weight: 700; }
+.value { font-size: 24px; font-weight: 700; color: #71efd0; }
+.small { font-size: 12px; }
+.subtle { color: #afc5d3; }
+.danger { color: #ffb49d; }
+.mono, .mono text { font-family: monospace; font-size: 13px; }
+button, entry, textview, spinbutton {
+    color: #f4f9fc;
+    background: #1c3448;
+    text-shadow: none;
+    box-shadow: none;
+    border: 1px solid transparent;
+    border-radius: 13px;
+}
+button, entry, spinbutton { min-height: 36px; min-width: 26px; padding: 3px 7px; }
+button, button label { font-weight: 600; }
+button:hover { background: #25445a; }
+button:active { background: #346178; }
+button.primary { background: #60e0ba; color: #072c27; }
+button.primary:active { background: #40b798; }
+button.danger { background: #502e30; color: #ffd0bd; }
+button.danger:active { background: #773e3b; }
+button:disabled { background: #152737; color: #8fa6b4; }
+button.close { min-height: 38px; min-width: 38px; border-radius: 20px; padding: 0; }
+button.close label { font-size: 25px; font-weight: 400; }
+entry, textview, textview text, spinbutton entry {
+    background-color: #08121e;
+    color: #f4f9fc;
+    caret-color: #60e0ba;
+    border-color: #4b687c;
+}
+button:focus, entry:focus, textview:focus { border-color: #75ecc8; }
+selection { background-color: #40a58e; color: #041b19; }
+progressbar trough { background-color: #20384c; }
+progressbar progress, switch:checked { background: #41d3b2; }

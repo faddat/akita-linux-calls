@@ -21,6 +21,17 @@ def values(argv, option):
 
 
 class VirtualTests(unittest.TestCase):
+    def test_no_pack_mac_link_has_no_upload_ports_or_sound_devices(self):
+        argv = virtual.compact_link(FOLDER, 78, headless=True, accel="hvf")
+        self.assertEqual(values(argv, "-netdev"), ["socket,id=lan,fd=78"])
+        self.assertEqual(values(argv, "-m"), ["1600M"])
+        self.assertEqual(values(argv, "-display"), ["none"])
+        self.assertNotIn("-audiodev", argv)
+        self.assertIn("virtio-net-pci,netdev=lan,mac=52:54:00:aa:77:01", values(argv, "-device"))
+        for fd in (0, 1, 2, False, 4.0, "9", None, -1):
+            with self.assertRaises(ValueError):
+                virtual.compact_link(FOLDER, fd)
+
     def assert_phone(self, argv, peer):
         self.assertNotIn("-nic", argv)
         self.assertEqual([d for d in values(argv, "-device") if "net" in d],

@@ -92,6 +92,7 @@ class MacPreview(unittest.TestCase):
         self.frame = PNG
         self.commands, self.frames = [], []
         self.allow_display = False
+        self.compact = False
 
     def tearDown(self):
         self.assertNotIn(GUEST.decode(), self.out.getvalue() + self.err.getvalue())
@@ -102,7 +103,7 @@ class MacPreview(unittest.TestCase):
 
     def launch(self, argv, *, cwd, pass_fds, bufsize, stdin, stdout, stderr):
         self.assertEqual(argv[argv.index("-qmp") + 1], "stdio")
-        self.assertIn("socket,id=link,fd=47", argv)
+        self.assertIn("socket,id=lan,fd=47" if self.compact else "socket,id=link,fd=47", argv)
         self.assertEqual((pass_fds, bufsize), ((47,), 0))
         self.assertEqual((stdin, stdout, stderr), (subprocess.PIPE, subprocess.PIPE, subprocess.DEVNULL))
         self.assertEqual(cwd.stat().st_mode & 0o777, 0o700)
@@ -161,6 +162,30 @@ class MacPreview(unittest.TestCase):
         self.assertTrue(self.child.stdout.closed)
         if self.send.called:
             self.assertTrue(self.send.call_args.args[1].closed)
+
+    def test_compact_explicitly_skips_pack_and_upload(self):
+        self.compact = True
+        with redirect_stdout(self.out), redirect_stderr(self.err):
+            self.assertEqual(app.main(["--compact", str(self.root), str(self.reader)]), 0)
+        self.allow_display = True
+        self.ports.assert_not_called()
+        self.send.assert_not_called()
+        self.session.share.assert_called_once_with(GUEST)
+        self.assertEqual(self.commands, ["qmp_capabilities", "screendump"])
+        self.assertNotIn("Apps mounted", self.out.getvalue())
+        self.cleaned()
+
+    def test_partial_or_conflicting_pack_arguments_fail_before_launch(self):
+        root, reader, pack = map(str, (self.root, self.reader, self.pack))
+        for argv in ([root, reader], [root, pack, reader], ["--compact", root, pack, reader],
+                     ["--compact", root, pack, DIGEST, reader]):
+            with self.subTest(argv=argv), redirect_stderr(self.err), self.assertRaises(SystemExit):
+                app.main(argv)
+        with self.assertRaises(ValueError):
+            with app.running(self.root, self.pack, None):
+                self.fail("Accepted a pack without a digest")
+        self.popen.assert_not_called()
+        self.pair.__enter__.assert_not_called()
 
     def test_enter_captures_one_frame_and_shows_only_local_invite_in_alternate_screen(self):
         # Fragment both QMP messages and the image, including the final drain after ACK.

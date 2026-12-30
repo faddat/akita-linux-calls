@@ -19,8 +19,14 @@ build booted, unlocked and delivered messages in both directions. A separate
 **akita** build fits the five Pixel 8a boot partitions and passed offline
 package checks. Hardware boot of this revision remains unverified. The
 [earlier physical result](../../docs/AKITA-HARDWARE.md) used a larger root
-transferred over USB. For a browser, files, phone apps, media and a Mac
-link, use the [full apps preview](../apps/).
+transferred over USB.
+
+[Build in ten handset apps](apps/) with `--built-in-apps`. This adds
+Files, Notes, Calculator, Settings, Contacts, Terminal, Clock, Sketch,
+Gallery and an offline Guide. The [Mac link](apps/#pair-with-a-mac-without-an-app-pack)
+can pair a compact virtual phone with the Swift app over loopback.
+For a browser, desktop dialers and media players use the
+[full apps preview](../apps/) or the desktop app pack.
 
 The optional [desktop app pack](desk/) brings those apps to a compact
 boot while keeping the on-screen PIN and chat. A trusted host supplies

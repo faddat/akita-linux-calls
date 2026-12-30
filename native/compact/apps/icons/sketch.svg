@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Sketch</title>
+  <rect x="3" y="4" width="58" height="58" rx="15" fill="#7952b1"/>
+  <rect x="3" y="2" width="58" height="58" rx="15" fill="#c9acff"/>
+  <path d="M16 49c11-6 22 7 35-2" fill="none" stroke="#38234f" stroke-width="4" stroke-linecap="round"/>
+  <path d="m13 49 4-15 23-23q3-3 6 0l5 5q3 3 0 6L28 45Z" fill="#ffd35d"/>
+  <path d="m13 49 4-15 11 11Z" fill="#fff1cc"/>
+  <path d="m13 49 2-8 6 6Z" fill="#38234f"/>
+  <path d="m35 16 5-5q3-3 6 0l5 5q3 3 0 6l-5 5Z" fill="#fd697a"/>
+  <path d="m13 49 4-15 23-23q3-3 6 0l5 5q3 3 0 6L28 45Zm4-15 11 11m7-29 11 11" fill="none" stroke="#38234f" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

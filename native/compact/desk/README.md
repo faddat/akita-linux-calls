@@ -6,6 +6,11 @@ root. This build keeps the bootable compact system, PIN screen, keyboard
 and Iroh chat on the phone side. It can load the other apps from a
 trusted host into RAM at startup. There is no SSH login or host password.
 
+To keep [ten built-in tools](../apps/) available even if the upload is
+skipped, add `--built-in-apps` just before `--app-pack` in both the
+compact build and verification commands. For a Mac link with a smaller
+image and no app transfer, see [compact pairing](../apps/#pair-with-a-mac-without-an-app-pack).
+
 **The app pack works in QEMU.** The signed, private Pixel 8a candidate
 passed offline verification and refused to start a session on the wrong
 board. This revision still needs a hardware test. The [earlier physical

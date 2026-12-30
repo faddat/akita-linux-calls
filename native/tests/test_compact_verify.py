@@ -51,8 +51,8 @@ def archive(**replace):
     return b"".join(record(name, *parts) for name, parts in files.items()) + record("TRAILER!!!", 0)
 
 
-def fixture(mode="akita", usb=False, paired=False, *, silent=False, pack=None):
-    additions, links = v.additions(mode, usb, paired, silent=silent, pack=pack)
+def fixture(mode="akita", usb=False, paired=False, *, silent=False, pack=None, builtin=False):
+    additions, links = v.additions(mode, usb, paired, silent=silent, pack=pack, builtin=builtin)
     data = {
         "etc/shadow": b"root:!:1:0:99999:7:::\nhandset:!:1:0:99999:7:::\n",
         "etc/gshadow": b"root:!::\nhandset:!::\n",
@@ -71,6 +71,9 @@ def fixture(mode="akita", usb=False, paired=False, *, silent=False, pack=None):
         "usr/lib/systemd/systemd": elf(), "usr/lib/phosh/phosh": elf(),
         "usr/bin/phoc": elf(), "usr/bin/python3.11": elf(),
     }
+    if builtin:
+        data["usr/share/glib-2.0/schemas/gschemas.compiled"] += b"\0".join(
+            n.encode() for n in v.STAGE["TOOLS"]["preferences"]()[1])
     data.update(executables)
     for name, (source, _) in additions.items():
         data[name] = source.read_bytes() if isinstance(source, Path) else source
@@ -143,6 +146,22 @@ class NewcTests(unittest.TestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_compact_apps_are_pinned_and_require_opt_in(self):
+        for mode, pack in (("virt", None), ("akita", None), ("virt", b"packed\n"), ("akita", b"packed\n")):
+            usb, pair = mode == "akita", mode == "virt"
+            entries, data = fixture(mode, usb, pair, builtin=True, pack=pack)
+            v.profile(entries, data.__getitem__, mode, usb, builtin=True, pack=pack)
+            with self.assertRaises(ValueError):
+                v.profile(entries, data.__getitem__, mode, usb, pack=pack)
+            for name in (v.LIB + "/apps/launcher.py", v.LIB + "/apps/calc.svg", v.LIB + "/apps/landscape.py",
+                         "usr/share/applications/org.manjaro.MobileFiles.desktop"):
+                changed = {**data, name: b"!" + data[name][1:]}
+                with self.subTest(mode=mode, name=name), self.assertRaises(ValueError):
+                    v.profile(entries, changed.__getitem__, mode, usb, builtin=True, pack=pack)
+        entries, data = fixture()
+        with self.assertRaises(ValueError):
+            v.profile(entries, data.__getitem__, "akita", False, builtin=True)
+
     def test_wireless_profile_compares_all_six_private_files_and_public_sources(self):
         spec = v.runpy.run_path(str(v.HERE / "wlan/staging.py"))
         material = {name: ("fixture-" + name).encode() for name in spec["FW_NAMES"]}
