@@ -1,0 +1,20 @@
+[Unit]
+Description=Private Wi-Fi
+After=wlab-supplicant.service
+Requires=wlab-supplicant.service
+ConditionKernelCommandLine=wlab.virtual=1
+[Service]
+Type=dbus
+BusName=org.freedesktop.NetworkManager
+RuntimeDirectory=akita-wlan
+RuntimeDirectoryMode=0700
+TemporaryFileSystem=/etc/NetworkManager/system-connections:mode=0700 /usr/lib/NetworkManager/system-connections:mode=0700
+TemporaryFileSystem=/run/NetworkManager:mode=0755 /var/lib/NetworkManager:mode=0700
+ExecStartPre=/usr/bin/python3 -IB /opt/wlab/config.py
+ExecStart=/usr/bin/NetworkManager --no-daemon --config=/run/akita-wlan/NetworkManager.conf --config-dir=/run/akita-wlan/empty --system-config-dir=/run/akita-wlan/empty --intern-config=/var/lib/NetworkManager/NetworkManager-intern.conf --state-file=/run/akita-wlan/NetworkManager.state
+StandardInput=null
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+TimeoutStartSec=20
+UMask=0077

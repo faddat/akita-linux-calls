@@ -3,8 +3,10 @@
 **Hardware trial pending.** This optional build adds a small Wi-Fi panel
 beside Mobile Chat. It starts with the radio off and needs no SSH access.
 The unit files, imports, offline package, initial screen, and simulated
-power controls have been checked. A real access point association, DHCP,
-DNS, Internet access and chat over this radio remain unverified. Use a
+power controls have been checked. A [two-radio QEMU test](sim/) on the
+same Manjaro root also passed WPA2 association, DHCP, local DNS,
+two-way Iroh chat and removal of the temporary network profile. A real
+access point, Internet access and chat over the Pixel radio remain unverified. Use a
 trusted lab network. Keep a separate working phone for communication.
 
 ## Build and verify

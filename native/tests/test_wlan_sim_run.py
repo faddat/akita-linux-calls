@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Exercise only synthetic bundles, serial streams and a mock emulator."""
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+import io
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from compact.wlan.sim import run as sim  # noqa: E402
+
+
+LABELS = (b"QEMU_ONLY SOFTWARE_RADIOS MANJARO_ROOT SYSTEMD WPA2_AP DHCP_AND_DNS_SERVER SUPPLICANT "
+          b"NETWORKMANAGER AP_PEER SEAT_USER SEAT_ACTIVE SEAT_MANAGER SEAT_SCAN SEAT_CONNECTING "
+          b"SEAT_DHCP SEAT_DNS SEAT_VOLATILE SEAT_IROH_TWO_PEERS SEAT_DECLINED SEAT_WPA2_CHAT_IN "
+          b"SEAT_WPA2_CHAT_OUT SEAT_RETIRED SEAT_SUCCESS").split() + [b"END OK"]
+RECORDS = [b"[   23.305124] python3[81]: WL: " + label + b"\r\n" for label in LABELS]
+OUTPUT = b"unrelated guest text\n" + b"".join(RECORDS)
+
+
+class Console(unittest.TestCase):
+    def observe(self, data, *, code=None, width=7):
+        vm = Mock()
+        vm.poll.return_value = vm.wait.return_value = code
+        stream = io.BytesIO(data)
+        intervals = []
+
+        def select(inputs, _w, _x, timeout):
+            intervals.append(timeout)
+            return (inputs if stream.tell() < len(data) or code is not None else []), [], []
+
+        with patch.object(sim.select, "select", select), patch.object(sim.os, "read", lambda *_: stream.read(width)), \
+                patch.object(sim.time, "monotonic", return_value=1):
+            sim.observe(vm)
+        self.assertEqual(intervals[0], 180)
+        self.assertEqual(intervals[-1], .5)
+
+    def test_fragmented_success_and_clean_poweroff(self):
+        self.observe(OUTPUT, width=1)
+        self.observe(OUTPUT.replace(b"\r\n", b"\n"), code=0)
+
+    def test_reject_missing_reordered_and_repeated_steps(self):
+        for index in range(len(RECORDS)):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.observe(OUTPUT.replace(RECORDS[index], b""))
+        with self.assertRaises(ValueError):
+            self.observe(OUTPUT.replace(RECORDS[1] + RECORDS[2], RECORDS[2] + RECORDS[1]))
+        with self.assertRaises(ValueError):
+            self.observe(OUTPUT + RECORDS[-1])
+
+    def test_reject_failure_and_excess_serial_even_after_success(self):
+        for suffix in (b"WL: REFUSED\r\n", b"WL: END FAIL\n", b"WL: UNEXPECTED\n", b"WL: ",
+                       b"Kernel panic - halted", b"Oops: fatal", b"x" * 8193, (b"x\n" * (1 << 19))):
+            with self.subTest(size=len(suffix)), self.assertRaises(ValueError):
+                self.observe(OUTPUT + suffix, width=3 if len(suffix) < 8192 else 8192)
+        with self.assertRaises(ValueError):
+            self.observe(OUTPUT[:-1])
+        with self.assertRaises(ValueError):
+            self.observe(OUTPUT, code=1)
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.folder = self.root / "private bundle"
+        self.folder.mkdir(mode=0o700)
+        self.write("Image", bytes(56) + b"ARM\x64" + bytes(8))
+        self.write("lab.cpio", b"070701" + bytes(512))
+        self.manifest = self.sums()
+        self.output = self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(redirect_stderr(self.output))
+        self.popen = self.enterContext(patch.object(subprocess, "Popen"))
+        self.vm = self.popen.return_value.__enter__.return_value
+        self.vm.poll.return_value = None
+        self.observe = self.enterContext(patch.object(sim, "observe"))
+
+    def write(self, name, data):
+        path = self.folder / name
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    def sums(self):
+        data = b"".join(sha256((self.folder / name).read_bytes()).hexdigest().encode() + b"  "
+                        + name.encode() + b"\n" for name in ("Image", "lab.cpio"))
+        self.write("SHA256SUMS", data)
+        return data
+
+    def invoke(self, path=None):
+        return sim.main([str(path or self.folder), "--accel", "tcg"])
+
+    def test_private_copy_no_logs_or_host_interfaces(self):
+        def inspect(vm):
+            opts = self.popen.call_args.kwargs
+            work = opts["cwd"]
+            self.assertIs(vm, self.vm)
+            self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
+            self.assertEqual({p.name for p in work.iterdir()}, {"Image", "lab.cpio"})
+            for path in work.iterdir():
+                source = self.folder / path.name
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertFalse(path.samefile(source))
+                self.assertEqual(path.read_bytes(), source.read_bytes())
+            self.assertEqual(opts["env"], {"PATH": os.environ["PATH"], "HOME": str(work), "TMPDIR": str(work)})
+            self.assertEqual((opts["stdin"], opts["stdout"], opts["stderr"]),
+                             (subprocess.DEVNULL, subprocess.PIPE, subprocess.DEVNULL))
+
+        self.observe.side_effect = inspect
+        self.assertEqual(self.invoke(), 0)
+        self.observe.assert_called_once()
+        self.vm.terminate.assert_called_once()
+        self.assertFalse(self.popen.call_args.kwargs["cwd"].exists())
+        self.assertEqual(self.output.getvalue(), "PASS. Simulated Wi-Fi and two-way chat completed in QEMU.\n")
+
+    def test_diskless_and_offline_for_all_accelerators(self):
+        for accel in ("tcg", "hvf", "kvm"):
+            args = sim.command(accel)
+            self.assertEqual(args[0], "qemu-system-aarch64")
+            self.assertTrue({"-no-user-config", "-nodefaults", "-no-reboot"} <= set(args))
+            for flag, value in (("-machine", "virt,accel=" + accel), ("-cpu", "max" if accel == "tcg" else "host"),
+                                ("-nic", "none"), ("-monitor", "none"), ("-display", "none"), ("-serial", "stdio"),
+                                ("-device", "virtio-rng-pci,rng=rng0"), ("-kernel", "Image"), ("-initrd", "lab.cpio")):
+                self.assertEqual([args[i+1] for i, item in enumerate(args) if item == flag], [value])
+            self.assertTrue(set(args).isdisjoint({"-netdev", "-drive", "-qmp", "-usb", "-virtfs", "-blockdev"}))
+            self.assertIn("wlab.virtual=1", args[-1])
+            self.assertIn("systemd.unit=wlab.target", args[-1])
+
+    def test_reject_manifest_variations_and_changed_payload(self):
+        sums = self.manifest
+        for invalid in (sums.upper(), sums[:-1], sums.replace(b"  ", b" "), sums + sums, sums.replace(b"\n", b"\r\n"),
+                        b"".join(reversed(sums.splitlines(True))), sums.replace(b"Image", b"../Image")):
+            self.write("SHA256SUMS", invalid)
+            self.assertEqual(self.invoke(), 1)
+        self.write("SHA256SUMS", sums)
+        self.write("lab.cpio", b"070701" + bytes(513))
+        self.assertEqual(self.invoke(), 1)
+        self.write("lab.cpio", b"wrong format")
+        self.sums()
+        self.assertEqual(self.invoke(), 1)
+        self.popen.assert_not_called()
+
+    def test_reject_path_aliases_permissions_links_and_extra_files(self):
+        self.assertEqual(self.invoke(self.folder / ".." / self.folder.name), 1)
+        alias = self.root / "alias"
+        alias.symlink_to(self.folder)
+        self.assertEqual(self.invoke(alias), 1)
+        self.folder.chmod(0o755)
+        self.assertEqual(self.invoke(), 1)
+        self.folder.chmod(0o700)
+        self.write("console", b"extra")
+        self.assertEqual(self.invoke(), 1)
+        (self.folder / "console").unlink()
+        image = self.folder / "Image"
+        image.chmod(0o644)
+        self.assertEqual(self.invoke(), 1)
+        image.chmod(0o600)
+        (self.root / "link").hardlink_to(image)
+        self.assertEqual(self.invoke(), 1)
+        image.unlink()
+        image.symlink_to(self.root / "link")
+        self.assertEqual(self.invoke(), 1)
+        self.popen.assert_not_called()
+
+    def test_reject_wrong_owner_nonregular_or_oversized_input(self):
+        with patch.object(sim.os, "getuid", return_value=os.getuid()+1):
+            self.assertEqual(self.invoke(), 1)
+        image = self.folder / "Image"
+        with image.open("wb") as asset:
+            asset.truncate(sim.LIMITS["Image"]+1)
+        self.assertEqual(self.invoke(), 1)
+        image.unlink()
+        os.mkfifo(image, mode=0o600)
+        self.assertEqual(self.invoke(), 1)
+        self.popen.assert_not_called()
+
+    def test_cleanup_and_fixed_failure(self):
+        self.observe.side_effect = KeyboardInterrupt("sensitive output")
+        self.assertEqual(self.invoke(), 1)
+        self.vm.terminate.assert_called_once()
+        self.assertFalse(self.popen.call_args.kwargs["cwd"].exists())
+        self.assertEqual(self.output.getvalue(), sim.FAIL + "\n")

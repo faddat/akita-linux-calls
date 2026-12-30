@@ -1,0 +1,105 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 of the isolated QEMU test archive. Never included in a handset image.
+export PATH=/bin
+/bin/busybox --install -s /bin
+set -eu
+trap 'echo "WL: REFUSED INIT"; sleep 120' EXIT
+mount -t devtmpfs devtmpfs /dev
+exec </dev/null >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755,nodev,nosuid,size=460M tmpfs /run
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+
+printf 'linux,dummy-virt\000' | cmp -s - /proc/device-tree/compatible
+test "$(uname -r)" = "$(cat /etc/wlab-kernel.release)"
+virtual= target=
+set -f
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in
+        wlab.virtual=1) test -z "$virtual"; virtual=yes ;;
+        systemd.unit=wlab.target) test -z "$target"; target=yes ;;
+        console=ttyAMA0|rdinit=/init|net.ifnames=0|loglevel=4|systemd.log_target=console|systemd.log_level=notice|panic=0) ;;
+        *) exit 1 ;;
+    esac
+done
+set +f
+test "$virtual" = yes
+test "$target" = yes
+
+check_storage() {
+    for dev in /sys/block/*; do
+        case "$dev" in
+            '/sys/block/*') continue ;;
+            /sys/block/mtdblock0)
+                # Some virt machines expose an otherwise unused emulated NOR.
+                test "$(cat /sys/class/mtd/mtd0/name)" = 0.flash
+                blockdev --setro /dev/mtdblock0
+                test "$(cat "$dev/ro")" = 1 ;;
+            *) printf '%s\n' "$dev" | grep -Eq '^/sys/block/(loop|ram|zram)[0-9]+$' ;;
+        esac
+    done
+}
+check_storage
+# Catch storage and network PCI functions even before a driver has bound.
+for class in /sys/bus/pci/devices/*/class; do
+    test -f "$class" || continue
+    case "$(cat "$class")" in 0x01*|0x02*|0x0d*) exit 1 ;; esac
+done
+test "$(ls /sys/class/net)" = lo
+test ! -e /sys/class/ieee80211
+for radio in /sys/class/rfkill/rfkill*; do test ! -e "$radio"; done
+echo "WL: QEMU_ONLY"
+
+mkdir -p /run/demo/lower /run/demo/upper /run/demo/work
+test -f /root.sqfs
+test ! -L /root.sqfs
+mv /root.sqfs /run/demo/root.sqfs
+grep -Eq '^[0-9a-f]{64}  /run/demo/root\.sqfs$' /etc/wlab-root.sha256
+sha256sum -c -s /etc/wlab-root.sha256
+
+for mod in /modules/[0-9][0-9]-*.ko; do
+    test -f "$mod"
+    test ! -L "$mod"
+    case "$mod" in
+        *-mac80211_hwsim.ko) insmod "$mod" radios=2 ;;
+        *) insmod "$mod" ;;
+    esac
+done
+check_storage
+test "$(ls /sys/class/ieee80211 | wc -l)" = 2
+for phy in phy0 phy1; do
+    readlink -f "/sys/class/ieee80211/$phy" | grep -q '/virtual/mac80211_hwsim/'
+done
+for nic in /sys/class/net/*; do
+    case "$nic" in
+        /sys/class/net/lo|/sys/class/net/wlan0|/sys/class/net/wlan1) ;;
+        /sys/class/net/hwsim0)
+            # mac80211_hwsim can also create its own virtual monitor.
+            readlink -f "$nic" | grep -q '^/sys/devices/virtual/'
+            test "$(cat "$nic/type")" = 803 ;;
+        *) exit 1 ;;
+    esac
+done
+for index in 0 1; do
+    test "$(readlink -f "/sys/class/net/wlan$index/phy80211")" = "$(readlink -f "/sys/class/ieee80211/phy$index")"
+done
+echo "WL: SOFTWARE_RADIOS"
+ip link set lo up
+ip link set wlan1 name wlp1s0
+
+mount -t squashfs -o loop,ro,nodev /run/demo/root.sqfs /run/demo/lower
+grep -Eq '^[^ ]+ /run/demo/lower squashfs ro(,| )' /proc/mounts
+mount -t overlay -o lowerdir=/run/demo/lower,upperdir=/run/demo/upper,workdir=/run/demo/work overlay /newroot
+test "$(cat /newroot/etc/akita-compact-mode)" = akita
+test -f /newroot/usr/local/lib/akita/compact/wlan/client.py
+echo "WL: MANJARO_ROOT"
+mkdir -p /newroot/opt
+cp -a /opt/wlab /newroot/opt/
+chmod 755 /newroot/opt /newroot/opt/wlab /newroot/opt/wlab/bin /newroot/opt/wlab/lib
+mkdir -p /run/systemd/system
+cp /units/* /run/systemd/system/
+for dir in sys proc dev run; do mount -o move "/$dir" "/newroot/$dir"; done
+exec switch_root /newroot /usr/lib/systemd/systemd

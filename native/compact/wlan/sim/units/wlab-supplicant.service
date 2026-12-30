@@ -1,0 +1,13 @@
+[Unit]
+Description=Software radio supplicant
+After=dbus.socket
+ConditionKernelCommandLine=wlab.virtual=1
+[Service]
+Type=dbus
+BusName=fi.w1.wpa_supplicant1
+ExecStart=/usr/bin/wpa_supplicant -u -qq
+StandardInput=null
+StandardOutput=null
+StandardError=null
+TimeoutStartSec=12
+LimitCORE=0

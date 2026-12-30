@@ -13,8 +13,15 @@ invite and compare the IDs before accepting. Both peers must be online together.
 **[Boot two compact phones](native/compact/)** to try chat with an on-screen
 PIN, keyboard and a private network. Each phone boots its own embedded
 Manjaro ARM root with no SSH server or external root transfer. A separate
-touch-only Pixel 8a build fits the five boot partitions and passed offline
-validation. It still needs an on-device boot test.
+touch-only Pixel 8a build fits the five boot partitions and passed
+[offline signing and early boot checks](native/compact/#check-the-locally-signed-package-on-a-virtual-board).
+It still needs an on-device boot test.
+
+**[Test chat over simulated Wi-Fi](native/compact/wlan/sim/)** with two
+software radios and the compact Manjaro filesystem. The station joined a
+private WPA2 network, got a DHCP lease, resolved a local name and exchanged
+Iroh messages in both directions. The physical Pixel radio still needs
+an association test.
 
 **[Try Manjaro Mobile in QEMU](native/apps/)** with a browser, files,
 terminal, settings, calculator, notes, messaging, contacts, maps, dialers,

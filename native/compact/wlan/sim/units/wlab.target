@@ -1,0 +1,6 @@
+[Unit]
+Description=Radio simulator only
+Requires=wlab.service
+After=wlab.service
+Conflicts=shutdown.target
+Before=shutdown.target

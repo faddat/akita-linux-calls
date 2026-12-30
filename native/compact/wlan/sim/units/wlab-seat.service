@@ -1,0 +1,22 @@
+[Unit]
+Description=Simulated mobile account
+After=systemd-user-sessions.service systemd-logind.service dbus.socket
+ConditionKernelCommandLine=wlab.virtual=1
+[Service]
+Type=oneshot
+User=handset
+PAMName=login
+WorkingDirectory=~
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_CURRENT_DESKTOP=Phosh:GNOME
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-force
+StandardOutput=journal+console
+StandardError=journal+console
+ExecStart=/usr/bin/python3 -IBu /opt/wlab/seat.py
+LimitCORE=0
+UMask=0077
+TimeoutStartSec=125

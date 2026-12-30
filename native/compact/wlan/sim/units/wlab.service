@@ -1,0 +1,15 @@
+[Unit]
+Description=Isolated Wi-Fi lab
+Wants=systemd-user-sessions.service systemd-logind.service dbus.socket polkit.service
+After=systemd-user-sessions.service systemd-logind.service dbus.socket polkit.service systemd-udev-trigger.service
+ConditionKernelCommandLine=wlab.virtual=1
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -IBu /opt/wlab/lab.py
+StandardInput=null
+StandardOutput=journal+console
+StandardError=journal+console
+LimitCORE=0
+UMask=0077
+TimeoutStartSec=60
+RuntimeMaxSec=150
