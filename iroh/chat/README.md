@@ -30,6 +30,12 @@ Linux through public Iroh relays. The Swift and Java/JNI bridges also
 passed loopback and relay tests in two Mac processes. Neither test
 establishes app behavior on an iPhone or Android handset.
 
+The [Android Runtime test](tests/art/) also loaded the actual debug APK's
+Java bridge and native library on ARM64 and exchanged messages both ways
+with the Linux release over isolated loopback. It exercises JNI and the
+wire protocol. The Android activity and device permissions still need a
+handset or emulator test.
+
 ## Send a first message on a local network
 
 1. Get both devices on a private Wi-Fi network or a direct IPv4 link.
