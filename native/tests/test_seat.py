@@ -83,6 +83,42 @@ class SeatFixture(unittest.TestCase):
         with self.assertRaises(ValueError):
             start_seat.platform_display(self.root, False)
 
+    def test_seat_preserves_apps_and_compact_favorites(self):
+        schemas = self.root / "usr/share/glib-2.0/schemas"
+        schemas.mkdir(parents=True)
+        (schemas / "gschemas.compiled").touch()
+        apps = schemas / "99_akita-apps.gschema.override"
+        compact = self.root / "etc/akita-compact-mode"
+        compact.parent.mkdir()
+
+        def output(*args, **kwargs):
+            if args[0] == "loginctl":
+                return {"Display": "c1", "Name": "handset"}[args[-2]]
+            if "is-active" in args:
+                return "active"
+            if "gsettings" in args and "get" in args:
+                return "true"
+            return ""
+
+        for mode in ("default", "apps", "virt", "akita"):
+            with self.subTest(mode=mode):
+                if mode == "apps":
+                    apps.touch()
+                elif mode in ("virt", "akita"):
+                    compact.write_text(mode + "\n")
+                with patch.object(start_seat, "Path", side_effect=lambda p: self.root / p.lstrip("/")), \
+                        patch.object(Path, "is_socket", return_value=True), \
+                        patch.object(start_seat, "output", side_effect=output) as run:
+                    start_seat.start()
+                settings = [c.args[c.args.index("gsettings") + 1:] for c in run.call_args_list
+                            if "gsettings" in c.args]
+                expected = [("get", "org.gnome.desktop.screensaver", "lock-enabled")]
+                if mode == "default":
+                    expected.insert(0, ("set", "sm.puri.phosh", "favorites", "['org.akita.Calls.desktop']"))
+                self.assertEqual(settings, expected)
+                apps.unlink(missing_ok=True)
+                compact.unlink(missing_ok=True)
+
 
 class PrivatePrompt(unittest.TestCase):
     def test_exactly_one_input(self):

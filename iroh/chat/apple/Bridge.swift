@@ -26,7 +26,8 @@ extension Command {
     static func start(_ profile: Profile, in base: URL, host: String? = nil) throws -> Command {
         switch profile {
         case .direct:
-            guard let host, Interface.allowed(host) else { throw LocalError.unavailable }
+            guard let host, Interface.allowed(host),
+                  Interface.offersLoopback || host != Interface.loopback.host else { throw LocalError.unavailable }
             let dir = try privateDirectory(in: base, profile: .direct)
             return Command(type: "start", dir: dir.path, bind: host, port: 0)
         case .relay:
@@ -77,10 +78,21 @@ struct Interface: Hashable, Identifiable {
     }
 
     static let loopback = Interface(name: "lo0", host: "127.0.0.1")
+    #if os(iOS) && !targetEnvironment(simulator)
+    static let offersLoopback = false
+    #else
+    static let offersLoopback = true
+    #endif
+
+    // A physical phone or tablet needs a LAN address to reach a second device.
+    static func available(_ found: Set<Interface>, includeLoopback: Bool = offersLoopback) -> [Interface] {
+        let lan = found.filter { allowed($0.host) && $0.host != loopback.host }
+        return lan.sorted { $0.label < $1.label } + (includeLoopback ? [loopback] : [])
+    }
 
     static func choices() -> [Interface] {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return [loopback] }
+        guard getifaddrs(&list) == 0 else { return available([]) }
         let first = list
         defer { freeifaddrs(first) }
         var result = Set<Interface>()
@@ -95,8 +107,8 @@ struct Interface: Hashable, Identifiable {
             guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &buffer, socklen_t(buffer.count),
                               nil, 0, NI_NUMERICHOST) == 0 else { continue }
             let host = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            if allowed(host), host != loopback.host { result.insert(Interface(name: name, host: host)) }
+            result.insert(Interface(name: name, host: host))
         }
-        return result.sorted { $0.label < $1.label } + [loopback]
+        return available(result)
     }
 }

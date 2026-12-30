@@ -147,16 +147,27 @@ struct LocalPanel: View {
                         .font(.callout).foregroundStyle(Ink.muted)
                     Button("Start Internet relay", action: model.start).buttonStyle(ActionStyle(primary: true))
                 } else {
-                    Text("Choose the Wi-Fi or wired network you share. Loopback stays on this device.")
-                        .foregroundStyle(Ink.muted)
-                    HStack {
-                        Picker("Local address", selection: $model.selected) {
-                            ForEach(model.interfaces) { item in Text(item.label).tag(item) }
-                        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
-                        Button(action: model.refresh) { Image(systemName: "arrow.clockwise").frame(width: 38, height: 42) }
-                            .buttonStyle(.plain).accessibilityLabel("Refresh addresses")
+                    if model.interfaces.isEmpty {
+                        Text("No local IPv4 address. Join the same Wi-Fi as the other device or connect Ethernet, then refresh.")
+                            .foregroundStyle(Ink.warm).fixedSize(horizontal: false, vertical: true)
+                        Button(action: model.refresh) {
+                            Label("Refresh addresses", systemImage: "arrow.clockwise")
+                        }.buttonStyle(ActionStyle())
+                    } else {
+                        Text(Interface.offersLoopback
+                             ? "Choose the Wi-Fi or wired network you share. Loopback stays on this device."
+                             : "Choose the Wi-Fi or wired network you share with the other device.")
+                            .foregroundStyle(Ink.muted)
+                        HStack {
+                            Picker("Local address", selection: $model.selected) {
+                                ForEach(model.interfaces) { item in Text(item.label).tag(Optional(item)) }
+                            }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                            Button(action: model.refresh) { Image(systemName: "arrow.clockwise").frame(width: 38, height: 42) }
+                                .buttonStyle(.plain).accessibilityLabel("Refresh addresses")
+                        }
                     }
                     Button("Start sharing", action: model.start).buttonStyle(ActionStyle(primary: true))
+                        .disabled(model.selected == nil)
                 }
             }.card()
         case .starting, .stopping:
@@ -177,7 +188,12 @@ struct LocalPanel: View {
                         .font(.headline).foregroundStyle(Ink.jade)
                     Text(verbatim: model.state.address).font(.system(.callout, design: .monospaced))
                     if model.state.phase == .listening {
+                        #if os(iOS)
+                        Text("Use Share or show the QR code privately. Copies stay on this device. If Chat goes into the background, this invite expires.")
+                            .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        #else
                         Text("Share your invite privately with one person.").foregroundStyle(Ink.muted)
+                        #endif
                         HStack {
                             CopyButton(value: model.state.invite, label: "Copy")
                             ShareLink(item: model.state.invite) {

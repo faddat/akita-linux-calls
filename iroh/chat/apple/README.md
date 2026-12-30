@@ -94,18 +94,22 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
 2. Leave **Local** selected. Select each device's **own** local address.
    On the Mac, match the
    `enN` interface and address to Wi-Fi or Ethernet in Network settings.
-   Use refresh after changing networks. Only up interfaces with private
-   IPv4 or usable IPv4 link-local addresses appear alongside loopback.
-   Loopback only reaches a separate endpoint on the same machine with a
-   different identity. For a local test use the fixture above.
+   Use **Refresh addresses** after changing networks. An iPhone or iPad
+   needs an active interface with a private or usable link-local IPv4
+   address. If **Start sharing** is disabled, join the same Wi-Fi network
+   or connect Ethernet, then refresh. Only the Mac and Simulator offer
+   loopback for tests with a second endpoint on the same host.
 3. Choose **Start sharing** on both devices and allow local network access
    if prompted. If the permission is unavailable, check Local Network in
    Privacy & Security. Keep the apps in the foreground.
-4. One person privately copies or shares their invite, or uses a
-   [QR code](#exchange-an-invite-by-qr-code). On iOS, use the
-   share sheet while keeping Chat open. The other person pastes it and
-   chooses **Connect**. If Chat went into the background, start sharing
-   again and get a fresh invite. Avoid public clipboards and group shares.
+4. One person privately shares their invite. On iOS, use **Share** or
+   [show a QR code](#exchange-an-invite-by-qr-code) while keeping Chat
+   open. **Copy** uses the local clipboard. Switching to another app to
+   send the copy can put Chat in the background and invalidate the invite.
+   The recipient can copy an invite before starting their own session,
+   then paste it in Chat and choose **Connect**. If Chat went into the
+   background, start sharing again and exchange a fresh invite. Avoid
+   public clipboards and group shares.
 5. Compare all 64 characters of each ID through a separate trusted channel.
    The display groups them into four lines of sixteen digits. **Copy** on
    an ID removes the visual spacing. The recipient can accept or decline

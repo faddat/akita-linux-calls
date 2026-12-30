@@ -65,10 +65,15 @@ and keep all output private. Neither command flashes or signs a phone.
    to refresh. Select the intended access point and enter the passphrase
    on the handset. Hidden networks, enterprise logins, WPA3-only and open
    networks are outside this profile.
-3. Wait for a Wi-Fi IPv4 address. In **Mobile Chat → Local network**,
-   tap **Refresh** and select the Wi-Fi address. Follow the
-   [pairing instructions](../../../iroh/chat/). Use an isolated test
-   network that permits peer UDP traffic. Internet relay requires
+3. Wait for a Wi-Fi IPv4 address. For direct pairing use an isolated
+   network that permits peer UDP traffic. **Mobile Chat → Local network**
+   supports `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and link-local
+   addresses from `169.254.1.0` through `169.254.254.255`. Tap **Refresh**
+   or **Refresh addresses**, select the matching Wi-Fi address if listed,
+   and follow the [pairing instructions](../../../iroh/chat/).
+   Other leases, including `100.64.0.0/10`, keep Wi-Fi connected but
+   cannot be used for direct pairing. To pair directly, move both devices
+   to a network that assigns supported addresses. **Internet relay** requires
    explicit selection on both peers and a working Internet connection.
 4. Stop sharing and use **Turn off Wi-Fi** to tear down the session.
    Closing the panel leaves the radio active. The manager has a 30-minute

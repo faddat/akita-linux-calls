@@ -162,12 +162,26 @@ struct ChatShell: View {
         .privacySensitive()
         .preferredColorScheme(.dark).foregroundStyle(.white).tint(Ink.jade)
         .onAppear { model.refresh() }
-        .onChange(of: model.state.phase) { _, next in if next != .connected { showingIDs = false } }
+        .onChange(of: model.state.phase) { _, next in
+            if next != .connected { showingIDs = false }
+            #if os(iOS)
+            // A quick return to the app can precede completion of Bridge.stop().
+            if next == .offline && scenePhase == .active { model.refresh() }
+            #endif
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.stop() }
+            if phase == .background { endForegroundSession() }
             if phase == .active { model.refresh() }
         }
-        .onDisappear { model.stop() }
+        .onDisappear { endForegroundSession() }
+    }
+
+    private func endForegroundSession() {
+        #if os(iOS)
+        model.stop("Sharing stopped when you left Chat. Start sharing again to get a fresh invite.")
+        #else
+        model.stop()
+        #endif
     }
 
     @ViewBuilder private var notice: some View {

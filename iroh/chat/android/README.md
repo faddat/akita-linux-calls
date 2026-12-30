@@ -60,6 +60,9 @@ considering redistribution. No ZXing binary is included in this repository.
    [system picker](https://developer.android.com/training/data-storage/shared/documents-files)
    to choose a local photo of the other screen. If sharing is already on,
    stop first. Leaving an active session for the picker would end sharing.
+   Returning from the picker, including after cancellation, checks the
+   selected IP against a fresh address list. If the address disappeared,
+   **Start sharing** stays disabled until you select another address.
 3. Check the mode and local address. Tap **Start sharing** or **Start Internet
    relay** to fill an empty invite field. Then tap **Connect** and compare
    the full identities as usual. Importing alone opens no endpoint. Use
@@ -94,9 +97,11 @@ invite screen names the relay. Loss of the relay ends the session. Starting
 again takes a new explicit action.
 
 1. One person taps **Copy invite** and passes it privately to the other
-   person, who pastes it and taps **Connect**. Keep the app visible.
-   Backgrounding stops the endpoint and expires the invite. Invites from
-   one mode cannot be used in the other.
+   person, who pastes it and taps **Connect**. **Keep this app visible.**
+   Switching to another full-screen app ends sharing and expires the copied
+   invite. If you use another app to send it, open both apps in split screen
+   before starting and keep Chat visible. Otherwise use the other device’s
+   invite or the optional QR flow. Both people must use the same mode.
 2. Compare both full IDs over a separate trusted channel. The recipient can
    accept or decline. The caller confirms the IDs before opening the chat.
    **Delivered** means the peer core acknowledged receipt.
@@ -114,8 +119,8 @@ and network-state permissions only.
 
 `--host-tests` in place of `--library ...` checks the state machine, UTF-8
 and the JNI boundary using two independent host-only mocks. It also
-checks profile isolation, startup fields, relay invite limits and failure
-handling with synthetic values. `--check-only` additionally compiles Android
+checks profile isolation, local address retention, unavailable link
+handling, startup fields and relay invite limits with synthetic values. `--check-only` additionally compiles Android
 resources, Java, DEX and the AArch64 JNI objects. Neither mode signs an APK.
 Host checks also exercise emulator restrictions, nonempty directories
 and symlink rejection in a disposable build workspace. Both APKs exclude

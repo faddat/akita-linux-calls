@@ -2,6 +2,20 @@
 import Foundation
 
 @main enum Offline {
+    static func checkAddresses() {
+        // Exercise device and simulator behavior without inspecting this Mac's interfaces.
+        let wifi = Interface(name: "en0", host: "192.168.1.9")
+        let wired = Interface(name: "en3", host: "169.254.1.2")
+        let unusable: Set<Interface> = [.loopback, Interface(name: "en1", host: "0.0.0.0")]
+        precondition(Interface.available([], includeLoopback: false).isEmpty)
+        precondition(Interface.available(unusable, includeLoopback: false).isEmpty)
+        precondition(Interface.available(unusable, includeLoopback: true) == [.loopback])
+        precondition(Interface.available(unusable.union([wifi]), includeLoopback: false) == [wifi])
+        let lan = Interface.available([wifi, wired, .loopback], includeLoopback: false)
+        precondition(Set(lan) == [wifi, wired])
+        precondition(Interface.available([wifi, wired]) == lan + [.loopback])
+    }
+
     static func profiles(in root: URL, direct: URL) throws {
         var state = Session()
         precondition(state.phase == .offline && state.profile == .direct)
@@ -63,6 +77,7 @@ import Foundation
     }
 
     static func main() throws {
+        checkAddresses()
         do {
             try qrChecks(useVision: CommandLine.arguments.last == "qr-check")
         } catch QRProblem.unavailable {

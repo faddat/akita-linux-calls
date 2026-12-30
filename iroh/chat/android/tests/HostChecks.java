@@ -3,6 +3,9 @@ package org.manjaro.mobile.chat;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import static org.manjaro.mobile.chat.Model.Phase.*;
 
 /** No Android runtime, network, persistent identity or peer is involved. */
@@ -41,6 +44,29 @@ public final class HostChecks {
         check(Model.text(repeat("🌿", 1024)) != null);
         for (String bad : new String[]{"", " ", "\u00a0", "x\0y", "a\rb", "a\u0085", "\ud800",
                 "\udc00", "x\u007f", repeat("🌿", 1025), repeat("a", 4097)}) check(Model.text(bad) == null);
+    }
+
+    static void addressSelection() {
+        Model model = new Model();
+        String wifi = "192.168.1.50", usb = "169.254.3.2", local = "127.0.0.1";
+        Set<String> active = new LinkedHashSet<>(Arrays.asList(wifi, usb, local));
+        Set<String> remaining = new LinkedHashSet<>(Arrays.asList(wifi, local));
+        Set<String> scanning = Collections.emptySet();
+        check(Model.addressAfterScan(null, scanning) == null);
+        check(wifi.equals(Model.addressAfterScan(null, active)));
+        // The picker can stop the activity, invalidating its old list but not the user's choice.
+        check(!model.canStart(usb, scanning));
+        check(usb.equals(Model.addressAfterScan(usb, active)));
+        check(local.equals(Model.addressAfterScan(local, active)));
+        check(model.canStart(usb, active) && !model.canStart(usb, remaining));
+        String missing = Model.addressAfterScan(usb, remaining);
+        check(missing.isEmpty() && !model.canStart(missing, remaining));
+        check(Model.addressAfterScan(missing, active).isEmpty());
+        check(model.canStart(wifi, remaining));
+        model.select(Model.Profile.RELAY);
+        check(model.canStart(missing, scanning));
+        model.start(null);
+        check(!model.canStart(missing, scanning));
     }
 
     static void profiles() {
@@ -161,6 +187,7 @@ public final class HostChecks {
 
     public static void main(String[] args) {
         validation();
+        addressSelection();
         profiles();
         lifecycle();
         bridge();

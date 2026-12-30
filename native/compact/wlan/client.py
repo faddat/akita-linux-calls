@@ -20,6 +20,7 @@ WIRELESS = DEVICE + ".Wireless"
 ACTIVE = NM + ".Connection.Active"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 INTERFACE = "wlp1s0"
+CHAT_NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
 def require(ok):
@@ -64,6 +65,18 @@ def service(command):
 
 def valid_password(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[\x20-\x7e]{8,63}|[0-9A-Fa-f]{64}", value))
+
+
+def supports_direct_chat(address):
+    """Mirror the Mobile Chat picker without restricting which leases Wi-Fi accepts."""
+    try:
+        ip = ipaddress.IPv4Address(address)
+    except ValueError:
+        return False
+    # Python's is_private also includes ranges outside RFC 1918. Chat accepts
+    # RFC 1918 and the usable part of IPv4 link-local, excluding both end /24s.
+    return (any(ip in network for network in CHAT_NETWORKS)
+            or (ip.is_link_local and 1 <= ip.packed[2] <= 254))
 
 
 @dataclass(frozen=True, repr=False)

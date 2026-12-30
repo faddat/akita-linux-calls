@@ -111,7 +111,9 @@ def start():
         time.sleep(0.25)
     else:
         raise RuntimeError("No active Phosh session")
-    if not Path("/usr/share/glib-2.0/schemas/99_akita-apps.gschema.override").is_file():
+    # Compact installs its favorites in gschemas.compiled without the source override.
+    if not (Path("/usr/share/glib-2.0/schemas/99_akita-apps.gschema.override").is_file()
+            or Path("/etc/akita-compact-mode").is_file()):
         output(*account, "gsettings", "set", "sm.puri.phosh", "favorites", "['org.akita.Calls.desktop']")
     require(output(*account, "gsettings", "get", "org.gnome.desktop.screensaver", "lock-enabled") == "true",
             "Screen lock setting unavailable")

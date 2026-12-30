@@ -4,8 +4,8 @@ import SwiftUI
 @MainActor
 final class Controller: ObservableObject {
     @Published var state = Session()
-    @Published var interfaces = [Interface.loopback]
-    @Published var selected = Interface.loopback
+    @Published var interfaces = Interface.available([])
+    @Published var selected: Interface? = Interface.offersLoopback ? .loopback : nil
     private let worker = DispatchQueue(label: "org.manjaro.mobilechat.core", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
     private var generation = 0
@@ -21,18 +21,23 @@ final class Controller: ObservableObject {
         guard state.phase == .offline, state.profile == .direct else { return }
         let firstLoad = interfaces == [.loopback]
         interfaces = Interface.choices()
-        if firstLoad || !interfaces.contains(selected) { selected = interfaces[0] }
+        if firstLoad || !interfaces.contains(where: { $0 == selected }) { selected = interfaces.first }
     }
 
     func start() {
         guard state.phase == .offline else { return }
         let profile = state.profile
-        guard profile == .relay || Interface.choices().contains(selected) else {
-            refresh()
-            state.notice = "Address changed. Choose an available interface."
-            return
+        let host: String?
+        if profile == .direct {
+            guard let selected, Interface.choices().contains(selected) else {
+                refresh()
+                state.notice = interfaces.isEmpty ? nil : "Address changed. Choose an available interface."
+                return
+            }
+            host = selected.host
+        } else {
+            host = nil
         }
-        let host = profile == .direct ? selected.host : nil
         state.notice = nil
         state.phase = .starting
         generation += 1

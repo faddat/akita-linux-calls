@@ -241,8 +241,15 @@ class Panel(Gtk.Application):
         elif self.view.state == "CONNECTED":
             page.add(label("Connected", "title", 0.5))
             page.add(label(self.view.address or "IPv4 address unavailable", "accent", 0.5))
-            page.add(card("Mobile Chat", "Choose Local network and tap Refresh or "
-                          "Refresh addresses. Select your Wi-Fi address."))
+            if not self.view.address:
+                advice = "Tap Refresh address here to check for an IPv4 address before pairing."
+            elif client.supports_direct_chat(self.view.address):
+                advice = ("Choose Local network and tap Refresh or Refresh addresses. "
+                          "Select this Wi-Fi address if it appears.")
+            else:
+                advice = ("Local network can’t use this address. For direct pairing, "
+                          "connect both devices to a network that assigns private IPv4 addresses.")
+            page.add(card("Mobile Chat", advice))
             page.add(button("Refresh address", lambda: self.dispatch("STATUS")))
             page.add(label("Wi-Fi turns off automatically 30 minutes after startup.", "detail", 0.5))
             self.body.add(button("Turn off Wi-Fi", lambda: self.dispatch("STOP")))

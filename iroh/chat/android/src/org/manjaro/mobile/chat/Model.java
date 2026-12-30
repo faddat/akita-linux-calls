@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Set;
 
 /** Main-thread state only. A peer ID must remain pinned for the whole session. */
 final class Model {
@@ -53,6 +54,18 @@ final class Model {
     private Phase previous;
     private long nextTag = 1;
     private final ArrayDeque<Integer> pending = new ArrayDeque<>();
+
+    // Only a first scan (null) can choose a default. A lost address leaves the
+    // selection empty until the user explicitly chooses an available link.
+    static String addressAfterScan(String previous, Set<String> available) {
+        if (previous == null) return available.isEmpty() ? null : available.iterator().next();
+        return available.contains(previous) ? previous : "";
+    }
+
+    boolean canStart(String selected, Set<String> available) {
+        return phase == Phase.OFF && (profile == Profile.RELAY
+                || (selected != null && !selected.isEmpty() && available.contains(selected)));
+    }
 
     static boolean ipv4(String ip) {
         if (ip == null) return false;

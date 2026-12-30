@@ -6,6 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 import importlib.util
 import io
+import ipaddress
 from pathlib import Path
 import stat
 import struct
@@ -201,6 +202,32 @@ class NetworkTests(unittest.TestCase):
         self.manager.call.assert_called_once_with(client.ROOT, client.NM, "DeactivateConnection",
                                                   ("(o)", (ACTIVE,)))
 
+    def test_direct_chat_ranges_match_mobile_chat(self):
+        # The Rust core's localhost exception is for loopback tests only.
+        # Compare public Wi-Fi guidance with the normal Linux address picker.
+        spec = importlib.util.spec_from_file_location(
+            "test_wifi_chat", WLAN.parents[2] / "iroh/chat/linux/chat.py")
+        chat = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {spec.name: chat}):
+            spec.loader.exec_module(chat)
+        eligible = ("10.0.0.2", "10.255.255.254", "172.16.0.1", "172.31.255.254",
+                    "192.168.1.2", "169.254.1.0", "169.254.42.1", "169.254.254.255")
+        excluded = ("127.0.0.1", "0.0.0.0", "224.1.1.1", "8.8.8.8", "100.64.0.1",
+                    "100.127.255.254", "172.15.255.254", "172.32.0.1", "192.0.2.10",
+                    "192.169.0.1", "169.254.0.255", "169.254.255.0", "169.254.255.23")
+        for address in eligible + excluded:
+            with self.subTest(address=address):
+                expected = address in eligible
+                self.assertEqual(chat.eligible(ipaddress.IPv4Address(address)), expected)
+                self.assertEqual(client.supports_direct_chat(address), expected)
+        for value in ("", "invalid", "fd00::1"):
+            self.assertFalse(client.supports_direct_chat(value))
+
+    def test_chat_incompatible_lease_still_completes_join(self):
+        self.manager.get.side_effect = [2, ACTIVE, 100, "/config", [{"address": "100.64.8.2"}]]
+        self.assertEqual(self.manager.wait_connected(ACTIVE), "100.64.8.2")
+        self.manager.call.assert_not_called()
+
 
 class Application:
     def __init__(self, application_id):
@@ -363,6 +390,29 @@ class PanelTests(unittest.TestCase):
         self.assertTrue(any("Refresh" in text for text in self.labels))
         self.assertNotIn("sample 123", " ".join(self.labels))
         self.assertFalse(self.panel.view.networks)
+
+    def test_pairing_advice_tracks_current_address_without_disconnecting(self):
+        self.service.return_value = "CONNECTED"
+        self.manager.address.side_effect = ["100.64.8.2", "", "169.254.8.2"]
+        self.panel.do_activate()
+        self.complete("STATUS")
+        self.assertIn("Connected", self.labels)
+        self.assertIn("100.64.8.2", self.labels)
+        self.assertIn("Local network can’t use this address", " ".join(self.labels))
+        self.assertNotIn("Select", " ".join(self.labels))
+        self.assertIn("Turn off Wi-Fi", self.buttons)
+        self.labels.clear()
+        self.buttons["Refresh address"].clicked()
+        self.complete("STATUS")
+        self.assertIn("IPv4 address unavailable", self.labels)
+        self.assertNotIn("Select", " ".join(self.labels))
+        self.labels.clear()
+        self.buttons["Refresh address"].clicked()
+        self.complete("STATUS")
+        self.assertIn("169.254.8.2", self.labels)
+        self.assertIn("Select this Wi-Fi address", " ".join(self.labels))
+        self.assertEqual(self.service.call_args_list, [call("STATUS")] * 3)
+        self.manager.activate.assert_not_called()
 
     def test_no_stale_choices_failure_disclosure_or_late_callbacks_after_close(self):
         output = io.StringIO()

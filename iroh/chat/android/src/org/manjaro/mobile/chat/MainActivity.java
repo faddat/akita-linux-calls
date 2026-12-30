@@ -67,11 +67,11 @@ public final class MainActivity extends Activity implements Session.Listener {
     @Override protected void onStop() {
         foreground = false;
         if (qr.waiting() && model.phase == OFF && session == null) {
-            // Only the selected mode and outstanding request survive the system picker.
+            // Keep the chosen IP through selection or cancellation. Require a fresh scan
+            // on return, so a missing address cannot silently switch to another network.
             ++scan;
             resetViews();
             links = Collections.emptyMap();
-            selected = null;
         } else stop("");
         super.onStop();
     }
@@ -97,7 +97,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         Session.scan(this, addresses -> {
             if (!foreground || revision != scan || model.phase != OFF) return;
             links = addresses;
-            if (selected == null || !links.containsKey(selected)) selected = links.keySet().iterator().next();
+            selected = Model.addressAfterScan(selected, links.keySet());
             draw();
         });
     }
@@ -150,8 +150,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void start() {
-        if (!foreground || model.phase != OFF || qr.busy()) return;
-        if (model.profile == LAN && !links.containsKey(selected)) return;
+        if (!foreground || qr.busy() || !model.canStart(selected, links.keySet())) return;
         String bind = model.profile == LAN ? selected : null;
         model.start(bind);
         draw();
@@ -349,7 +348,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         }
         Button button = ui.add(page, ui.button(relay ? "Start Internet relay" : "Start sharing",
                 true, v -> start()), 20);
-        button.setEnabled(!qr.busy() && (relay || !links.isEmpty()));
+        button.setEnabled(!qr.busy() && model.canStart(selected, links.keySet()));
         button.setAlpha(button.isEnabled() ? 1f : 0.5f);
         qr.setup(this, ui, page, model.profile, this::redrawSetup);
         ui.note(page, "You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);
@@ -362,6 +361,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         ui.add(row, ui.button("Refresh", false, v -> refresh()), WRAP_CONTENT, WRAP_CONTENT, 0, 0, 8);
         RadioGroup choices = ui.add(panel, new RadioGroup(this), 8);
         if (links.isEmpty()) ui.note(panel, "Checking active links…", 8);
+        else if (!model.canStart(selected, links.keySet()))
+            ui.note(panel, "Your previous address is unavailable. Select a local address to continue.", 8);
         for (Map.Entry<String, String> item : links.entrySet()) {
             RadioButton option = new RadioButton(this);
             option.setId(View.generateViewId());
@@ -373,7 +374,12 @@ public final class MainActivity extends Activity implements Session.Listener {
             option.setPadding(ui.dp(6), ui.dp(6), 0, ui.dp(6));
             choices.addView(option);
             option.setChecked(item.getKey().equals(selected));
-            option.setOnClickListener(v -> selected = item.getKey());
+            option.setOnClickListener(v -> {
+                if (!v.isAttachedToWindow() || model.phase != OFF || model.profile != LAN) return;
+                boolean needsChoice = !model.canStart(selected, links.keySet());
+                selected = item.getKey();
+                if (needsChoice) draw();
+            });
         }
         if (links.size() == 1) ui.note(panel, "No local link found. Join Wi-Fi and refresh.", 8);
         if (!links.isEmpty()) ui.note(panel, "Loopback reaches this device only.", 8);
@@ -395,7 +401,8 @@ public final class MainActivity extends Activity implements Session.Listener {
                 if (dialog == null) show("Couldn’t display this invite. Use Copy invite instead.");
             }), 0, WRAP_CONTENT, 1, 0, 8);
         } else ui.add(mine, ui.button("Copy invite", true, v -> copyInvite()), 16);
-        ui.note(mine, "Share privately. Keep this app open while connecting.", 12);
+        ui.note(mine, "Keep this app visible. Switching to another full-screen app ends sharing "
+                + "and expires this invite.", 12);
         identity(mine, model.profile == RELAY ? "Your full relay ID" : "Your full ID", model.local);
         LinearLayout theirs = ui.card(page);
         ui.add(theirs, ui.label("Have an invite?", 19, WHITE, true), 0);
