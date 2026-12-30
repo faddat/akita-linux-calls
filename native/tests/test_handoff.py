@@ -2,6 +2,7 @@
 """Offline tests for the single-VM packaged handoff. No keys, network or VM needed."""
 
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -106,6 +107,22 @@ class HandoffTests(unittest.TestCase):
             (self.board / "zuma-akita.dtb").unlink()
             runner.assemble(self.work, self.board, "komodo")
         self.assertEqual((self.work / "initrd").read_bytes(), b"ABC")
+
+    def test_same_size_same_mtime_replacements_are_compared_again(self):
+        tree = self.work / "vendor_kernel_boot/dtb"
+        original = tree.stat()
+        with patch.object(runner, "checked", self.decompress):
+            for contents in (b"dtb", b"bad", b"dtb"):
+                tree.write_bytes(contents)
+                os.utime(tree, ns=(original.st_atime_ns, original.st_mtime_ns))
+                if contents == b"bad":
+                    with self.assertRaisesRegex(ValueError, "differs from board"):
+                        runner.assemble(self.work, self.board)
+                    self.assertFalse((self.work / "initrd").exists())
+                else:
+                    runner.assemble(self.work, self.board)
+                    (self.work / "initrd").unlink()
+                (self.work / "Image").unlink()
 
     def test_reject_mismatched_components(self):
         for component in ("boot/kernel", "vendor_kernel_boot/dtb", "vendor_kernel_boot/vendor_ramdisk00"):

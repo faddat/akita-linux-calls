@@ -3,7 +3,6 @@
 """Boot an unsigned Akita or Komodo lab kernel and ramdisks on diskless QEMU virt."""
 
 import argparse
-import filecmp
 import hashlib
 import json
 import os
@@ -22,6 +21,7 @@ import time
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 BOOT = Path(__file__).resolve().parents[1] / "boot"
 DTBS = {"akita": "zuma-akita.dtb", "komodo": "zumapro-komodo.dtb", "husky": "zuma-husky.dtb"}
@@ -49,13 +49,25 @@ def pin_unpacker(source, work):
     return target
 
 
+def same_contents(first, second):
+    # filecmp caches even deep comparisons by size and modification time.
+    # Repacking within one filesystem clock tick must recheck all bytes.
+    with first.open("rb") as left, second.open("rb") as right:
+        while True:
+            chunk = left.read(1 << 20)
+            if chunk != right.read(1 << 20):
+                return False
+            if not chunk:
+                return True
+
+
 def assemble(work, board, device="akita"):
     # Only boot bytes extracted from the package. The board files are references.
     with (work / "Image").open("xb") as image:
         checked(work, ["lz4", "-dc", "boot/kernel"], "kernel decompression", stdout=image)
     for part, reference in (("Image", "Image"), ("vendor_kernel_boot/dtb", DTBS[device]),
                             (RAMDISKS[1], "initramfs.cpio.lz4")):
-        if not filecmp.cmp(work / part, board / reference, shallow=False):
+        if not same_contents(work / part, board / reference):
             raise ValueError(f"Package differs from board {reference}")
     with (work / "initrd").open("xb") as initrd:
         for part in RAMDISKS:
