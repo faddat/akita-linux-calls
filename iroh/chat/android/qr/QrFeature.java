@@ -40,6 +40,7 @@ final class QrFeature {
 
     boolean waiting() { return gate.waiting(); }
     boolean busy() { return gate.busy(); }
+    Model.Profile profile() { return gate.profile(); }
 
     void reset() {
         gate.clear();
@@ -70,7 +71,9 @@ final class QrFeature {
                     : waiting() ? "Waiting for the picker…" : "Reading QR image…", 14);
             ui.add(page, ui.button("Cancel import", false, v -> abort("")), 10);
         } else if (gate.loaded()) {
-            ui.note(page, "Invite ready. Start sharing, then check the invite and tap Connect.", 14);
+            ui.note(page, mode == gate.profile()
+                    ? "Invite ready. Start sharing, then check the invite and tap Connect."
+                    : "Peer invite ready. Select “Try a direct connection” again to use it, or remove the invite.", 14);
             ui.add(page, ui.button("Remove invite", false, v -> { reset(); draw.run(); }), 10);
         } else {
             if (ScanOption.ENABLED) {

@@ -76,6 +76,10 @@ final class Controller: ObservableObject {
                 let command = try Command.start(profile, in: base, host: host)
                 #endif
                 guard Bridge.submit(command) else {
+                    if profile == .peer {
+                        Task { @MainActor in self.fail(current, Session.peerUnavailable) }
+                        return
+                    }
                     #if MM_VOICE
                     if relayVoice {
                         Task { @MainActor in
@@ -189,13 +193,14 @@ final class Controller: ObservableObject {
         voice.reset()
         if state.phase == .offline && state.relayVoice { state.setRelayVoice(false) }
         #endif
+        if state.phase == .offline && state.profile == .peer { state.setTryDirect(false) }
         guard state.phase != .offline, state.phase != .stopping else { return }
         timer?.cancel()
         timer = nil
         generation += 1
         let profile = state.profile
         state = Session()
-        state.profile = profile
+        state.profile = profile.isInternet ? .relay : .direct
         state.phase = .stopping
         worker.async {
             Bridge.stop()

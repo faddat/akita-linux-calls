@@ -1,16 +1,33 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Foundation
 
-enum Profile {
-    case direct, relay
+enum Profile: String {
+    case direct, relay, peer
 
-    var name: String { self == .relay ? "Internet relay" : "Local network" }
-    var icon: String { self == .relay ? "globe" : "antenna.radiowaves.left.and.right" }
+    var isInternet: Bool { self != .direct }
+    var icon: String { isInternet ? "globe" : "antenna.radiowaves.left.and.right" }
+    var name: String {
+        switch self {
+        case .direct: "Local network"
+        case .relay: "Internet relay"
+        case .peer: "Internet peer"
+        }
+    }
+
+    var invitePrefix: String {
+        switch self {
+        case .direct: "mm1."
+        case .relay: "mmr1."
+        case .peer: "mmp1."
+        }
+    }
 
     func acceptsInvite(_ invite: String) -> Bool {
         guard Session.validInvite(invite) else { return false }
-        let prefix = "mmr1."
-        if self == .direct { return !invite.hasPrefix(prefix) }
+        if self == .direct {
+            return !invite.hasPrefix(Profile.relay.invitePrefix) && !invite.hasPrefix(Profile.peer.invitePrefix)
+        }
+        let prefix = invitePrefix
         guard invite.hasPrefix(prefix), invite.count > prefix.count else { return false }
         return invite.utf8.dropFirst(prefix.count).allSatisfy {
             Self.hostCharacter($0) || $0 == 95
@@ -27,8 +44,8 @@ enum Profile {
             guard [nil, "direct", "lan"].contains(event.profile), event.relay == nil,
                   let addr = event.addr, !addr.isEmpty else { return nil }
             return addr
-        case .relay:
-            guard event.profile == "relay", event.addr == nil, let host = event.relay,
+        case .relay, .peer:
+            guard event.profile == rawValue, event.addr == nil, let host = event.relay,
                   (1...253).contains(host.utf8.count),
                   host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ label in
                       (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&
@@ -37,6 +54,10 @@ enum Profile {
             return host
         }
     }
+}
+
+enum Route: String {
+    case checking, direct, relay
 }
 
 struct Command: Encodable {
@@ -71,6 +92,7 @@ struct Event: Decodable, Sendable {
     var text: String?
     var code: String?
     var reason: String?
+    var route: String?
     #if MM_VOICE
     var state: String?
     var session: String?
@@ -92,23 +114,37 @@ struct Message: Identifiable {
 }
 
 struct Session {
+    static let peerUnavailable = "Internet peer mode couldn’t start. Update the app and its chat library together, then try again."
     let sharingID = UUID()
     enum Phase { case offline, starting, listening, incoming, dialing, accepting, connected, ending, stopping }
     var phase = Phase.offline
-    #if MM_VOICE
+    private(set) var route: Route?
     var profile = Profile.direct {
-        didSet { if profile != oldValue { relayVoice = false } }
+        didSet {
+            if profile != oldValue {
+                route = nil
+                #if MM_VOICE
+                if !profile.isInternet || !oldValue.isInternet { relayVoice = false }
+                #endif
+            }
+        }
     }
+
+    // Peer transport and calls are separate choices on the Internet setup screen.
+    mutating func setTryDirect(_ enabled: Bool) {
+        guard phase == .offline, profile.isInternet else { return }
+        profile = enabled ? .peer : .relay
+    }
+
+    #if MM_VOICE
     private(set) var relayVoice = false
     var voiceEnabled: Bool { profile == .direct || relayVoice }
 
     // Consent belongs to this share, including any subsequent chats on its invite.
     mutating func setRelayVoice(_ enabled: Bool) {
-        guard phase == .offline, profile == .relay else { return }
+        guard phase == .offline, profile.isInternet else { return }
         relayVoice = enabled
     }
-    #else
-    var profile = Profile.direct
     #endif
     var myID = ""
     var address = ""
@@ -157,6 +193,7 @@ struct Session {
     mutating func disconnect() -> Command? {
         guard [.dialing, .accepting, .connected].contains(phase) else { return nil }
         phase = .ending
+        route = nil
         return Command(type: "disconnect")
     }
 
@@ -183,6 +220,7 @@ struct Session {
 
     private mutating func listen(_ status: String) {
         phase = .listening
+        route = nil
         peer = ""
         draft = ""
         pendingInvite = ""
@@ -196,6 +234,7 @@ struct Session {
         guard phase != .offline, phase != .stopping else { return nil }
         switch event.type {
         case "ready":
+            if phase == .starting, profile == .peer, event.profile != profile.rawValue { return Self.peerUnavailable }
             guard phase == .starting, let id = event.id, Self.validID(id),
                   let ticket = event.invite, profile.acceptsInvite(ticket),
                   let addr = profile.endpoint(event) else { return invalid }
@@ -217,6 +256,11 @@ struct Session {
             guard phase == .dialing || phase == .accepting, event.peer == peer,
                   Self.validID(peer) else { return invalid }
             phase = .connected
+            route = profile == .peer ? .checking : nil
+        case "path":
+            guard profile == .peer, phase == .connected, event.peer == peer, Self.validID(peer) else { return nil }
+            // Never leave a previous direct/relay claim on an unknown path.
+            route = event.route.flatMap(Route.init(rawValue:)) ?? .checking
         case "message":
             if phase == .ending { return nil }
             guard phase == .connected, event.peer == peer, let text = event.text,
@@ -231,14 +275,21 @@ struct Session {
             guard !myID.isEmpty else { return invalid }
             let statuses = ["cancelled": "Request cancelled.", "declined": "Request declined.",
                             "ended": "Chat ended.", "timeout": "Request timed out.",
-                            "unreachable": profile == .relay ? "Peer unavailable. Check Internet access."
-                                                            : "Can't reach that device. Check the local network.",
+                            "unreachable": profile.isInternet ? "Peer unavailable. Check Internet access."
+                                                              : "Can't reach that device. Check the local network.",
                             "lost": "Connection lost.", "busy": "That device is busy.",
                             "protocol": "The devices could not agree on a chat protocol."]
             listen(statuses[event.reason ?? ""] ?? "Disconnected.")
         case "error":
             if event.code == "relay_unavailable" { return "Public relay unavailable. Check Internet access." }
             if event.code == "relay_lost" { return "Relay connection lost. Sharing stopped." }
+            if phase == .starting, profile == .peer {
+                switch event.code {
+                case "invalid_start", "invalid_command", "unknown_profile": return Self.peerUnavailable
+                case "bind_failed": return "Could not start a peer connection. Check network access."
+                default: break
+                }
+            }
             let errors = ["invalid_invite": "Check the invite and try again.",
                           "self_peer": "Use an invite from a different device.",
                           "invalid_text": "Check message length and control characters.",

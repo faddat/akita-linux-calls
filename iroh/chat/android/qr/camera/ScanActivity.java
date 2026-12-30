@@ -46,7 +46,7 @@ public final class ScanActivity extends Activity implements ScanCamera.Listener 
             return;
         }
         String mode = getIntent().getStringExtra("mode");
-        if (!"LAN".equals(mode) && !"RELAY".equals(mode)) {
+        if (!"LAN".equals(mode) && !"RELAY".equals(mode) && !"PEER".equals(mode)) {
             exit(RESULT_CANCELED, null);
             return;
         }

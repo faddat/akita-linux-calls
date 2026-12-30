@@ -26,8 +26,8 @@ extension Command {
     #if MM_VOICE
     static func start(_ profile: Profile, in base: URL, host: String? = nil, relayVoice: Bool) throws -> Command {
         guard relayVoice else { return try start(profile, in: base, host: host) }
-        guard profile == .relay, host == nil, mm_voice_version() == 1 else { throw LocalError.unavailable }
-        var command = try start(.relay, in: base)
+        guard profile.isInternet, host == nil, mm_voice_version() == 1 else { throw LocalError.unavailable }
+        var command = try start(profile, in: base)
         command.relay_voice = true
         return command
     }
@@ -47,18 +47,19 @@ extension Command {
             #else
             return Command(type: "start", dir: dir.path, bind: host, port: 0)
             #endif
-        case .relay:
-            let dir = try privateDirectory(in: base, profile: .relay)
-            return Command(type: "start", profile: "relay", dir: dir.path)
+        case .relay, .peer:
+            guard profile != .peer || host == nil else { throw LocalError.unavailable }
+            let dir = try privateDirectory(in: base, profile: profile)
+            return Command(type: "start", profile: profile.rawValue, dir: dir.path)
         }
     }
 }
 
 func privateDirectory(in base: URL, profile: Profile = .direct) throws -> URL {
     #if MM_VOICE
-    let name = profile == .relay ? "ManjaroMobileChatVoiceRelay" : "ManjaroMobileChatVoice"
+    let name = profile.isInternet ? "ManjaroMobileChatVoiceRelay" : "ManjaroMobileChatVoice"
     #else
-    let name = profile == .relay ? "ManjaroMobileChatRelay" : "ManjaroMobileChat"
+    let name = profile.isInternet ? "ManjaroMobileChatRelay" : "ManjaroMobileChat"
     #endif
     var folder = base.appendingPathComponent(name, isDirectory: true)
     let path = folder.path

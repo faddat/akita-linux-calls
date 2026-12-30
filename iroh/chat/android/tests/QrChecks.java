@@ -33,11 +33,20 @@ final class QrChecks {
         return "mmr1." + Base64.getUrlEncoder().withoutPadding().encodeToString(data);
     }
 
+    private static String peer(String url) {
+        return "mmp1." + relay(url).substring(5);
+    }
+
     private static void roundTrip(String invite, Model.Profile mode) {
         int[] pixels = QrCodec.render(invite, mode);
         check(pixels != null);
         check(invite.equals(QrCodec.decode(pixels, SIZE, SIZE, mode)));
-        check(QrCodec.decode(pixels, SIZE, SIZE, mode == LAN ? RELAY : LAN) == null);
+        for (Model.Profile other : Model.Profile.values()) {
+            if (mode == other) continue;
+            check(!QrCodec.valid(invite, other));
+            check(QrCodec.render(invite, other) == null);
+            check(QrCodec.decode(pixels, SIZE, SIZE, other) == null);
+        }
         int[] rotated = new int[pixels.length];
         int[] pair = new int[2 * pixels.length];
         for (int y = 0; y < SIZE; y++) {
@@ -57,9 +66,11 @@ final class QrChecks {
         for (long size : new long[]{-1, 0, 7, 9, QrCodec.MAX_BYTES + 1L, Long.MAX_VALUE})
             check(QrCodec.readImage(new ByteArrayInputStream(input), size) == null);
         check(Arrays.equals(input, QrCodec.readImage(new ByteArrayInputStream(input), input.length)));
-        String local = lan(10, 4291), remote = relay("https://sample.relay.n0.iroh.link./");
+        String url = "https://sample.relay.n0.iroh.link./";
+        String local = lan(10, 4291), remote = relay(url), direct = peer(url);
         roundTrip(local, LAN);
         roundTrip(remote, RELAY);
+        roundTrip(direct, PEER);
         check(QrCodec.sample(4032, 3024) == 4);
         check(QrCodec.sample(1024, 768) == 1);
         check(QrCodec.sample(64, 999999999) == 0 && QrCodec.sample(4096, 4096) == 0);
@@ -72,6 +83,10 @@ final class QrChecks {
                 relay("https://example.invalid/"), relay("http://sample.relay.n0.iroh.link./"),
                 relay("https://evil@sample.relay.n0.iroh.link./")})
             check(!QrCodec.valid(bad, RELAY));
+        for (String bad : new String[]{null, "", direct + "=", direct + " ", "mmp1.a",
+                peer("https://example.invalid/"), peer("http://sample.relay.n0.iroh.link./"),
+                peer("https://evil@sample.relay.n0.iroh.link./")})
+            check(!QrCodec.valid(bad, PEER));
 
         QrGate gate = new QrGate();
         int old = gate.launch(LAN, 1);
@@ -100,6 +115,20 @@ final class QrChecks {
         id = gate.launch(RELAY, 0);
         check(gate.read(id, RELAY, 1) && gate.finish(id, RELAY, 2, remote));
         check(gate.consume(model, true) == null);
+        // A peer invite and a relay invite can have identical payload bytes.
+        // Neither a stale picker result nor the other prefix can change modes.
+        id = gate.launch(PEER, 0);
+        check(gate.read(id, PEER, 1) && !gate.finish(id, PEER, 2, remote));
+        check(!gate.busy() && !gate.loaded());
+        id = gate.launch(RELAY, 0);
+        check(gate.read(id, RELAY, 1) && !gate.finish(id, RELAY, 2, direct));
+        Model internet = new Model();
+        internet.select(PEER);
+        internet.start(null);
+        internet.readyRelay(new String(new char[64]).replace('\0', '1'), "relay.invalid", direct);
+        id = gate.launch(PEER, 0);
+        check(gate.read(id, PEER, 1) && gate.finish(id, PEER, 2, direct));
+        check(direct.equals(gate.consume(internet, true)) && gate.consume(internet, true) == null);
         System.out.println("PASS " + checks + " QR checks, image round trips and picker lifecycle");
     }
 }

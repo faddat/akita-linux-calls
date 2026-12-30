@@ -31,11 +31,16 @@ import Foundation
         let folder = try privateDirectory(in: root, profile: .relay)
         precondition(fields == ["type": "start", "profile": "relay", "dir": folder.path])
         precondition(folder != direct && candidate.dir != local.dir)
+        let peer = try Command.start(.peer, in: root)
+        let peerFields = try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(peer))
+        precondition(peerFields == ["type": "start", "profile": "peer", "dir": folder.path])
         precondition(chmod(folder.path, 0o750) == 0)
         precondition((try? Command.start(.relay, in: root)) == nil)
+        precondition((try? Command.start(.peer, in: root)) == nil)
         try FileManager.default.removeItem(at: folder)
         try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: direct)
         precondition((try? Command.start(.relay, in: root)) == nil)
+        precondition((try? Command.start(.peer, in: root)) == nil)
         try FileManager.default.removeItem(at: folder)
 
         let relayID = String(repeating: "d", count: 64)
@@ -67,11 +72,15 @@ import Foundation
         precondition(state.phase == .listening && state.profile == .relay && state.invite == ticket)
         state.pendingInvite = "mm1.abcd"
         precondition(state.connect() == nil)
+        state.pendingInvite = "mmp1.abcd"
+        precondition(state.connect() == nil)
         state.pendingInvite = "  mmr1.AB-01_ab\n"
         precondition(state.connect()?.invite == "mmr1.AB-01_ab")
         let sender = String(repeating: "f", count: 64)
         precondition(state.consume(Event(type: "connecting", peer: sender)) == nil)
         precondition(state.consume(Event(type: "connected", peer: sender)) == nil)
+        precondition(state.consume(Event(type: "path", peer: sender, route: "direct")) == nil)
+        precondition(state.route == nil)
         // Newer peers may have call controls. A text build must remain usable.
         let control = """
             {"type":"voice","peer":"\(sender)","state":"ringing",
@@ -87,8 +96,95 @@ import Foundation
         precondition(state.consume(Event(type: "stopped")) != nil)
     }
 
+    static func peerMode() throws {
+        let own = String(repeating: "d", count: 64)
+        let first = String(repeating: "e", count: 64)
+        let second = String(repeating: "f", count: 64)
+        let ticket = "mmp1." + String(repeating: "b", count: 251)
+        precondition(Profile.peer.acceptsInvite(ticket))
+        precondition(!Profile.relay.acceptsInvite(ticket) && !Profile.direct.acceptsInvite(ticket))
+        for bad in ["mmp1.", "mmp1.a/b+", ticket + "a", "mmp1.foo.bar", "mm1.local", "mmr1.relay"] {
+            precondition(!Profile.peer.acceptsInvite(bad))
+        }
+
+        var state = Session()
+        state.setTryDirect(true)
+        precondition(state.profile == .direct)
+        state.profile = .relay
+        state.setTryDirect(true)
+        precondition(state.profile == .peer)
+        state.setTryDirect(false)
+        precondition(state.profile == .relay)
+        state.setTryDirect(true)
+        state.phase = .starting
+        state.setTryDirect(false)
+        precondition(state.profile == .peer)
+        let ready = Event(type: "ready", id: own, profile: "peer", relay: "node.example.invalid", invite: ticket)
+        var bad = ready
+        bad.profile = "relay"
+        bad.invite = "mmr1.fixture"
+        precondition(state.consume(bad) == Session.peerUnavailable)
+        precondition(state.consume(Event(type: "error", code: "invalid_start")) == Session.peerUnavailable)
+        precondition(state.phase == .starting && state.profile == .peer && state.invite.isEmpty)
+        bad = ready
+        bad.invite = "mmr1.fixture"
+        precondition(state.consume(bad) != nil)
+        bad = ready
+        bad.addr = "127.0.0.1:1"
+        precondition(state.consume(bad) != nil)
+        bad = ready
+        bad.relay = "node.invalid:443"
+        precondition(state.consume(bad) != nil)
+        precondition(state.consume(ready) == nil && state.phase == .listening)
+        precondition(state.address == "node.example.invalid" && state.invite == ticket)
+        for wrong in ["mm1.abc", "mmr1.abc"] {
+            state.pendingInvite = wrong
+            precondition(state.connect() == nil && state.phase == .listening)
+        }
+        state.pendingInvite = "  mmp1.AB-01_ab\n"
+        precondition(state.connect()?.invite == "mmp1.AB-01_ab")
+        precondition(state.consume(Event(type: "connecting", peer: first)) == nil)
+
+        let path = Event(type: "path", peer: first, route: "direct")
+        precondition(state.consume(path) == nil && state.route == nil)
+        precondition(state.consume(Event(type: "connected", peer: first)) == nil)
+        precondition(state.route == .checking)
+        state.setTryDirect(false)
+        precondition(state.profile == .peer)
+        for route in ["relay", "direct", "checking", "direct"] {
+            let bytes = try JSONEncoder().encode(["type": "path", "peer": first, "route": route])
+            let event = try JSONDecoder().decode(Event.self, from: bytes)
+            precondition(state.consume(event) == nil && state.route?.rawValue == route)
+        }
+        precondition(state.consume(Event(type: "path", peer: second, route: "relay")) == nil)
+        precondition(state.route == .direct && state.peer == first)
+        precondition(state.consume(Event(type: "path", route: "relay")) == nil && state.route == .direct)
+        for badPath in [Event(type: "path", peer: first), Event(type: "path", peer: first, route: "unknown")] {
+            precondition(state.consume(badPath) == nil && state.route == .checking)
+            precondition(state.consume(path) == nil && state.route == .direct)
+        }
+        state.draft = "private"
+        precondition(state.send()?.text == "private")
+        precondition(state.consume(Event(type: "disconnected", reason: "ended")) == nil)
+        precondition(state.phase == .listening && state.route == nil && state.messages.isEmpty)
+        precondition(state.consume(path) == nil && state.route == nil)
+
+        precondition(state.consume(Event(type: "incoming", peer: second)) == nil)
+        precondition(state.answer(true, expected: second)?.type == "accept")
+        precondition(state.consume(Event(type: "connected", peer: second)) == nil)
+        precondition(state.consume(path) == nil && state.route == .checking)
+        precondition(state.consume(Event(type: "path", peer: second, route: "relay")) == nil)
+        precondition(state.route == .relay && state.disconnect()?.type == "disconnect")
+        precondition(state.route == nil)
+        precondition(state.consume(Event(type: "path", peer: second, route: "direct")) == nil)
+        precondition(state.route == nil)
+        precondition(state.consume(Event(type: "disconnected", reason: "ended")) == nil)
+        precondition(state.route == nil && state.profile == .peer)
+    }
+
     static func main() throws {
         checkAddresses()
+        try peerMode()
         do {
             let scan = CommandLine.arguments.last == "qr-check"
             try qrChecks(useScanner: scan)
@@ -146,6 +242,8 @@ import Foundation
         precondition(state.answer(true, expected: b)?.type == "accept")
         precondition(state.consume(Event(type: "connected", peer: c)) != nil)
         precondition(state.consume(Event(type: "connected", peer: b)) == nil)
+        precondition(state.consume(Event(type: "path", peer: b, route: "relay")) == nil)
+        precondition(state.route == nil)
         state.draft = "synthetic\r\nmessage"
         let command = state.send()!
         precondition(command.tag == 1 && command.text == "synthetic\nmessage" && Bridge.submit(command))

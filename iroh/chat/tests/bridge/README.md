@@ -45,6 +45,19 @@ python3 -IB iroh/chat/tests/bridge/run.py "$HOME/mm-voice-apple/mac/libmm_chat.a
 
 This profile requests `relay_voice` and omits the LAN `voice` flag. Each relay frame goes through independent IMA ADPCM compression. The fixture requires at least four frames each way. Each decoded frame must differ from the original test pattern and have a signal-to-error ratio of at least 20 dB. This checks the data path without measuring real call quality.
 
+## Optional Internet peer test
+
+The `--peer` option also requires `--use-public-relays`. Use it only if you agree to the public relay contact described above **and** to allowing the two test processes to share IP addresses and try a direct connection after chat consent. Both endpoints run on this Mac. A direct result here tells you about that local pair. Other networks may need the relay.
+
+```sh
+python3 -IB iroh/chat/tests/bridge/run.py "$HOME/mm-chat-apple/mac/libmm_chat.a" --use-public-relays --peer
+python3 -IB iroh/chat/tests/bridge/run.py "$HOME/mm-voice-apple/mac/libmm_chat.a" --use-public-relays --peer --voice --require-direct
+```
+
+The fixture checks the `mmp1.` invitation, relay identity and absence of a direct address in the invitation. The initial consent exchange uses the relay. Each accepted chat allows 30 extra seconds to negotiate a connection. Both endpoints must then report a concrete route within 25 seconds. A `checking` update alone fails. By default, `direct` and `relay` both qualify. Add `--require-direct` to require both sides to report `direct` before testing messages or synthetic calls in each direction.
+
+Path updates can arrive during chat or a call. The test rejects updates before connection, stale peer IDs, repeated routes and unknown route names. Reconnecting resets both observations. Routes can change after the initial check. The voice option uses the same compressed media checks on either route. The total timeout per peer run is 230 seconds.
+
 ## What runs
 
 The Python runner builds these test clients once in a private temporary directory.

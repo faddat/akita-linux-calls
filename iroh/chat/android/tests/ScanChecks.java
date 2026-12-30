@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Base64;
 
 import static org.manjaro.mobile.chat.Model.Profile.LAN;
+import static org.manjaro.mobile.chat.Model.Profile.PEER;
 import static org.manjaro.mobile.chat.Model.Profile.RELAY;
 
 /** Synthetic Y planes, no Android runtime, optics, camera service or files. */
@@ -34,7 +35,7 @@ public final class ScanChecks {
         Arrays.fill(data, (byte) seed);
         if (mode == LAN) data[32] = 10;
         else System.arraycopy(url, 0, data, 48, url.length);
-        return (mode == LAN ? "mm1." : "mmr1.") + Base64.getUrlEncoder()
+        return (mode == LAN ? "mm1." : mode == PEER ? "mmp1." : "mmr1.") + Base64.getUrlEncoder()
                 .withoutPadding().encodeToString(data);
     }
 
@@ -68,7 +69,8 @@ public final class ScanChecks {
             check(frame.width == (angle % 180 == 0 ? WIDTH : HEIGHT));
             check(frame.height == (angle % 180 == 0 ? HEIGHT : WIDTH));
             check(expected.equals(decode(frame, mode)));
-            check(decode(frame, mode == LAN ? RELAY : LAN) == null);
+            for (Model.Profile other : Model.Profile.values())
+                if (mode != other) check(decode(frame, other) == null);
         }
         check(y.position() == 19 && y.remaining() == bytes - 19);
         ScanFrame crop = ScanFrame.read(y, WIDTH, HEIGHT, stride, step, 128, 48, 384, 384, 270);
@@ -110,7 +112,7 @@ public final class ScanChecks {
 
     private static void lifecycle(Model.Profile mode) {
         String a = ticket(mode, 11), b = ticket(mode, 17);
-        String wrong = ticket(mode == LAN ? RELAY : LAN, 11);
+        String wrong = ticket(mode == RELAY ? PEER : RELAY, 11);
         ScanGate canceled = new ScanGate(mode, 0);
         int stale = canceled.begin(false);
         check(stale > 0 && canceled.asking() && !canceled.start(1));

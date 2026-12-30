@@ -180,6 +180,7 @@ impl Router {
     pub(crate) fn start(
         &self,
         conn: Connection,
+        peer: iroh::EndpointId,
         inbound: bool,
         events: Output,
         codec: Codec,
@@ -194,7 +195,9 @@ impl Router {
             };
             let side = Side {
                 session: format!("{random:016x}"),
-                peer: conn.remote_id().to_string(),
+                // Keep the user-verified identity when a new per-session
+                // endpoint carries the authenticated data connection.
+                peer: peer.to_string(),
                 conn,
                 events,
                 codec,

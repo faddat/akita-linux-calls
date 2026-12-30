@@ -26,6 +26,17 @@ struct Conversation: View {
                 Button("Disconnect", action: model.disconnect)
                     .buttonStyle(.plain).foregroundStyle(Ink.warm).padding(.vertical, 10)
             }.padding(.horizontal, 16).padding(.vertical, 10).background(Ink.panel)
+            if state.profile == .peer, let route = state.route {
+                Group {
+                    switch route {
+                    case .checking: Label("Checking route…", systemImage: "ellipsis.circle")
+                    case .direct: Label("Direct connection", systemImage: "arrow.left.and.right")
+                    case .relay: Label("Connected via relay", systemImage: "server.rack")
+                    }
+                }.font(.caption.weight(.medium))
+                    .foregroundStyle(route == .checking ? Ink.muted : Ink.jade)
+                    .frame(maxWidth: .infinity).padding(.vertical, 5).background(Ink.field)
+            }
             #if MM_VOICE
             if state.voiceEnabled { VoiceControls(voice: model.voice) }
             #endif

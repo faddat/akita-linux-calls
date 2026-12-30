@@ -5,12 +5,22 @@ a Manjaro ARM desktop and peer-to-peer communication apps in one repository.
 
 **[Manjaro Mobile Chat](iroh/chat/)** uses the same Iroh core on
 [Manjaro](iroh/chat/linux/), [macOS and iOS](iroh/chat/apple/) and
-[Android](iroh/chat/android/). Start sharing on a private network or opt into
+[Android](iroh/chat/android/). Start sharing on a private network or choose
 an [Internet relay](iroh/chat/#across-networks) on both devices. Exchange one
 invite and compare the IDs before accepting. The [QR guide](iroh/chat/#use-a-qr-image)
 shows how to pair a Manjaro screen with an iPhone or the optional Android
 scanner. Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
+
+**[Try a direct connection across networks](iroh/chat/PEER.md)** with a
+trusted person. Both people enable **Try a direct connection** under
+**Internet relay**. After acceptance, Iroh can exchange local and public
+IP addresses and try a direct route. The app shows which path is in use
+and can continue over a relay when a direct path is unavailable. The
+direct option and Internet test calls are separate, default-off choices.
+[Reproduce a route change](iroh/chat/tests/peer_lab/vm/) with a private
+relay and two test peers inside a diskless virtual machine. It can interrupt
+direct traffic during a synthetic call without using the Internet.
 
 **[Try a nearby chat without a router](iroh/chat/android/hotspot/)** using
 the optional Android 13+ hotspot build. Join its Wi-Fi from another phone

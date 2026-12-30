@@ -15,6 +15,10 @@ use crate::{
 };
 
 pub const ALPN: &[u8] = b"manjaro-mobile/chat/1";
+// Distinct protocols prevent a rewritten invite prefix from activating a
+// different consent flow, even for the same persistent Internet identity.
+pub const MEET: &[u8] = b"manjaro-mobile/meet/1";
+pub const SESSION: &[u8] = b"manjaro-mobile/peer/1";
 pub const HELLO_LIMIT: Duration = Duration::from_secs(9);
 const WRITE_LIMIT: Duration = Duration::from_secs(4);
 const HELLO: u8 = 1;
@@ -37,14 +41,17 @@ pub struct Link {
 }
 
 impl Link {
-    pub async fn outgoing(ep: &Endpoint, dest: Invite) -> Result<Self> {
+    pub async fn outgoing(ep: &Endpoint, dest: Invite, protocol: &'static [u8]) -> Result<Self> {
         let peer = EndpointAddr::new(dest.id);
         let remote = match dest.route {
             Route::Direct(addr) => peer.with_ip_addr(addr.into()),
-            Route::Relay(url) => peer.with_relay_url(url),
+            Route::Relay(url) | Route::Peer(url) => peer.with_relay_url(url),
         };
-        let conn = ep.connect(remote, ALPN).await.map_err(|_| "unreachable")?;
-        if conn.remote_id() != dest.id || conn.alpn() != ALPN {
+        let conn = ep
+            .connect(remote, protocol)
+            .await
+            .map_err(|_| "unreachable")?;
+        if conn.remote_id() != dest.id || conn.alpn() != protocol {
             return Err("protocol");
         }
         let (mut tx, rx) = conn.open_bi().await.map_err(|_| "lost")?;
@@ -55,8 +62,13 @@ impl Link {
         Ok(Self { conn, tx, rx })
     }
 
-    pub async fn incoming(conn: Connection, token: [u8; 16], local: EndpointId) -> Result<Self> {
-        if conn.alpn() != ALPN || conn.remote_id() == local {
+    pub async fn incoming(
+        conn: Connection,
+        token: [u8; 16],
+        local: EndpointId,
+        protocol: &'static [u8],
+    ) -> Result<Self> {
+        if conn.alpn() != protocol || conn.remote_id() == local {
             return Err("protocol");
         }
         let (tx, mut rx) = conn.accept_bi().await.map_err(|_| "lost")?;

@@ -25,7 +25,7 @@ final class VoiceState {
     VoiceState(String peer) { this.peer = peer; }
 
     static boolean enabled(Model.Profile profile, boolean relayVoice) {
-        return profile == Model.Profile.LAN || (profile == Model.Profile.RELAY && relayVoice);
+        return profile == Model.Profile.LAN || (profile != null && profile.internet() && relayVoice);
     }
 
     static Object[] startFields(Model.Profile profile, String path, String bind, boolean relayVoice) {

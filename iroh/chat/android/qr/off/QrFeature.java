@@ -12,6 +12,7 @@ final class QrFeature {
     static final boolean ENABLED = false;
     boolean waiting() { return false; }
     boolean busy() { return false; }
+    Model.Profile profile() { return null; }
     void reset() {}
     void setup(Activity a, ViewKit ui, LinearLayout page, Model.Profile mode, Runnable draw) {}
     void result(Activity a, int request, int status, Intent data, Model.Profile mode, Runnable draw) {}

@@ -21,12 +21,20 @@ import org.robolectric.shadows.ShadowPackageManager;
 
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 
 /** No active camera, permission grant or user data. Exercise the caller and a denied scanner. */
 @SuppressWarnings("deprecation")
 public final class CameraActivityTest extends LocalActivityTest {
     private ShadowActivity.IntentForResult openScan(ActivityController<MainActivity> scene)
+            throws Exception {
+        return openScan(scene, "LAN");
+    }
+
+    private ShadowActivity.IntentForResult openScan(ActivityController<MainActivity> scene, String mode)
             throws Exception {
         tap("Scan QR");
         ShadowActivity window = Shadow.extract(app);
@@ -34,10 +42,41 @@ public final class CameraActivityTest extends LocalActivityTest {
         assertNotNull(request);
         assertEquals(ScanActivity.class.getName(), request.intent.getComponent().getClassName());
         assertEquals(app.getPackageName(), request.intent.getComponent().getPackageName());
-        assertEquals("LAN", request.intent.getStringExtra("mode"));
+        assertEquals(mode, request.intent.getStringExtra("mode"));
         assertNull(request.intent.getData());
         scene.pause().stop();
         return request;
+    }
+
+    private void peerScan(ActivityController<MainActivity> scene) throws Exception {
+        String direct = "Try a direct connection";
+        tap("Internet relay");
+        tap(direct);
+        checkInternet(true, true);
+        var request = openScan(scene, "PEER");
+        // Return synthetic decoded data without opening a camera or starting a session.
+        byte[] url = "https://sample.relay.n0.iroh.link./".getBytes(StandardCharsets.US_ASCII);
+        byte[] payload = new byte[48 + url.length];
+        Arrays.fill(payload, (byte) 12);
+        System.arraycopy(url, 0, payload, 48, url.length);
+        String code = "mmp1." + Base64.getUrlEncoder().withoutPadding().encodeToString(payload);
+        Intent data = new Intent().putExtra("invite", code);
+        scene.restart().start();
+        app.onActivityResult(request.requestCode, Activity.RESULT_OK, data);
+        scene.resume().visible();
+        assertFalse(data.hasExtra("invite"));
+        assertNotNull(find("Remove invite"));
+        checkInternet(false, false);
+        tap(direct);
+        assertNotNull(find("Remove invite"));
+        checkInternet(true, true);
+        tap(direct);
+        assertNull(find("Remove invite"));
+        checkInternet(false, true);
+        assertNull(find("Copy invite"));
+        tap("Local network");
+        tickUntil("local mode after scan", () -> find(LOOP) != null);
+        assertTrue(((RadioButton) find(LOOP)).isChecked());
     }
 
     private void result(ActivityController<MainActivity> scene, int request, int status, Intent data)
@@ -95,6 +134,7 @@ public final class CameraActivityTest extends LocalActivityTest {
             }
             System.out.println(cancel ? "cancel" : "denied");
         }
+        peerScan(scene);
     }
 
     @Override

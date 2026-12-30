@@ -79,6 +79,15 @@ def button(text, callback, style="secondary"):
     return item
 
 
+def opt_in(title):
+    choice = Gtk.CheckButton()
+    choice.add(label(title, "accent"))
+    choice.set_size_request(-1, 44)
+    choice.get_accessible().set_name(title)
+    choice.set_active(False)
+    return choice
+
+
 def scroll(content):
     pane = Gtk.ScrolledWindow()
     pane.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -124,7 +133,8 @@ class MobileChat(Gtk.Application):
         self.exchange = self.exchange_button = None
         self.relay_setup = False
         self.relay_capable = lab and relay_headset is True and not options.loopback
-        self.relay_option = None
+        self.peer_capable = not options.loopback and (not lab or self.relay_capable)
+        self.relay_option = self.peer_option = self.route_label = None
         self.relay_voice = False
         self.bubbles = {}
 
@@ -183,10 +193,12 @@ class MobileChat(Gtk.Application):
             self.exchange_button = None
             self.page = state
             self.bubbles.clear()
-            self.entry = self.editor = self.stream = None
+            self.entry = self.editor = self.stream = self.route_label = None
             mode = "Voice lab · LAN" if self.audio_factory else "Local network"
             if self.chat and self.chat.relay_mode:
                 mode = "Relay · Test calls" if self.relay_voice else "Internet relay"
+            elif self.chat and self.chat.peer_mode:
+                mode = "Peer · Test calls" if self.relay_voice else "Internet · Peer"
             self.mode.set_text(mode)
             self.mode.set_visible(bool(self.chat))
             for widget in self.body.get_children():
@@ -204,6 +216,10 @@ class MobileChat(Gtk.Application):
                 self.pending(state)
             self.body.show_all()
         if state == "connected":
+            if self.route_label is not None:
+                routes = {"checking": "Checking connection…", "direct": "Direct connection",
+                          "relay": "Via Internet relay"}
+                self.route_label.set_text(routes[self.chat.route])
             self.update_messages()
 
     def setup(self):
@@ -220,16 +236,14 @@ class MobileChat(Gtk.Application):
         self.body.pack_start(view, True, True, 0)
         self.setup_profile(view, False)
 
-    def setup_hero(self, relay):
+    def setup_hero(self):
         hero = column(10)
         hero.set_valign(Gtk.Align.CENTER)
         hero.set_vexpand(True)
         hero.pack_start(styled(Gtk.Box(), "logo"), False, False, 0)
         hero.pack_start(label("One-to-one chat", "headline", .5), False, False, 0)
-        subtitle = ("Both devices need Internet access." if relay else
-                    "Chat with someone on the same private network.")
-        hero.pack_start(label(subtitle, align=.5), False, False, 0)
-        if self.audio_factory and not relay:
+        hero.pack_start(label("Chat with someone on the same private network.", align=.5), False, False, 0)
+        if self.audio_factory:
             hero.add(label("Voice lab · " + self.audio_name, "accent", .5))
             consent = getattr(self.audio_factory, "consent", "Call or Answer allows audio once both people agree.")
             hero.add(label(f"{consent} Keep this window active. No emergency calls.", "hint", .5))
@@ -237,41 +251,35 @@ class MobileChat(Gtk.Application):
 
     def relay_call_panel(self):
         panel = column(7, "voice")
-        title = "Allow test calls over relay"
-        choice = Gtk.CheckButton()
-        choice.add(label(title, "accent"))
-        choice.set_size_request(-1, 44)
-        choice.get_accessible().set_name(title)
-        choice.set_active(False)
-        self.relay_option = choice
-        panel.add(choice)
+        self.relay_option = opt_in("Allow test calls over relay")
+        panel.add(self.relay_option)
         panel.add(label("This session only. Both people must opt in. "
                         "Calls use several MB per minute. Data charges may apply.", "hint"))
         panel.add(label(f"{self.audio_name}. Call or Answer allows microphone and playback after both agree. "
                         "Keep this window active. No emergency calls.", "hint"))
         return panel
 
-    def reset_relay_calls(self):
+    def reset_options(self, *, keep_widgets=False):
         self.relay_voice = False
-        if self.relay_option is not None:
-            self.relay_option.set_active(False)
-            self.relay_option = None
+        for option in (self.relay_option, self.peer_option):
+            if option is not None:
+                option.set_active(False)
+        if not keep_widgets:
+            self.relay_option = self.peer_option = None
 
     def setup_profile(self, view, relay):
         if self.page != "setup":
             return
-        self.reset_relay_calls()
+        self.reset_options()
         self.relay_setup = relay
         self.banner("")
         for widget in view.get_children():
             widget.destroy()
         content = column(14)
-        # Give the warnings and opt-in the logo's space on small screens.
+        # Give the notices and opt-ins the logo's space on small screens.
         offer_calls = relay and self.relay_capable
-        if offer_calls:
-            call_panel = self.relay_call_panel()
-        else:
-            content.pack_start(self.setup_hero(relay), True, True, 10)
+        if not relay:
+            content.pack_start(self.setup_hero(), True, True, 10)
         panel = column(10, "panel")
         if relay:
             panel.add(label("Public n0 relay", "heading"))
@@ -280,17 +288,42 @@ class MobileChat(Gtk.Application):
                                 "endpoint ID, traffic timing and packet sizes."))
                 panel.add(label("Messages and audio are encrypted end to end.", "accent"))
             else:
+                panel.add(label("Both devices need Internet access."))
                 panel.add(label("n0 can see your IP address, endpoint ID, message timing and traffic volume."))
                 panel.add(label("Messages are encrypted end to end.", "accent"))
 
-            choice = self.relay_option
+            if self.peer_capable:
+                panel.add(label("Use only with people you trust. Both devices must enable this option. "
+                                "After the inviter accepts, each peer can see the other’s public and local IP "
+                                "addresses. Iroh may still use Internet relays.", "hint"))
+                self.peer_option = opt_in("Try a direct connection")
+                panel.add(self.peer_option)
+            if offer_calls:
+                call_panel = self.relay_call_panel()
+            choice, direct = self.relay_option, self.peer_option
 
             def start_relay():
                 # A button from a previous profile cannot consume a new opt-in.
-                if self.relay_option is choice:
+                if self.relay_option is choice and self.peer_option is direct:
                     self.start(relay=True)
 
             primary = button("Start via relay", start_relay, "primary")
+
+            def update_options(option):
+                if self.peer_option is not option or self.relay_option is not choice:
+                    return
+                active = option.get_active()
+                primary.set_label("Start with direct option" if active else "Start via relay")
+                if choice is not None:
+                    if choice.get_active():
+                        choice.set_active(False)
+                        self.banner("Connection option changed. Select calls again to allow them.")
+                    title = "Allow Internet test calls" if active else "Allow test calls over relay"
+                    choice.get_child().set_text(title)
+                    choice.get_accessible().set_name(title)
+
+            if direct is not None:
+                direct.connect("toggled", update_options)
         elif addresses := chat.local_addresses(self.options.loopback):
             panel.add(row(label("Local address", "heading"), button("Refresh", self.refresh, "small")))
             chooser = Gtk.ComboBoxText()
@@ -323,15 +356,16 @@ class MobileChat(Gtk.Application):
             return
         calls = (relay and self.relay_capable and self.relay_option is not None
                  and self.relay_option.get_active() is True)
-        # Consume the checkbox even if starting the helper fails. The user
-        # must explicitly select it again before a retry can include calls.
-        if self.relay_option is not None:
-            self.relay_option.set_active(False)
+        peer = (relay and self.peer_capable and self.peer_option is not None
+                and self.peer_option.get_active() is True)
+        # A failed launch also consumes both grants. A retry starts unchecked.
+        self.reset_options(keep_widgets=True)
         try:
-            if calls:
-                self.endpoint = chat.Endpoint(self.options.helper, relay=True, relay_voice=True)
-            elif relay:
-                self.endpoint = chat.Endpoint(self.options.helper, relay=True)
+            if relay:
+                modes = {"peer": True} if peer else {"relay": True}
+                if calls:
+                    modes["relay_voice"] = True
+                self.endpoint = chat.Endpoint(self.options.helper, **modes)
             elif self.audio_factory:
                 self.endpoint = chat.Endpoint(self.options.helper, address, voice=True)
             else:
@@ -339,13 +373,13 @@ class MobileChat(Gtk.Application):
         except OSError:
             self.banner("Cannot start sharing. Check the app installation and private storage.")
             return
-        self.relay_option = None
+        self.relay_option = self.peer_option = None
         self.relay_voice = calls
-        self.chat = chat.Chat(self.endpoint.send, address, relay=relay)
+        self.chat = chat.Chat(self.endpoint.send, address, relay=relay and not peer, peer=peer)
         self.render()
 
     def stop(self, notice=""):
-        self.reset_relay_calls()
+        self.reset_options()
         self.close_voice()
         self.previous_sessions.clear()
         if self.endpoint:
@@ -408,9 +442,9 @@ class MobileChat(Gtk.Application):
                 self.poll_exchange()
             if self.chat and self.page == "starting":
                 elapsed = time.monotonic() - self.chat.started
-                if self.chat.relay_mode and elapsed > 30:
+                if self.chat.internet and elapsed > 30:
                     self.stop(chat.ERRORS["relay_unavailable"])
-                elif not self.chat.relay_mode and elapsed > 15:
+                elif not self.chat.internet and elapsed > 15:
                     self.stop("Sharing did not start. Check the local address.")
         except OSError:
             self.stop("Call control failed. Sharing stopped.")
@@ -430,7 +464,7 @@ class MobileChat(Gtk.Application):
             if self.entry is not entry or entry.get_text() != previous:
                 return
             try:
-                entry.set_text(chat.invite_text(text or "", relay=self.chat.relay_mode))
+                entry.set_text(self.chat.parse_invite(text or ""))
             except ValueError:
                 entry.set_text("")
                 self.banner("Paste a full invite for the same mode.")
@@ -450,7 +484,7 @@ class MobileChat(Gtk.Application):
             self.end_exchange()
             self.banner("")
             return
-        if self.page != "ready" or self.entry.get_text():
+        if self.page != "ready" or self.chat.internet or self.entry.get_text():
             return
         try:
             self.exchange = preview_pair.Exchange(self.chat)
@@ -465,7 +499,7 @@ class MobileChat(Gtk.Application):
             value = self.exchange.poll()
             if value is None:
                 return
-            invite = chat.invite_text(value)
+            invite = self.chat.parse_invite(value)
         except (ValueError, OSError):
             self.end_exchange()
             self.banner("Exchange stopped. Try again on both phones.")
@@ -484,21 +518,36 @@ class MobileChat(Gtk.Application):
 
     def sharing(self):
         page = column(14)
-        address = "Via " + self.chat.relay if self.chat.relay_mode else "Sharing on " + self.chat.addr
+        if self.chat.peer_mode:
+            address = "Relay available · " + self.chat.relay
+        else:
+            address = "Via " + self.chat.relay if self.chat.relay_mode else "Sharing on " + self.chat.addr
         page.add(label(address, "accent"))
+        if self.chat.peer_mode:
+            page.add(label("Both devices need “Try a direct connection” enabled.", "hint"))
+        self.entry = entry = Gtk.Entry()
+
+        def current(callback):
+            # A long press can finish after a request or mode switch replaced
+            # this form. Never use another form's invite, clipboard or QR.
+            def invoke():
+                if self.page == "ready" and self.entry is entry:
+                    callback()
+
+            return invoke
+
         connect = column(9, "panel")
-        connect.add(row(label("Friend’s invite", "heading"), button("Paste", self.paste, "small")))
-        self.entry = Gtk.Entry()
-        self.entry.set_placeholder_text("Enter a private invite")
-        self.entry.get_accessible().set_name("Friend’s invite")
-        private_input(self.entry)
-        connect.add(self.entry)
-        dial = button("Connect", lambda: self.perform(self.chat.connect, self.entry.get_text()), "primary")
+        connect.add(row(label("Friend’s invite", "heading"), button("Paste", current(self.paste), "small")))
+        entry.set_placeholder_text("Enter a private invite")
+        entry.get_accessible().set_name("Friend’s invite")
+        private_input(entry)
+        connect.add(entry)
+        dial = button("Connect", current(lambda: self.perform(self.chat.connect, entry.get_text())), "primary")
         dial.set_sensitive(False)
-        self.entry.connect("changed", self.invite_changed, dial)
-        self.entry.connect("activate", lambda _: dial.clicked() if dial.get_sensitive() else None)
-        if preview_pair is not None and preview_pair.available(self.chat):
-            self.exchange_button = button("Exchange preview invites", self.toggle_exchange)
+        entry.connect("changed", self.invite_changed, dial)
+        entry.connect("activate", lambda _: dial.clicked() if dial.get_sensitive() else None)
+        if not self.chat.internet and preview_pair is not None and preview_pair.available(self.chat):
+            self.exchange_button = button("Exchange preview invites", current(self.toggle_exchange))
             connect.add(self.exchange_button)
         connect.add(dial)
         page.add(connect)
@@ -506,9 +555,9 @@ class MobileChat(Gtk.Application):
         own.add(label("Your invite", "heading"))
         own.add(label("Share privately with one person.", "hint"))
         own.add(label(self.chat.invite, "invite", selectable=True))
-        copy = button("Copy invite", lambda: self.copy(self.chat.invite, "Invite"))
+        copy = button("Copy invite", current(lambda: self.copy(self.chat.invite, "Invite")))
         if os.access(chat.QR, os.X_OK):
-            qr = button("Show QR", lambda: self.toggle_qr(qr, picture))
+            qr = button("Show QR", current(lambda: self.toggle_qr(qr, picture)))
             own.add(row(copy, qr, True))
             picture = Gtk.Image()
             picture.set_no_show_all(True)
@@ -560,6 +609,9 @@ class MobileChat(Gtk.Application):
         page.add(label(titles[state], "headline", .5))
         if state in ("connecting", "incoming"):
             page.add(label("Compare both IDs with your friend over a separate trusted channel.", align=.5))
+            if self.chat.peer_mode:
+                page.add(label("After acceptance, both people can see each other’s public and local IP addresses.",
+                               "hint", .5))
             page.add(self.comparison())
         self.body.pack_start(scroll(page), True, True, 0)
         if state == "incoming":
@@ -569,7 +621,10 @@ class MobileChat(Gtk.Application):
             self.body.pack_end(row(decline, accept, True), False, False, 0)
 
     def conversation(self):
-        if self.audio_factory and (not self.chat.relay_mode or self.relay_voice):
+        if self.chat.peer_mode:
+            self.route_label = label("", "accent")
+            self.body.pack_start(self.route_label, False, False, 0)
+        if self.audio_factory and (not self.chat.internet or self.relay_voice):
             from voice_lab import Voice
             self.voice = Voice(self.endpoint, self.chat.peer, self.audio_factory, self.previous_sessions)
             self.voice.focus(self.foreground())
@@ -737,7 +792,7 @@ class MobileChat(Gtk.Application):
             adj.set_value(adj.get_upper() - adj.get_page_size())
 
     def do_shutdown(self):
-        self.reset_relay_calls()
+        self.reset_options()
         self.close_voice()
         self.previous_sessions.clear()
         self.end_exchange()

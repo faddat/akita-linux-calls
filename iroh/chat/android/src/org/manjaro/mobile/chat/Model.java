@@ -10,18 +10,24 @@ import java.util.Set;
 /** Main-thread state only. A peer ID must remain pinned for the whole session. */
 final class Model {
     enum Profile {
-        LAN("mm-chat", "LAN"), RELAY("mm-chat-relay", "Relay");
+        LAN("mm-chat", "LAN", "lan", "mm1."),
+        RELAY("mm-chat-relay", "Relay", "relay", "mmr1."),
+        PEER("mm-chat-relay", "Peer", "peer", "mmp1.");
 
-        final String directory, label;
-        Profile(String directory, String label) {
+        final String directory, label, wire, prefix;
+        Profile(String directory, String label, String wire, String prefix) {
             this.directory = directory;
             this.label = label;
+            this.wire = wire;
+            this.prefix = prefix;
         }
 
+        boolean internet() { return this == RELAY || this == PEER; }
+
         Object[] startFields(String directoryPath, String bind) {
-            if (this == RELAY) {
+            if (internet()) {
                 check(bind == null);
-                return new Object[]{"dir", directoryPath, "profile", "relay"};
+                return new Object[]{"dir", directoryPath, "profile", wire};
             }
             check(ipv4(bind));
             return new Object[]{"dir", directoryPath, "bind", bind, "port", 0};
@@ -48,6 +54,7 @@ final class Model {
     Phase phase = Phase.OFF;
     Profile profile = Profile.LAN;
     String relayHost = "";
+    String route = "";
     String local = "", address = "", invite = "", peer = "";
     final List<Message> messages = new ArrayList<>();
     boolean trimmed;
@@ -64,7 +71,7 @@ final class Model {
     }
 
     boolean canStart(String selected, Set<String> available) {
-        return phase == Phase.OFF && (profile == Profile.RELAY
+        return phase == Phase.OFF && (profile.internet()
                 || (selected != null && !selected.isEmpty() && available.contains(selected)));
     }
 
@@ -92,9 +99,10 @@ final class Model {
     String ticket(String raw) {
         String value = invite(raw);
         if (value == null) return null;
-        if (profile == Profile.RELAY)
-            return value.matches("mmr1[.][A-Za-z0-9_-]{1,251}") ? value : null;
-        return value.startsWith("mmr1.") ? null : value;
+        if (profile.internet())
+            return value.startsWith(profile.prefix)
+                    && value.substring(profile.prefix.length()).matches("[A-Za-z0-9_-]{1,251}") ? value : null;
+        return value.startsWith(Profile.RELAY.prefix) || value.startsWith(Profile.PEER.prefix) ? null : value;
     }
 
     boolean shouldStop(String code) {
@@ -129,24 +137,29 @@ final class Model {
         profile = choice;
     }
 
-    // A mode change or a new sharing session requires a fresh choice.
+    // These are independent choices for one Internet sharing session.
+    void tryDirect(boolean allow) {
+        check(phase == Phase.OFF && profile.internet());
+        profile = allow ? Profile.PEER : Profile.RELAY;
+    }
+
     void allowRelayVoice(boolean allow) {
-        check(phase == Phase.OFF && profile == Profile.RELAY);
+        check(phase == Phase.OFF && profile.internet());
         relayVoice = allow;
     }
 
     boolean relayVoice() {
-        return profile == Profile.RELAY && relayVoice;
+        return profile.internet() && relayVoice;
     }
 
     void start(String bind) {
-        check(phase == Phase.OFF && (profile == Profile.RELAY ? bind == null : ipv4(bind)));
+        check(phase == Phase.OFF && (profile.internet() ? bind == null : ipv4(bind)));
         phase = Phase.STARTING;
         address = bind == null ? "" : bind;
     }
 
     void readyRelay(String own, String hostname, String value) {
-        check(phase == Phase.STARTING && profile == Profile.RELAY && id(own)
+        check(phase == Phase.STARTING && profile.internet() && id(own)
                 && value != null && value.equals(ticket(value)));
         check(hostname != null && !hostname.isEmpty() && hostname.length() <= 254);
         String host = hostname.endsWith(".") ? hostname.substring(0, hostname.length() - 1) : hostname;
@@ -198,6 +211,15 @@ final class Model {
         check(phase == Phase.ACCEPTING || phase == Phase.DIALING);
         // The caller sees a final comparison screen even if acceptance was fast.
         phase = phase == Phase.ACCEPTING ? Phase.CHAT : Phase.VERIFY;
+        if (profile == Profile.PEER) route = "checking";
+    }
+
+    boolean path(String remote, String value) {
+        if (profile != Profile.PEER || (phase != Phase.CHAT && phase != Phase.VERIFY)
+                || !peer.equals(remote)) return false;
+        // A missing or unfamiliar route can never justify a direct-path claim.
+        route = "direct".equals(value) || "relay".equals(value) ? value : "checking";
+        return true;
     }
 
     void verified() {
@@ -223,6 +245,7 @@ final class Model {
         messages.clear();
         pending.clear();
         peer = "";
+        route = "";
         trimmed = false;
         phase = Phase.READY;
     }

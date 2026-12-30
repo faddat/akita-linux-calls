@@ -133,8 +133,9 @@ script for each run. A normal **Product → Test** has no matching UUID.
 Do not sign in or put personal data on the disposable simulator.
 
 The test checks that **Local** is selected initially, selects **Internet
-relay**, then returns to **Local**. It verifies the corresponding start
-buttons without pressing them. It never starts sharing, sends messages,
+relay**, enables **Try a direct connection** and checks that going back
+to **Local** clears the choice. It verifies all three start buttons
+without pressing them. It never starts sharing, sends messages,
 opens a file picker or contacts a relay. Results are in
 `OfflineSmoke.xcresult` under the run directory. No simulator is reset or
 removed automatically. After testing, remove only the newly created

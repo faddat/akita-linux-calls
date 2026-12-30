@@ -19,6 +19,9 @@ from unittest.mock import Mock, call, patch
 
 TITLE = "Allow test calls over relay"
 START = "Start via relay"
+DIRECT = "Try a direct connection"
+START_DIRECT = "Start with direct option"
+FRIEND = "cd" * 32
 HELPER = "/unused/mm-chat"
 CASES = {"Text": (False, False), "Silent": (True, False), "Headset": (True, True)}
 
@@ -81,20 +84,94 @@ def click(window, title):
     settle()
 
 
-def choice(model):
+def checkbox(window, toggle, title):
+    check(isinstance(toggle, Gtk.CheckButton) and toggle.get_child().get_text() == title,
+          f"Missing checkbox: {title}")
+    check(toggle.is_sensitive() and not toggle.get_active(), f"Consent must default off: {title}")
+    check(toggle.get_allocated_height() >= 44, f"Checkbox tap target too small: {title}")
+    reachable(toggle, window, title)
+    return toggle
+
+
+def choice(model, *, direct=False):
     window = model.window
-    toggle = model.relay_option
-    check(isinstance(toggle, Gtk.CheckButton) and toggle.get_child().get_text() == TITLE,
-          "Missing consent checkbox")
-    check(toggle.is_sensitive() and not toggle.get_active(), "Consent must default off")
-    check(toggle.get_allocated_height() >= 44, "Checkbox tap target too small")
     labels = [w for w in widgets(window) if isinstance(w, Gtk.Label)]
     for phrase in ("development service", "encrypted end to end", "Data charges", "Call or Answer"):
         notice = next((w for w in labels if phrase in w.get_text()), None)
         check(notice is not None, "Missing relay notice")
         reachable(notice, window, phrase)
-    reachable(toggle, window, TITLE)
-    return toggle
+    return checkbox(window, model.relay_option, "Allow Internet test calls" if direct else TITLE)
+
+
+def peer_choice(model):
+    disclosure = next((w for w in widgets(model.window) if isinstance(w, Gtk.Label)
+                       and "public and local IP" in w.get_text()), None)
+    check(disclosure is not None and "Internet relays" in disclosure.get_text(), "Missing direct disclosure")
+    reachable(disclosure, model.window, "direct disclosure")
+    return checkbox(model.window, model.peer_option, DIRECT)
+
+
+def deliver(model, *events):
+    endpoint = model.endpoint
+    endpoint.events.return_value = events
+    try:
+        check(model.poll(), "Unexpected shutdown")
+    finally:
+        endpoint.events.return_value = ()
+    settle()
+
+
+def exercise_peer(model, endpoint, headset):
+    window = model.window
+    endpoint.reset_mock()
+    if headset:
+        choice(model).clicked()
+    peer_choice(model).clicked()
+    settle()
+    if headset:
+        choice(model, direct=True)  # A relay-only grant cannot move to peer mode.
+    click(window, "Local network")
+    check(model.peer_option is None, "Local retained the direct choice")
+    click(window, "Internet relay")
+    peer_choice(model).clicked()
+    settle()
+    options = {"peer": True}
+    if headset:
+        choice(model, direct=True).clicked()
+        options["relay_voice"] = True
+    endpoint.assert_not_called()
+    endpoint.side_effect = OSError("simulated offline start")
+    click(window, START_DIRECT)
+    endpoint.assert_called_once_with(HELPER, **options)
+    check(model.page == "setup" and model.endpoint is None, "Unexpected fallback")
+    reachable(model.notice, window, "direct start failure")
+    if headset:
+        choice(model)
+    peer_choice(model).clicked()
+    settle()
+    if headset:
+        choice(model, direct=True).clicked()
+    endpoint.side_effect = None
+    click(window, START_DIRECT)
+    endpoint.assert_called_with(HELPER, **options)
+    check(endpoint.call_count == 2 and model.chat.peer_mode, "Incorrect peer start")
+    deliver(model, dict(type="ready", id="ab" * 32, relay="node.example", profile="peer", invite="mmp1.fixture"),
+            dict(type="incoming", peer=FRIEND))
+    click(window, "Accept")
+    deliver(model, dict(type="connected", peer=FRIEND))
+    check(model.route_label.get_text() == "Checking connection…", "Missing initial route")
+    for route, text in (("direct", "Direct connection"), ("relay", "Via Internet relay")):
+        deliver(model, dict(type="path", peer=FRIEND, route=route))
+        check(model.route_label.get_text() == text, "Incorrect displayed route")
+        reachable(model.route_label, window, text)
+        check(window.get_allocated_width() <= 360 and window.get_allocated_height() <= 720,
+              "Connected window exceeds phone display")
+    deliver(model, dict(type="disconnected", reason="ended"))
+    check(model.route_label is None and not model.chat.route, "Disconnect retained route")
+    click(window, "Stop")
+    check(model.peer_option is None and not model.relay_voice, "Stop retained peer consent")
+    click(window, "Internet relay")
+    peer_choice(model)
 
 
 def exercise(model, endpoint):
@@ -151,7 +228,7 @@ def main():
         for case in CASES:
             subprocess.run([sys.executable, "-IB", str(Path(__file__).resolve()), "--case", case],
                            stdin=subprocess.DEVNULL, check=True, timeout=60)
-        print("PASS GTK relay setup, scroll access, one-session consent, offline retry and stop")
+        print("PASS GTK relay and peer setup, scroll access, route, one-session consent, offline retry and stop")
         return
     check(len(sys.argv) == 3 and sys.argv[1] == "--case" and sys.argv[2] in CASES, "Invalid GTK case")
     case = sys.argv[2]
@@ -172,6 +249,7 @@ def main():
         stack.enter_context(patch.object(app.chat, "local_addresses", return_value=[]))
         stack.enter_context(patch.object(app.chat, "Endpoint", endpoint))
         stack.enter_context(patch.object(app, "preview_pair", None))
+        stack.enter_context(patch.object(app.os, "access", return_value=False))
         options = SimpleNamespace(helper=HELPER, voice=voice, loopback=False, headset_card=None)
         model = app.MobileChat(options, audio_factory=blocked if voice else None,
                                audio_name="USB headset · card 3" if headset else "Silent preview",
@@ -187,7 +265,8 @@ def main():
             settle()
             check(window.get_allocated_width() <= 360 and window.get_allocated_height() <= 720,
                   "Window exceeds phone display")
-            check(model.relay_option is None and not model.relay_setup, "Local must be the default")
+            check(model.relay_option is None and model.peer_option is None and not model.relay_setup,
+                  "Local must be the default")
             if headset:
                 exercise(model, endpoint)
             else:
@@ -196,6 +275,10 @@ def main():
                     isinstance(w, Gtk.Label) and w.get_text() == TITLE for w in widgets(window)
                 ), "Unexpected checkbox for text or synthetic audio")
                 endpoint.assert_not_called()
+            if voice and not headset:
+                check(model.peer_option is None, "Synthetic audio unexpectedly offered direct sharing")
+            else:
+                exercise_peer(model, endpoint, headset)
             blocked.assert_not_called()
         finally:
             window.destroy()

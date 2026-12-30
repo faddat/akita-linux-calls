@@ -15,6 +15,7 @@ from test_voice_lab import IP, PEER, SESSION, event, frame  # noqa: E402
 
 
 RELAY_READY = dict(type="ready", id="ba" * 32, relay="example.test", profile="relay", invite="mmr1.test")
+PEER_READY = dict(RELAY_READY, profile="peer", invite="mmp1.test")
 
 
 class Application:
@@ -65,17 +66,31 @@ class VoiceUiTests(unittest.TestCase):
 
     @staticmethod
     def check_button():
-        widget = MagicMock()
-        widget.set_active.side_effect = lambda value: setattr(widget, "selected", value)
+        widget = MagicMock(selected=False)
+        signals = {}
+
+        def select(value):
+            if widget.selected != value:
+                widget.selected = value
+                if "toggled" in signals:
+                    signals["toggled"](widget)
+
+        widget.connect.side_effect = lambda name, callback: signals.update({name: callback})
+        widget.set_active.side_effect = select
         widget.get_active.side_effect = lambda: widget.selected
         return widget
 
     def label(self, label, **kwargs):
         self.labels.append(label)
-        return MagicMock()
+        widget = MagicMock(text=label)
+        widget.set_text.side_effect = lambda text: setattr(widget, "text", text)
+        widget.get_text.side_effect = lambda: widget.text
+        return widget
 
     def button(self, label):
-        widget = MagicMock()
+        widget = MagicMock(title=label)
+        widget.set_label.side_effect = lambda text: setattr(widget, "title", text)
+        widget.get_label.side_effect = lambda: widget.title
         widget.connect.side_effect = lambda signal, fn: setattr(widget, signal, lambda: fn(widget))
         self.buttons[label] = widget
         return widget
@@ -217,6 +232,7 @@ class VoiceUiTests(unittest.TestCase):
     def test_relay_defaults_to_text_even_with_voice_build_and_headset(self):
         self.gtk.CheckButton.assert_not_called()
         self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.peer_option.get_active(), False)
         self.assertIs(self.app.relay_option.get_active(), False)
         self.assertIn("Allow test calls over relay", self.labels)
         for phrase in ("development service", "IP address", "endpoint ID", "timing", "packet sizes",
@@ -232,6 +248,173 @@ class VoiceUiTests(unittest.TestCase):
         self.assertIsNone(self.app.voice)
         self.assertNotIn("Call", self.buttons)
         self.factory.assert_not_called()
+
+    def opt_into_peer(self):
+        self.app.setup_profile(MagicMock(), True)
+        self.assertIn("Try a direct connection", self.labels)
+        self.assertIs(self.app.peer_option.get_active(), False)
+        primary = self.buttons["Start via relay"]
+        self.app.peer_option.set_active(True)
+        self.assertEqual(primary.get_label(), "Start with direct option")
+        return primary
+
+    def test_peer_text_switch_and_stale_start_never_reuse_consent(self):
+        self.options.voice = False
+        self.app = self.ui.MobileChat(self.options)
+        self.app.do_activate()
+        self.assertIsNone(self.app.peer_option)
+        old = self.opt_into_peer()
+        choice = self.app.peer_option
+        self.app.setup_profile(MagicMock(), False)
+        self.assertIsNone(self.app.peer_option)
+        self.assertIs(choice.get_active(), False)
+        old.clicked()
+        primary = self.opt_into_peer()
+        old.clicked()
+        self.endpoint.assert_not_called()
+        self.app.peer_option.set_active(False)
+        self.assertEqual(primary.get_label(), "Start via relay")
+        self.app.peer_option.set_active(True)
+        primary.clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, peer=True)
+        self.app.top_action()
+        self.assertIsNone(self.app.peer_option)
+        self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.peer_option.get_active(), False)
+
+    def test_switching_between_peer_and_relay_requires_fresh_call_consent(self):
+        self.app.setup_profile(MagicMock(), True)
+        primary = self.buttons["Start via relay"]
+        calls, direct = self.app.relay_option, self.app.peer_option
+        for checked, title in ((True, "Allow Internet test calls"), (False, "Allow test calls over relay")):
+            calls.set_active(True)
+            direct.set_active(checked)
+            self.assertIs(calls.get_active(), False)
+            calls.get_child().set_text.assert_called_with(title)
+            calls.get_accessible().set_name.assert_called_with(title)
+            self.assertIn("Select calls again", self.app.notice.get_text())
+        self.endpoint.assert_not_called()
+        primary.clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, relay=True)
+
+    def test_peer_paste_and_connect_refuse_other_modes_and_never_start_preview_exchange(self):
+        preview = self.ui.preview_pair = Mock()
+        self.opt_into_peer().clicked()
+        self.receive(PEER_READY)
+        self.assertEqual(self.app.page, "ready")
+        self.assertNotIn("Exchange preview invites", self.buttons)
+        entry = self.app.entry
+        entry.get_text.return_value = ""
+        entry.set_text.side_effect = lambda text: setattr(entry.get_text, "return_value", text)
+        self.app.toggle_exchange()
+        preview.available.assert_not_called()
+        preview.Exchange.assert_not_called()
+        clipboard = self.gtk.Clipboard.get.return_value
+        for wrong in ("mm1.local", "mmr1.other"):
+            self.buttons["Paste"].clicked()
+            clipboard.request_text.call_args.args[0](clipboard, wrong)
+            self.assertEqual(entry.get_text(), "")
+            self.assertIn("same mode", self.app.notice.get_text())
+            entry.set_text(wrong)
+            self.buttons["Connect"].clicked()
+            self.assertEqual(self.app.page, "ready")
+            self.child.send.assert_not_called()
+        self.buttons["Paste"].clicked()
+        clipboard.request_text.call_args.args[0](clipboard, " mmp1.other\n")
+        self.assertEqual(entry.get_text(), "mmp1.other")
+        self.child.send.assert_not_called()
+        self.buttons["Connect"].clicked()
+        self.child.send.assert_called_once_with(dict(type="connect", invite="mmp1.other"))
+
+    def test_peer_start_shares_internet_timeout_and_never_retries_on_lan(self):
+        self.opt_into_peer().clicked()
+        self.app.chat.started -= 16
+        self.receive()
+        self.assertEqual(self.app.page, "starting")
+        self.app.chat.started -= 16
+        self.receive()
+        self.assertEqual(self.app.page, "setup")
+        self.assertIsNone(self.app.peer_option)
+        self.assertEqual(self.app.notice.get_text(), self.ui.chat.ERRORS["relay_unavailable"])
+        self.child.stop.assert_called_once_with()
+        self.endpoint.assert_called_once_with(self.options.helper, peer=True)
+
+    def test_peer_without_call_consent_stays_text_only_and_displays_only_current_route(self):
+        primary = self.opt_into_peer()
+        self.assertIs(self.app.relay_option.get_active(), False)
+        self.endpoint.assert_not_called()
+        primary.clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, peer=True)
+        self.assertFalse(self.app.relay_voice)
+        self.assertEqual(self.app.mode.get_text(), "Internet · Peer")
+        self.receive(PEER_READY, dict(type="incoming", peer=PEER))
+        self.buttons["Accept"].clicked()
+        self.receive(dict(type="connected", peer=PEER), event("ready", 0), event("ringing"))
+        self.assertIsNone(self.app.voice)
+        self.assertNotIn("Call", self.buttons)
+        self.assertEqual(self.app.route_label.get_text(), "Checking connection…")
+        for route, text in (("relay", "Via Internet relay"), ("direct", "Direct connection"),
+                            ("checking", "Checking connection…")):
+            self.receive(dict(type="path", peer=PEER, route=route))
+            self.assertEqual(self.app.route_label.get_text(), text)
+            self.receive(dict(type="path", peer="de" * 32, route="direct"))
+            self.assertEqual(self.app.route_label.get_text(), text)
+        self.receive(dict(type="disconnected", reason="lost"), dict(type="path", peer=PEER, route="direct"))
+        self.assertEqual(self.app.page, "ready")
+        self.assertIsNone(self.app.route_label)
+        self.factory.assert_not_called()
+
+    def test_peer_calls_require_both_consents_and_route_changes_do_not_reopen_audio(self):
+        primary = self.opt_into_peer()
+        self.app.relay_option.set_active(True)
+        primary.clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, peer=True, relay_voice=True)
+        self.assertEqual(self.app.mode.get_text(), "Peer · Test calls")
+        self.assertTrue(self.app.relay_voice)
+        self.receive(PEER_READY, dict(type="incoming", peer=PEER))
+        self.buttons["Accept"].clicked()
+        self.receive(dict(type="connected", peer=PEER), event("ready", 0), event("ringing"))
+        self.buttons["Answer"].clicked()
+        self.factory.assert_not_called()
+        self.receive(event("active"))
+        for route in ("direct", "checking", "relay"):
+            self.receive(dict(type="path", peer=PEER, route=route))
+            self.assertEqual(self.app.voice.state, "active")
+        self.factory.assert_called_once_with()
+        self.audio.start.assert_called_once_with()
+        self.audio.stop.assert_not_called()
+        self.receive(dict(type="error", code="relay_lost"))
+        self.audio.stop.assert_called_once_with()
+        self.assertEqual(self.app.page, "setup")
+        self.assertFalse(self.app.relay_voice)
+        self.assertIsNone(self.app.route_label)
+        self.app.setup_profile(MagicMock(), True)
+        self.assertIs(self.app.relay_option.get_active(), False)
+        self.assertIs(self.app.peer_option.get_active(), False)
+
+    def test_failed_peer_start_resets_both_options_without_automatic_fallback(self):
+        primary = self.opt_into_peer()
+        self.app.relay_option.set_active(True)
+        self.endpoint.side_effect = OSError("fixture")
+        primary.clicked()
+        self.endpoint.assert_called_once_with(self.options.helper, peer=True, relay_voice=True)
+        self.assertFalse(self.app.relay_voice)
+        self.assertIs(self.app.peer_option.get_active(), False)
+        self.assertIs(self.app.relay_option.get_active(), False)
+        self.assertEqual(primary.get_label(), "Start via relay")
+        self.endpoint.side_effect = None
+        primary.clicked()
+        self.endpoint.assert_called_with(self.options.helper, relay=True)
+        self.assertEqual(self.endpoint.call_count, 2)
+
+    def test_incompatible_peer_helper_stops_once_without_retry(self):
+        self.opt_into_peer().clicked()
+        self.receive(dict(type="error", code="invalid_command"))
+        self.endpoint.assert_called_once_with(self.options.helper, peer=True)
+        self.child.stop.assert_called_once_with()
+        self.assertEqual(self.app.page, "setup")
+        self.assertIn("helper version", self.app.notice.get_text())
+        self.assertIsNone(self.app.peer_option)
 
     def test_relay_answer_needs_separate_consent_and_relay_loss_clears_it(self):
         self.app.setup_profile(MagicMock(), True)
@@ -340,6 +523,7 @@ class VoiceUiTests(unittest.TestCase):
             app.do_activate()
             app.setup_profile(MagicMock(), True)
             self.assertIsNone(app.relay_option)
+            self.assertIsNone(app.peer_option)
         self.gtk.CheckButton.assert_not_called()
         self.endpoint.assert_not_called()
 

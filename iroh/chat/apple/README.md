@@ -24,7 +24,7 @@ Use a Mac with Xcode, Swift 6 and the macOS, iOS and iOS Simulator SDKs.
 Prepare the matching Rust static libraries in a private directory under
 `mac/libmm_chat.a`, `ios/libmm_chat.a` and `sim/libmm_chat.a`. Keep the
 device and simulator archives separate even though both are arm64.
-Internet relay requires archives implementing the relay profile. A
+Use matching archives for the `relay` and `peer` Internet profiles. A
 successful link alone cannot establish support for this JSON extension.
 
 From this directory, set `LIBS` to the directory containing those folders.
@@ -242,6 +242,16 @@ the import. Keep the original file private. Your file provider may retain or
 sync it. Stopping sharing clears the invite field and displayed code.
 
 ## Optional Internet relay
+
+For [Internet peer mode](../PEER.md), choose **Internet relay**, enable
+**Try a direct connection** and then choose **Start Internet peer mode**
+on both devices. In Voice Lab enable **Allow test calls** separately before
+starting if you want calls. Only try this with someone you trust with your
+public and local IP addresses. Use a new `mmp1.` invite. The active route
+can change during the conversation. The two Internet choices use the
+same Internet ID.
+
+For relay-only chat, leave the direct option off and follow these steps.
 
 Both devices need Internet access. The **n0 public relay** can see your
 IP address and chat ID, plus traffic timing and volume. Message content

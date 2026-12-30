@@ -1,0 +1,87 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PID 1 for the diskless virtual peer lab only.
+test "$$" = 1 || exit 1
+set -eu
+umask 077
+ulimit -c 0
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+exec </dev/null 3>/dev/console >/dev/null 2>&1
+trap 'echo "PL: refused" >&3; poweroff -f; sleep 120' EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+printf 'linux,dummy-virt\000' | cmp -s - /proc/device-tree/compatible
+test "$(uname -m)" = aarch64
+test "$(uname -r)" = "$(cat /etc/peer-release)"
+case "$(cat /proc/cmdline)" in
+    'console=ttyAMA0 rdinit=/init mm.peer=voice loglevel=3 panic=0')
+        mode=voice
+        script=run.py
+        set -- --voice ;;
+    'console=ttyAMA0 rdinit=/init mm.peer=handover loglevel=3 panic=0')
+        mode=handover
+        script=handover.py
+        set -- --restore ;;
+    'console=ttyAMA0 rdinit=/init mm.peer=voice-handover loglevel=3 panic=0')
+        mode=voice-handover
+        script=handover.py
+        set -- --voice --restore ;;
+    *) exit 1 ;;
+esac
+test "$(ls /sys/class/net)" = lo
+test ! -e /sys/class/ieee80211
+test ! -e /sys/class/bluetooth
+test ! -e /dev/snd
+for dev in /sys/block/*; do
+    case "$dev" in
+        '/sys/block/*') continue ;;
+        /sys/block/mtdblock0)
+            test "$(cat /sys/class/mtd/mtd0/name)" = 0.flash
+            blockdev --setro /dev/mtdblock0
+            test "$(cat "$dev/ro")" = 1 ;;
+        *) printf '%s\n' "$dev" | grep -Eq '^/sys/block/(loop|ram|zram)[0-9]+$' ;;
+    esac
+done
+for file in /sys/bus/pci/devices/*/class; do
+    test -f "$file" || continue
+    case "$(cat "$file")" in 0x01*|0x02*|0x04*|0x0c03*|0x0d*) exit 1 ;; esac
+done
+echo "PL: isolated" >&3
+mount -t tmpfs -o size=64M,nodev,nosuid,noexec,mode=1777 tmpfs /tmp
+mount -t tmpfs -o size=16M,nodev,nosuid,noexec,mode=0755 tmpfs /run
+chmod 0700 /home/lab
+chown 1000:1000 /home/lab
+for module in /modules/*.ko; do
+    test "$module" != '/modules/*.ko' || continue
+    test -f "$module" && test ! -L "$module" || exit 1
+    insmod "$module"
+done
+echo "PL: kernel" >&3
+
+# Neither the test nor its descendants inherit the console. Its own run.py
+# checks the UID mapping and the fresh network namespace before any traffic.
+echo "PL: $mode" >&3
+output=$(timeout 265 env -i PATH="$PATH" HOME=/home/lab TMPDIR=/tmp LC_ALL=C.UTF-8 \
+    /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs -- \
+    /usr/bin/python3.13 -IBu "/opt/repo/iroh/chat/tests/peer_lab/$script" \
+    /bin/mm-chat-peer-lab /bin/iroh-relay "$@" 3>&-) || exit 1
+
+# Require both a successful process exit and the requested experiment's
+# success markers. Never forward the output, including timing measurements.
+last=$(printf '%s\n' "$output" | tail -n 1)
+if test "$mode" = voice; then
+    test "$last" = 'PASS offline peer lab.'
+else
+    test "$last" = 'PASS direct to relay within one chat session.'
+    printf '%s\n' "$output" | grep -Fxq 'Post-restoration receipts=2.'
+    if test "$mode" = voice-handover; then
+        printf '%s\n' "$output" | grep -Fxq 'Active call recovered audio and receipts, then ended at both peers.'
+    fi
+fi
+unset output last
+trap - EXIT
+echo "PL: complete" >&3
+poweroff -f
+sleep 120

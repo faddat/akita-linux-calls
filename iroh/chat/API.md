@@ -8,8 +8,9 @@ access is necessary on the same private IPv4 network.
 
 For the opt-in `voice` feature see [Voice Lab](VOICE.md). Its new commands
 and events require a voice build. A local start takes `"voice":true`.
-A relay start takes `"relay_voice":true` only after separate permission for
-that sharing session. Each option is invalid on the other profile. Omit
+An Internet start (`relay` or `peer`) takes `"relay_voice":true` only after
+separate permission for that sharing session. Local and Internet flags
+are mutually exclusive and valid only in their respective modes. Omit
 both for the standard text-only contract below.
 
 ## Starting a local endpoint
@@ -25,7 +26,7 @@ line is one command and stdout carries one event per line, with no banner.
 
 ## Starting an Internet endpoint
 
-The alternative start object is exactly
+For relay-only chat use
 `{"type":"start","profile":"relay","dir":"/private/app/mm-chat-relay"}`.
 Require a deliberate Internet relay selection and start after showing
 the privacy notice. Never switch profiles automatically. Use another
@@ -42,6 +43,32 @@ with no `addr`. Look up the current hostname for display only. Do not construct
 a connection from that field. When startup fails or the advertised relay
 is lost, expect `relay_unavailable` or `relay_lost` in an error event,
 then `stopped`. Stop the controller and let the user choose a new start.
+
+## Internet peer mode
+
+Use `{"type":"start","profile":"peer","dir":"/private/app/mm-chat-relay"}`
+only after **Try a direct connection** and an explicit start. Explain
+that n0 sees relay metadata and that both participants may learn each
+other's public and local IP addresses after Connect and Accept, even
+if the result is relayed. The option defaults to off. Clear it when
+sharing stops. Require a separate choice for optional Internet calls.
+
+Keep the Internet identity and private directory above. No `bind` or
+`port`. Require a ready event with `"profile":"peer"`, `"relay"` and a
+fresh `mmp1.` invite, without `addr`. Reject `mmr1.` and `mm1.` inputs.
+Both people need matching clients. Never rewrite prefixes or retry in
+a different mode. The [wire protocol](PEER.md#what-happens-on-the-wire)
+allows up to 28 seconds for a second connection after approval. Keep
+Disconnect and Stop available. Invitation relay loss before the switch
+ends sharing. An independent chat can finish after that loss, then the
+expired invitation is retired.
+
+After `connected`, show **Checking** until a current `path` event is
+available. Route events are advisory and can arrive during text or
+audio. Match `peer` against the accepted long-lived ID. Ignore unrelated
+events, map missing or unknown routes to Checking and clear the route
+on disconnect. A route change cannot accept a request or authorize a
+call. No new invite, transcript reset or audio restart is required.
 
 ## Shared interface
 
@@ -77,9 +104,10 @@ then `stopped`. Stop the controller and let the user choose a new start.
 | `{"type":"connecting","peer":"…"}` | Dialing the pinned ID from the invite |
 | `{"type":"incoming","peer":"…"}` | Ask the person to compare the sender ID with their friend's device, and accept or decline |
 | `{"type":"connected","peer":"…"}` | Both sides have accepted |
+| `{"type":"path","peer":"…","route":"direct"}` | Only in peer mode, current selected route is `direct`, `relay` or `checking` |
 | `{"type":"message","peer":"…","text":"Hello","tag":1}` | Incoming plain text |
 | `{"type":"delivered","tag":1}` | Peer core received and acknowledged a message, not a read receipt |
-| `{"type":"disconnected","reason":"…"}` | End of conversation or attempt. Listener can be reused. The invite remains the same |
+| `{"type":"disconnected","reason":"…"}` | Conversation or attempt ended. Reuse the invite only while the original listener remains available |
 | `{"type":"error","code":"…"}` | Local failure or invalid command. Startup errors need stop then restart |
 | `{"type":"stopped"}` | Endpoint closed |
 

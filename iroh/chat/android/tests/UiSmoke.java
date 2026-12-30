@@ -13,6 +13,7 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.RadioButton;
 import android.widget.TextView;
 
@@ -20,11 +21,15 @@ import android.widget.TextView;
 public final class UiSmoke extends Instrumentation {
     private static final String TARGET = "org.manjaro.mobile.chat";
     private static final String LOCAL = "Local network", RELAY = "Internet relay";
+    private static final String DIRECT = "Try a direct connection";
+    private static final String DIRECT_NOTICE = "Both devices must enable this. Iroh uses a public relay "
+            + "for setup and may keep using it. After the inviter accepts, each person can see the "
+            + "other’s public and local IP addresses. Share only with someone you trust.";
     private static final String LOOP = "Loopback test   127.0.0.1";
     private static final String IMPORT = "Import QR image";
     private static final String DISCLOSURE = "n0’s public relay can see your IP address, relay ID, "
             + "and the timing and volume of traffic. Message content is end-to-end encrypted.";
-    private static final String CONSENT = "This device contacts n0 only when you tap Start Internet relay.";
+    private static final String RELAY_START = "Start Internet relay", PEER_START = "Start Internet peer mode";
     private String optIn;
     private String phase = "guard";
     private Activity screen;
@@ -111,7 +116,8 @@ public final class UiSmoke extends Instrumentation {
 
     private void click(String label) {
         // Never activate a start, copy, picker or other external action.
-        check(label.equals(LOOP) || label.equals("Refresh") || label.equals(LOCAL) || label.equals(RELAY));
+        check(label.equals(LOOP) || label.equals("Refresh") || label.equals(LOCAL)
+                || label.equals(RELAY) || label.equals(DIRECT));
         await(root -> {
             TextView control = find(root, label);
             if (!visible(control)) return false;
@@ -128,19 +134,40 @@ public final class UiSmoke extends Instrumentation {
             if (local == null || internet == null || !visible(find(root, "Offline"))) return false;
             check(local.isSelected() != relay && internet.isSelected() == relay);
             check((find(root, IMPORT) != null) == QrFeature.ENABLED);
-            check(find(root, relay ? "Start sharing" : "Start Internet relay") == null);
+            check(find(root, relay ? "Start sharing" : RELAY_START) == null && find(root, PEER_START) == null);
             if (relay) check(find(root, LOOP) == null);
-            else check(find(root, DISCLOSURE) == null);
+            else check(find(root, DISCLOSURE) == null && find(root, DIRECT) == null);
+            return true;
+        });
+        if (relay) await(root -> {
+            TextView choice = find(root, DIRECT);
+            if (!visible(choice)) return false;
+            check(choice instanceof CheckBox && !((CheckBox) choice).isChecked()
+                    && choice.isEnabled() && choice.isClickable() && !choice.isSaveEnabled());
             return true;
         });
         await(root -> {
-            TextView start = find(root, relay ? "Start Internet relay" : "Start sharing");
+            TextView start = find(root, relay ? RELAY_START : "Start sharing");
             return visible(start) && start instanceof Button && start.isEnabled();
         });
         if (QrFeature.ENABLED) await(root -> {
             TextView button = find(root, IMPORT);
             return visible(button) && button instanceof Button && button.isEnabled();
         });
+    }
+
+    private void checkInternet(boolean peer) {
+        String start = peer ? PEER_START : RELAY_START;
+        await(root -> {
+            check(((CheckBox) find(root, DIRECT)).isChecked() == peer);
+            check(find(root, peer ? RELAY_START : PEER_START) == null);
+            check(find(root, peer ? "Allow test calls over relay" : "Allow test calls") == null);
+            TextView calls = find(root, peer ? "Allow test calls" : "Allow test calls over relay");
+            check(VoiceFeature.ENABLED ? calls instanceof CheckBox && !((CheckBox) calls).isChecked()
+                    : calls == null);
+            return visible(find(root, "This device contacts n0 only when you tap " + start + "."));
+        });
+        await(root -> visible(find(root, start)));
     }
 
     private void exercise() throws Exception {
@@ -169,8 +196,14 @@ public final class UiSmoke extends Instrumentation {
         phase = "relay_notice";
         click(RELAY);
         checkMode(true);
-        for (String label : new String[]{"Internet required", DISCLOSURE, CONSENT})
+        for (String label : new String[]{"Internet required", DISCLOSURE, DIRECT_NOTICE})
             await(root -> visible(find(root, label)));
+        checkInternet(false);
+        phase = "peer_notice";
+        click(DIRECT);
+        checkInternet(true);
+        click(DIRECT);
+        checkInternet(false);
         phase = "return_local";
         click(LOCAL);
         checkMode(false);

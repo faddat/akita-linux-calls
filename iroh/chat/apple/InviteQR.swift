@@ -120,7 +120,7 @@ enum InviteQR {
     // Check the canonical v1 envelope before filling the field. The Rust core
     // still authenticates the peer and enforces its exact relay map on Connect.
     static func peerID(_ text: String, profile: Profile, address: String) throws -> String {
-        let prefix = profile == .direct ? "mm1." : "mmr1."
+        let prefix = profile.invitePrefix
         guard profile.acceptsInvite(text), text.hasPrefix(prefix), !text.contains(where: { "+/=".contains($0) })
             else { throw QRProblem.invalid }
         let encoded = text.dropFirst(prefix.count).replacingOccurrences(of: "-", with: "+")
@@ -134,7 +134,7 @@ enum InviteQR {
             let host = raw[32..<36].map(String.init).joined(separator: ".")
             guard Interface.allowed(host), (host == "127.0.0.1") == address.hasPrefix("127.0.0.1:"),
                   raw[36] != 0 || raw[37] != 0 else { throw QRProblem.invalid }
-        case .relay:
+        case .relay, .peer:
             guard let url = String(data: raw.dropFirst(48), encoding: .ascii),
                   url.wholeMatch(of: #/https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.relay\.n0\.iroh\.link\.//#) != nil
                 else { throw QRProblem.invalid }

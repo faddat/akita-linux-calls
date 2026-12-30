@@ -105,6 +105,7 @@ public final class HostChecks {
         m.accept();
         m.connected(B);
         check(m.phase == CHAT && m.shouldStop("relay_lost"));
+        check(!m.path(B, "direct") && m.route.isEmpty());
         m.disconnected();
         check(m.profile == Model.Profile.RELAY && m.invite.equals(ticket));
         Model next = new Model();
@@ -112,6 +113,69 @@ public final class HostChecks {
         next.start("127.0.0.1");
         reject(() -> next.readyRelay(A, "host", ticket));
         reject(() -> next.ready(A, "127.0.0.1:1", ticket));
+    }
+
+    static void internetPeer() {
+        Model m = new Model();
+        String ticket = "mmp1." + repeat("a", 249) + "_-";
+        String relay = "mmr1." + ticket.substring(5);
+        check(m.ticket(ticket) == null && m.route.isEmpty());
+        m.select(Model.Profile.RELAY);
+        check(m.ticket(ticket) == null);
+        m.tryDirect(true);
+        check(m.profile == Model.Profile.PEER && m.profile.directory.equals("mm-chat-relay"));
+        check(m.profile.directory.equals(Model.Profile.RELAY.directory));
+        check(m.canStart(null, Collections.emptySet()));
+        check(Arrays.equals(m.profile.startFields("/test/relay", null),
+                new Object[]{"dir", "/test/relay", "profile", "peer"}));
+        reject(() -> m.profile.startFields("/test/relay", "127.0.0.1"));
+        reject(() -> m.start("127.0.0.1"));
+        check(ticket.equals(m.ticket("\t" + ticket + "\n")));
+        for (String bad : new String[]{"mm1.a", relay, "mmp1.", ticket + "x", "mmp1.a=",
+                "mmp1.x y", "mmp1.//", "mmp1.សួស្តី", "mmp1.."})
+            check(m.ticket(bad) == null);
+        m.tryDirect(false);
+        check(m.profile == Model.Profile.RELAY && m.ticket(ticket) == null);
+        m.select(Model.Profile.PEER);
+        m.start(null);
+        reject(() -> m.tryDirect(false));
+        reject(() -> m.ready(A, "127.0.0.1:1", ticket));
+        reject(() -> m.readyRelay(A, "relay.invalid", relay));
+        reject(() -> m.readyRelay(A, "bad/host", ticket));
+        m.readyRelay(A, "relay.invalid", ticket);
+        check(m.phase == READY && m.address.isEmpty() && m.relayHost.equals("relay.invalid"));
+        check(!m.path(B, "direct") && m.route.isEmpty());
+        m.dial();
+        m.pin(B, false);
+        check(!m.path(B, "direct") && m.route.isEmpty());
+        m.connected(B);
+        check(m.phase == VERIFY && m.route.equals("checking") && !m.canSend());
+        check(m.path(B, "direct") && m.route.equals("direct") && !m.canSend());
+        m.verified();
+        for (String bad : new String[]{null, "", "unknown", "DIRECT", "direct ", " relay"}) {
+            check(m.path(B, bad) && m.route.equals("checking"));
+            check(m.path(B, "direct") && m.route.equals("direct"));
+        }
+        for (String other : new String[]{null, "", A, "other"})
+            check(!m.path(other, "relay") && m.route.equals("direct"));
+        check(m.path(B, "checking") && m.route.equals("checking"));
+        check(m.path(B, "relay") && m.route.equals("relay"));
+        check(m.phase == CHAT && m.canSend() && B.equals(m.peer));
+        m.ending();
+        check(!m.path(B, "direct"));
+        m.disconnected();
+        check(m.profile == Model.Profile.PEER && m.invite.equals(ticket) && m.route.isEmpty());
+        check(!m.path(B, "relay") && m.route.isEmpty());
+        String other = repeat("c", 64);
+        m.pin(other, true);
+        m.accept();
+        check(!m.path(other, "direct"));
+        m.connected(other);
+        check(m.phase == CHAT && m.route.equals("checking"));
+        check(!m.path(B, "relay") && m.route.equals("checking"));
+        check(m.path(other, "direct") && m.route.equals("direct"));
+        m.disconnected();
+        check(m.route.isEmpty() && new Model().profile == Model.Profile.LAN);
     }
 
     static void lifecycle() {
@@ -137,6 +201,7 @@ public final class HostChecks {
         reject(() -> m.connected(A));
         m.connected(B);
         check(m.phase == VERIFY && !m.canSend());
+        check(!m.path(B, "direct") && m.route.isEmpty());
         reject(() -> m.send("not verified"));
         check(!m.incoming(B, "wait", 1));
         reject(() -> m.incoming(A, "wrong peer", 2));
@@ -189,6 +254,7 @@ public final class HostChecks {
         validation();
         addressSelection();
         profiles();
+        internetPeer();
         lifecycle();
         bridge();
         System.out.println("Host model and JNI checks passed (" + count + ")");

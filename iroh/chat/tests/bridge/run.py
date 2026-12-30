@@ -128,19 +128,31 @@ def run(args):
             command.append("--voice")
         if args.use_public_relays:
             command.append("--use-public-relays")
+        if args.peer:
+            command.append("--peer")
+        if args.require_direct:
+            command.append("--require-direct")
+        timeout = 120 if args.use_public_relays else 60
+        if args.peer:
+            # Two accepted connections, each with a fresh route negotiation.
+            timeout += 2 * (30 + 25)
         for _ in range(args.repeat):
             # Private pipes carry only test data. Report no identities, invites or text.
             subprocess.run(
                 command,
                 cwd=work,
                 env=env,
-                timeout=120 if args.use_public_relays else 60,
+                timeout=timeout,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=True,
             )
     mode = "public relay" if args.use_public_relays else "loopback"
+    if args.peer:
+        mode = (
+            "Internet peer, direct required" if args.require_direct else "Internet peer"
+        )
     extra = ", synthetic voice and hangup" if args.voice else ""
     runs = "1 run" if args.repeat == 1 else f"{args.repeat} runs"
     print(
@@ -169,9 +181,23 @@ def main():
         action="store_true",
         help="Contact n0 public relays, exposing IP, temporary endpoint IDs and traffic metadata",
     )
+    parser.add_argument(
+        "--peer",
+        action="store_true",
+        help="Also allow direct address exchange after consent (requires --use-public-relays)",
+    )
+    parser.add_argument(
+        "--require-direct",
+        action="store_true",
+        help="Require both endpoints to report a direct route in each chat (requires --peer)",
+    )
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("Choose a positive run count")
+    if args.peer and not args.use_public_relays:
+        parser.error("--peer requires --use-public-relays")
+    if args.require_direct and not args.peer:
+        parser.error("--require-direct requires --peer")
     try:
         run(args)
     except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as exc:

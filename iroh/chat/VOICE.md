@@ -4,7 +4,7 @@ The [chat API](API.md) remains available throughout a call. This experiment
 requires a build of the Rust core with `--features voice` and a separate
 voice-enabled client. The standard applications keep their text-only behavior.
 Use a headset. Two people can try calls on a private network or opt into
-a relay test. These calls cannot reach phone numbers or emergency services.
+an Internet test. These calls cannot reach phone numbers or emergency services.
 
 ## Try it
 
@@ -44,8 +44,8 @@ protocol. They cannot answer these calls.
 Use the current Voice Lab on both devices. Both need Internet access and
 must stay in the foreground. The relay service can observe the source IPs,
 endpoint IDs, timing and traffic volume. Chat and audio travel over the
-encrypted Iroh connection between the two peers. This mode uses the relay
-for the entire session. n0's [public relays](https://docs.iroh.computer/add-a-relay)
+encrypted Iroh connection between the two peers. The default Internet
+mode uses the relay for the entire session. n0's [public relays](https://docs.iroh.computer/add-a-relay)
 are for development and testing. Use a private network for the local demo.
 
 1. On **both** devices select **Internet relay** and read the notice.
@@ -61,10 +61,18 @@ are for development and testing. Use a private network for the local demo.
    cannot open a microphone. Use **End call** to release audio while
    keeping chat, or stop sharing to also clear the relay call choice.
 
+To try a direct path, follow [Internet peer mode](PEER.md) on both
+devices. Select **Try a direct connection** first, then enable test
+calls. Exchange a new `mmp1.` invite. Only enable this with someone
+you trust with your public and local IP addresses. The route can
+change during a call. The Internet audio format stays the same.
+
 ## Client contract
 
 1. Add `"voice":true` only to local `start`. For a relay test with consent
    use `{"type":"start","profile":"relay","dir":"/private/app/mm-chat-relay","relay_voice":true}`.
+   Use `"profile":"peer"` with the same Internet voice flag only after
+   [additional direct connection consent](API.md#internet-peer-mode).
    Omit both flags for text. Reject unknown options and do not retry a
    rejected start automatically. Use the ordinary invitation and peer confirmation.
    The voice core exports `int32_t mm_voice_version(void)` returning 1.
@@ -141,7 +149,7 @@ session handles to the other peer.
 After chat acceptance the initiator opens a second bidirectional QUIC stream
 on the same `manjaro-mobile/chat/1` connection. Both ends require datagram
 support. The initiator writes the seven bytes `MMVOICE` and one version
-byte. Both sides pin `0x01` for local voice or `0x02` for relay voice
+byte. Both sides pin `0x01` for local voice or `0x02` for Internet voice
 from their own start options. The receiver echoes those eight bytes only
 after checking an exact match. A mismatch or five-second negotiation
 timeout leaves text available. A call needs a separate request and answer.
@@ -163,6 +171,12 @@ Active peers send a pulse every two seconds and stop after seven seconds
 without a matching pulse. This works while muted. Mute is local and has
 no wire command. The receiving app cannot infer the reason for silence.
 
+With [Internet peer mode](PEER.md), Iroh may change the selected path
+during an active call. The [route-change test](tests/peer_lab/HANDOVER.md)
+checks two-way audio and message receipts after a direct path fails.
+Expect a gap while Iroh moves to a relay. The seven-second deadline
+still applies and a call that times out requires a new offer and answer.
+
 Every 20 ms, one unreliable datagram carries a four-byte ASCII tag, the
 call number and a sequence number starting at zero, both big-endian
 32-bit integers, followed by the audio block. Rates below are per direction
@@ -171,7 +185,7 @@ before QUIC, IP and any relay overhead.
 | Session | Tag | Audio | Total bytes | Rate |
 | --- | --- | --- | --- | --- |
 | Local | `MMV1` | 640 bytes PCM | 652 | 260.8 kbit/s |
-| Relay test | `MMV2` | 164 bytes IMA ADPCM | 176 | 70.4 kbit/s |
+| Internet test, both routes | `MMV2` | 164 bytes IMA ADPCM | 176 | 70.4 kbit/s |
 
 Each [ADPCM block](core/src/voice/adpcm.rs) stands alone. The first four
 bytes give the first signed sample in little-endian order, a step index

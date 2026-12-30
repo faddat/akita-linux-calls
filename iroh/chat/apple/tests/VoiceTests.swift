@@ -50,8 +50,10 @@ import os
     static func main() async throws {
         try profiles()
         relayConsent()
-        relayEvents(optIn: false)
-        relayEvents(optIn: true)
+        for peerMode in [false, true] {
+            internetEvents(peerMode: peerMode, optIn: false)
+            internetEvents(peerMode: peerMode, optIn: true)
+        }
         staleControls()
         unclaimedDialing()
         permission()
@@ -81,16 +83,20 @@ import os
         precondition(object["voice"] as? Bool == true && direct.bind == "127.0.0.1" && direct.port == 0)
         precondition(direct.dir?.hasSuffix("/ManjaroMobileChatVoice") == true)
         precondition((try? Command.start(.direct, in: base, host: "127.0.0.1", relayVoice: true)) == nil)
-        precondition((try? Command.start(.relay, in: base, host: "127.0.0.1", relayVoice: true)) == nil)
-        precondition(relay.profile == "relay" && relay.voice == nil)
         precondition(relay.dir?.hasSuffix("/ManjaroMobileChatVoiceRelay") == true)
-        precondition(tryKeys(relay) == ["type", "profile", "dir"])
-        let off = try Command.start(.relay, in: base, relayVoice: false)
-        precondition(tryKeys(off) == tryKeys(relay) && off.dir == relay.dir)
-        let on = try Command.start(.relay, in: base, relayVoice: true)
-        precondition(tryKeys(on) == ["type", "profile", "dir", "relay_voice"])
-        precondition(on.type == "start" && on.profile == "relay" && on.dir == relay.dir)
-        precondition(on.relay_voice == true && on.voice == nil)
+        for (profile, name) in [(Profile.relay, "relay"), (Profile.peer, "peer")] {
+            precondition((try? Command.start(profile, in: base, host: "127.0.0.1", relayVoice: true)) == nil)
+            let standard = try Command.start(profile, in: base)
+            let off = try Command.start(profile, in: base, relayVoice: false)
+            for text in [standard, off] {
+                precondition(tryKeys(text) == ["type", "profile", "dir"])
+                precondition(text.type == "start" && text.profile == name && text.dir == relay.dir)
+            }
+            let on = try Command.start(profile, in: base, relayVoice: true)
+            precondition(tryKeys(on) == ["type", "profile", "dir", "relay_voice"])
+            precondition(on.type == "start" && on.profile == name && on.dir == relay.dir)
+            precondition(on.relay_voice == true && on.voice == nil)
+        }
         let audio = FakeVoiceDevice()
         let model = Controller(audio: audio)
         model.voice.connected(to: "offline")
@@ -110,22 +116,30 @@ import os
         precondition(model.state.voiceEnabled && !model.state.relayVoice)
         model.select(.relay)
         precondition(!model.state.voiceEnabled && !model.state.relayVoice)
+        model.state.setTryDirect(true)
+        precondition(model.state.profile == .peer && !model.state.voiceEnabled)
         model.state.setRelayVoice(true)
         precondition(model.state.voiceEnabled && model.state.relayVoice)
+        model.state.setTryDirect(false)
+        precondition(model.state.profile == .relay && model.state.relayVoice)
         model.state.setRelayVoice(false)
         precondition(!model.state.voiceEnabled && !model.state.relayVoice)
         model.state.setRelayVoice(true)
+        model.state.setTryDirect(true)
+        precondition(model.state.profile == .peer && model.state.relayVoice)
         // Switch the session directly so this test never enumerates host interfaces.
         model.state.profile = .direct
         precondition(model.state.voiceEnabled && !model.state.relayVoice)
         model.select(.relay)
-        precondition(!model.state.voiceEnabled)
+        precondition(model.state.profile == .relay && !model.state.voiceEnabled)
+        model.state.setTryDirect(true)
         model.state.setRelayVoice(true)
         model.stop()
+        precondition(model.state.profile == .relay && !model.state.voiceEnabled)
         precondition(!model.state.relayVoice && audio.requests == 0 && audio.opens == 0)
     }
 
-    private static func relayEvents(optIn: Bool) {
+    private static func internetEvents(peerMode: Bool, optIn: Bool) {
         let f = Fixture()
         let model = Controller(audio: f.audio)
         // Route events through the controller with an in-memory command sink.
@@ -133,12 +147,15 @@ import os
         model.voice = f.voice
         f.voice.reset()
         model.select(.relay)
+        model.state.setTryDirect(peerMode)
         if optIn { model.state.setRelayVoice(true) }
         model.state.phase = .starting
+        model.state.setTryDirect(!peerMode)
         model.state.setRelayVoice(!optIn)
         precondition(model.state.voiceEnabled == optIn)
-        let ready = Event(type: "ready", id: String(repeating: "b", count: 64), profile: "relay",
-                          relay: "node.example.invalid", invite: "mmr1.fixture")
+        let ready = Event(type: "ready", id: String(repeating: "b", count: 64),
+                          profile: peerMode ? "peer" : "relay", relay: "node.example.invalid",
+                          invite: peerMode ? "mmp1.fixture" : "mmr1.fixture")
         precondition(model.consume(ready) == nil && model.state.phase == .listening)
         precondition(model.consume(f.event("ready")) == nil && f.voice.phase == .unavailable)
 
@@ -148,6 +165,9 @@ import os
             precondition(model.consume(Event(type: "connected", peer: f.peer)) == nil)
             precondition(model.state.phase == .connected)
             precondition(f.voice.phase == (optIn ? .waiting : .unavailable))
+            precondition(model.state.route == (peerMode ? .checking : nil))
+            precondition(model.consume(Event(type: "path", peer: f.peer, route: "direct")) == nil)
+            precondition(model.state.route == (peerMode ? .direct : nil))
             model.state.setRelayVoice(!optIn)
             precondition(model.state.relayVoice == optIn && f.audio.requests == 0)
         }
@@ -171,6 +191,7 @@ import os
         exchangeText()
         let ended = Event(type: "disconnected", reason: "ended")
         precondition(model.consume(ended) == nil && model.state.phase == .listening)
+        precondition(model.state.route == nil && (model.state.profile == .peer) == peerMode)
         precondition(model.state.relayVoice == optIn && model.state.messages.isEmpty)
         acceptPeer()
         precondition(model.consume(f.event("ready")) == nil)
@@ -197,9 +218,13 @@ import os
             f.expect("voice_call")
             precondition(model.consume(f.event("dialing", 3)) == nil && f.audio.opens == 0)
             precondition(model.consume(f.event("active", 3)) == nil && f.audio.active)
+            let stream = f.audio.stream
+            precondition(model.consume(Event(type: "path", peer: f.peer, route: "relay")) == nil)
+            precondition(model.state.route == (peerMode ? .relay : nil))
+            precondition(f.voice.phase == .active && f.audio.stream === stream && f.commands.isEmpty)
         }
         precondition(model.consume(ended) == nil && f.voice.phase == .unavailable)
-        precondition(!f.audio.active && f.audio.opens == f.audio.closes)
+        precondition(model.state.route == nil && !f.audio.active && f.audio.opens == f.audio.closes)
     }
 
     private static func staleControls() {

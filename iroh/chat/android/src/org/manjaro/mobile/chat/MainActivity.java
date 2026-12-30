@@ -49,6 +49,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     private boolean foreground;
     private AlertDialog dialog;
     private TextView notice;
+    private TextView route;
     private EditText editor;
     private LinearLayout bubbles;
     private ScrollView scroll;
@@ -96,7 +97,8 @@ public final class MainActivity extends Activity implements Session.Listener {
             // Keep the chosen IP through selection or cancellation. Require a fresh scan
             // on return, so a missing address cannot silently switch to another network.
             ++scan;
-            if (model.profile == RELAY) model.allowRelayVoice(false);
+            // The picker retains its expected invite format, never consent.
+            if (model.profile.internet()) model.select(RELAY);
             resetViews();
             links = Collections.emptyMap();
         } else stop("");
@@ -118,7 +120,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     @Override protected void onActivityResult(int request, int status, Intent data) {
         super.onActivityResult(request, status, data);
         if (foreground && model.phase == OFF && qr.waiting())
-            qr.result(this, request, status, data, model.profile, this::redrawSetup);
+            qr.result(this, request, status, data, qr.profile(), this::redrawSetup);
     }
 
     private void refresh() {
@@ -172,6 +174,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         if (dialog != null) dialog.dismiss();
         dialog = null;
         notice = null;
+        route = null;
         editor = null;
         bubbles = null;
         scroll = null;
@@ -190,9 +193,14 @@ public final class MainActivity extends Activity implements Session.Listener {
         show("");
     }
 
+    private boolean canStart() {
+        return foreground && !hotspot.engaged() && !qr.busy()
+                && (qr.profile() == null || qr.profile() == model.profile)
+                && model.canStart(selected, links.keySet());
+    }
+
     private void start() {
-        if (!foreground || qr.busy() || hotspot.engaged()
-                || !model.canStart(selected, links.keySet())) return;
+        if (!canStart()) return;
         openSession(model.profile == LAN ? selected : null);
     }
 
@@ -270,8 +278,8 @@ public final class MainActivity extends Activity implements Session.Listener {
                 Model.Phase before = model.phase;
                 switch (required(event, "type")) {
                     case "ready":
-                        if (model.profile == RELAY) {
-                            if (event.has("addr") || !"relay".equals(required(event, "profile")))
+                        if (model.profile.internet()) {
+                            if (event.has("addr") || !model.profile.wire.equals(required(event, "profile")))
                                 throw new JSONException("profile");
                             model.readyRelay(required(event, "id"), required(event, "relay"),
                                     required(event, "invite"));
@@ -290,6 +298,12 @@ public final class MainActivity extends Activity implements Session.Listener {
                     case "connected":
                         model.connected(required(event, "peer"));
                         if (model.phase != ENDING) voice.link(this, model, session);
+                        break;
+                    case "path":
+                        Object remote = event.opt("peer"), value = event.opt("route");
+                        if (remote instanceof String
+                                && model.path((String)remote, value instanceof String ? (String)value : null))
+                            renderRoute();
                         break;
                     case "voice": voice.control(event); break;
                     case "message":
@@ -333,6 +347,9 @@ public final class MainActivity extends Activity implements Session.Listener {
             case "relay_unavailable": return "The relay is unavailable. Check your Internet connection and start again.";
             case "relay_lost": return "Relay connection lost. Sharing stopped and messages cleared.";
             case "invalid_start":
+                if (model.profile == PEER)
+                    return "Peer mode couldn’t start. Use a matching app and core on both devices. "
+                            + "For relay only, leave “Try a direct connection” off.";
                 if (VoiceFeature.ENABLED && model.relayVoice())
                     return "Relay calls couldn’t start. Check your connection or rebuild the app with "
                             + "a matching relay voice core. Leave test calls off for text chat.";
@@ -371,7 +388,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             case OFF: home(); break;
             case STARTING:
                 header("Starting…", "Cancel", v -> stop(""));
-                ui.note(ui.body(), model.profile == RELAY ? "Connecting to n0’s public relay…"
+                ui.note(ui.body(), model.profile.internet() ? "Connecting to n0’s public relay…"
                         : "Opening a private endpoint on " + model.address + "…", 24);
                 break;
             case READY: lobby(); break;
@@ -381,15 +398,96 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void mode(LinearLayout row, String label, Model.Profile choice, int gap) {
-        boolean selectedMode = model.profile == choice;
+        boolean selectedMode = choice == RELAY ? model.profile.internet() : model.profile == choice;
         Button toggle = ui.button(label, selectedMode, v -> {
-            if (model.phase != OFF || model.profile == choice || hotspot.engaged()) return;
+            if (model.phase != OFF || selectedMode || hotspot.engaged()) return;
             qr.reset();
             model.select(choice);
             draw();
         });
         toggle.setSelected(selectedMode);
         ui.add(row, toggle, 0, WRAP_CONTENT, 1, 0, gap);
+    }
+
+    private CheckBox option(LinearLayout panel, String label, boolean checked) {
+        CheckBox box = ui.add(panel, new CheckBox(this), 12);
+        box.setText(label);
+        box.setTextColor(WHITE);
+        box.setTextSize(15);
+        box.setMinHeight(ui.dp(48));
+        box.setButtonTintList(ColorStateList.valueOf(JADE));
+        box.setSaveEnabled(false);
+        box.setChecked(checked);
+        box.setEnabled(!qr.busy());
+        return box;
+    }
+
+    private boolean choosing(View v) {
+        return v.isAttachedToWindow() && foreground && model.phase == OFF
+                && model.profile.internet() && !hotspot.engaged() && !qr.busy();
+    }
+
+    private String startLabel() {
+        if (model.profile == PEER) return "Start Internet peer mode";
+        return model.profile == RELAY ? "Start Internet relay" : "Start sharing";
+    }
+
+    private void startButton(LinearLayout slot) {
+        // A queued tap may only start the exact sharing choices shown with it.
+        Model sharing = model;
+        Model.Profile mode = model.profile;
+        boolean calls = model.relayVoice();
+        slot.removeAllViews();
+        Button button = ui.add(slot, ui.button(startLabel(), true, v -> {
+            if (v.getParent() == slot && model == sharing && model.profile == mode
+                    && model.relayVoice() == calls) start();
+        }), 0);
+        button.setEnabled(canStart());
+        button.setAlpha(button.isEnabled() ? 1f : 0.5f);
+    }
+
+    private void setupInvite(LinearLayout slot, LinearLayout box) {
+        startButton(slot);
+        box.removeAllViews();
+        qr.setup(this, ui, box, model.profile, this::redrawSetup);
+    }
+
+    private void internetOptions(LinearLayout page, LinearLayout slot, LinearLayout invites) {
+        LinearLayout consent = ui.card(page);
+        ui.add(consent, ui.label("Internet required", 18, WHITE, true), 0);
+        ui.note(consent, "Both Internet modes share one ID, separate from your local ID.", 10);
+        ui.note(consent, "n0’s public relay can see your IP address, relay ID, and the timing and volume of traffic. Message content is end-to-end encrypted.", 12);
+        TextView contact = ui.note(consent, "", 12);
+        CheckBox direct = option(consent, "Try a direct connection", model.profile == PEER);
+        TextView warning = ui.note(consent, "Both devices must enable this. Iroh uses a public relay "
+                + "for setup and may keep using it. After the inviter accepts, each person can see the "
+                + "other’s public and local IP addresses. Share only with someone you trust.", 4);
+        CheckBox calls = VoiceFeature.ENABLED ? option(consent, "", model.relayVoice()) : null;
+        if (VoiceFeature.ENABLED) {
+            calls.setOnClickListener(v -> {
+                if (!choosing(v) || v.getParent() != consent) return;
+                model.allowRelayVoice(calls.isChecked());
+                startButton(slot);
+            });
+            ui.note(consent, "Beta · Both people must opt in. Calls may use mobile data. "
+                    + "Only Call or Answer asks for microphone access. If used, n0’s public development "
+                    + "relay sees IP addresses, IDs, timing and traffic sizes. Call audio is end-to-end encrypted.", 4);
+        }
+        Runnable explain = () -> {
+            boolean peer = model.profile == PEER;
+            contact.setText("This device contacts n0 only when you tap " + startLabel() + ".");
+            warning.setTextColor(peer ? WHITE : MUTED);
+            if (VoiceFeature.ENABLED) calls.setText(peer ? "Allow test calls" : "Allow test calls over relay");
+        };
+        explain.run();
+        direct.setOnClickListener(v -> {
+            if (!choosing(v) || v.getParent() != consent) return;
+            model.tryDirect(direct.isChecked());
+            if (qr.profile() != model.profile) qr.reset();
+            // Keep the current scroll position and the independent call choice.
+            explain.run();
+            setupInvite(slot, invites);
+        });
     }
 
     private void home() {
@@ -408,31 +506,10 @@ public final class MainActivity extends Activity implements Session.Listener {
         LinearLayout choices = ui.add(page, ui.row(), 16);
         mode(choices, "Local network", LAN, 0);
         mode(choices, "Internet relay", RELAY, 8);
-        boolean relay = model.profile == RELAY;
-        if (relay) {
-            LinearLayout consent = ui.card(page);
-            ui.add(consent, ui.label("Internet required", 18, WHITE, true), 0);
-            ui.note(consent, "Choose this mode on both devices to chat across networks. It uses a separate identity.", 10);
-            ui.note(consent, "n0’s public relay can see your IP address, relay ID, and the timing and volume of traffic. Message content is end-to-end encrypted.", 12);
-            ui.note(consent, "This device contacts n0 only when you tap Start Internet relay.", 12);
-            if (VoiceFeature.ENABLED) {
-                CheckBox calls = ui.add(consent, new CheckBox(this), 12);
-                calls.setText("Allow test calls over relay");
-                calls.setTextColor(WHITE);
-                calls.setTextSize(15);
-                calls.setMinHeight(ui.dp(48));
-                calls.setButtonTintList(ColorStateList.valueOf(JADE));
-                calls.setSaveEnabled(false);
-                calls.setChecked(model.relayVoice());
-                calls.setOnClickListener(v -> {
-                    if (v.isAttachedToWindow() && foreground && model.phase == OFF
-                            && model.profile == RELAY && !hotspot.engaged())
-                        model.allowRelayVoice(calls.isChecked());
-                });
-                ui.note(consent, "Beta · Text only unless both people opt in for this share. "
-                        + "Calls use data on n0’s public development service. The relay sees IP addresses, "
-                        + "IDs, timing and traffic sizes. Call audio is end-to-end encrypted.", 4);
-            }
+        LinearLayout slot = ui.column(), invites = ui.column();
+        boolean internet = model.profile.internet();
+        if (internet) {
+            internetOptions(page, slot, invites);
         } else {
             ui.note(page, "Use a local address to chat with a friend on the same network.", 14);
             if (HotspotFeature.ENABLED && !qr.busy()) {
@@ -441,14 +518,11 @@ public final class MainActivity extends Activity implements Session.Listener {
             }
             addresses(page);
         }
-        Button button = ui.add(page, ui.button(relay ? "Start Internet relay" : "Start sharing",
-                true, v -> start()), 20);
-        button.setEnabled(!qr.busy() && model.canStart(selected, links.keySet()));
-        button.setAlpha(button.isEnabled() ? 1f : 0.5f);
-        if (VoiceFeature.ENABLED && !relay) ui.note(page,
+        ui.add(page, slot, 20);
+        if (VoiceFeature.ENABLED && !internet) ui.note(page,
                 "Voice calls are optional. Use a headset and keep this app open. "
                 + "Calls can’t reach phone numbers or emergency services.", 12);
-        qr.setup(this, ui, page, model.profile, this::redrawSetup);
+        setupInvite(slot, ui.add(page, invites, 0));
         ui.note(page, "You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);
     }
 
@@ -490,7 +564,9 @@ public final class MainActivity extends Activity implements Session.Listener {
         hotspot.details(ui, page);
         LinearLayout mine = ui.card(page);
         ui.add(mine, ui.label("Invite a friend", 21, WHITE, true), 0);
-        ui.note(mine, model.profile == RELAY ? "n0 relay · " + model.relayHost : model.address, 6);
+        ui.note(mine, model.profile.internet() ? "n0 relay · " + model.relayHost : model.address, 6);
+        if (model.profile == PEER)
+            ui.note(mine, "Share only with a trusted friend who also selected “Try a direct connection”.", 8);
         if (QrFeature.ENABLED) {
             LinearLayout actions = ui.add(mine, ui.row(), 16);
             ui.add(actions, ui.button("Copy invite", true, v -> copyInvite()), 0, WRAP_CONTENT, 1, 0, 0);
@@ -502,7 +578,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         } else ui.add(mine, ui.button("Copy invite", true, v -> copyInvite()), 16);
         ui.note(mine, "Keep this app visible. Switching to another full-screen app ends sharing "
                 + "and expires this invite.", 12);
-        identity(mine, model.profile == RELAY ? "Your full relay ID" : "Your full ID", model.local);
+        identity(mine, model.profile.internet() ? "Your full relay ID" : "Your full ID", model.local);
         LinearLayout theirs = ui.card(page);
         ui.add(theirs, ui.label("Have an invite?", 19, WHITE, true), 0);
         editor = ui.add(theirs, ui.field("Paste your friend’s invite", false), 14);
@@ -548,6 +624,9 @@ public final class MainActivity extends Activity implements Session.Listener {
         LinearLayout page = ui.body();
         notice(page);
         ui.add(page, ui.label(label, 26, WHITE, true), 20);
+        if (verify && model.profile == PEER) routeLabel(page);
+        if (incoming && model.profile == PEER)
+            ui.note(page, "Accept only if you trust this person with your public and local IP addresses.", 10);
         if (!model.peer.isEmpty() && model.phase != ENDING) {
             ui.note(page, "Compare every character of these IDs with your friend over a separate trusted channel.", 10);
             LinearLayout panel = ui.card(page);
@@ -570,12 +649,28 @@ public final class MainActivity extends Activity implements Session.Listener {
         }
     }
 
+    private void routeLabel(LinearLayout parent) {
+        route = ui.add(parent, ui.label("", 13, JADE, true), 3);
+        route.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        renderRoute();
+    }
+
+    private void renderRoute() {
+        if (route == null) return;
+        switch (model.route) {
+            case "direct": route.setText("Route · Direct"); break;
+            case "relay": route.setText("Route · Relay"); break;
+            default: route.setText("Route · Checking…");
+        }
+    }
+
     private void chat() {
         header("Connected", "End chat", v -> disconnect());
         LinearLayout row = ui.add(ui.page, ui.row(), 8);
         String peer = model.peer.substring(0, 8) + "…" + model.peer.substring(56);
-        ui.add(row, ui.label(peer, 14, MUTED, false), 0, WRAP_CONTENT, 1, 0, 0)
-                .setTypeface(Typeface.MONOSPACE);
+        LinearLayout details = ui.add(row, ui.column(), 0, WRAP_CONTENT, 1, 0, 0);
+        ui.add(details, ui.label(peer, 14, MUTED, false), 0).setTypeface(Typeface.MONOSPACE);
+        if (model.profile == PEER) routeLabel(details);
         ui.add(row, ui.button("View IDs", false, v -> {
             LinearLayout ids = ui.column();
             ids.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(18));

@@ -11,6 +11,13 @@ import Foundation
         precondition(controller.state.phase == .offline && controller.state.profile == .direct)
         controller.select(.relay)
         precondition(controller.state.phase == .offline && controller.state.profile == .relay)
+        controller.state.setTryDirect(true)
+        precondition(controller.state.profile == .peer)
+        controller.select(.relay)
+        precondition(controller.state.profile == .relay)
+        controller.state.setTryDirect(true)
+        controller.stop()
+        precondition(controller.state.profile == .relay && controller.state.phase == .offline)
         precondition(controller.state.invite.isEmpty && controller.state.myID.isEmpty)
         precondition(!Bridge.submit(Command(type: "disconnect")) && Bridge.poll() == nil)
         controller.state.phase = .starting

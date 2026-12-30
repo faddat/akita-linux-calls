@@ -95,6 +95,9 @@ mod output {
             assert!(enabled(
                 br#"{"type":"start","profile":"relay","relay_voice":true}"#
             ));
+            assert!(enabled(
+                br#"{"type":"start","profile":"peer","relay_voice":true}"#
+            ));
             assert!(!enabled(
                 br#"{"type":"start","profile":"relay","relay_voice":false}"#
             ));

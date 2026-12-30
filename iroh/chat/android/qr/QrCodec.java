@@ -57,9 +57,10 @@ final class QrCodec {
     static boolean valid(String text, Model.Profile mode) {
         if (text == null || text.length() > 256 || mode == null) return false;
         boolean lan = mode == Model.Profile.LAN;
-        if (!text.matches(lan ? "mm1[.][A-Za-z0-9_-]{72}" : "mmr1[.][A-Za-z0-9_-]{66,251}"))
+        if (!text.startsWith(mode.prefix)) return false;
+        String encoded = text.substring(mode.prefix.length());
+        if (!encoded.matches(lan ? "[A-Za-z0-9_-]{72}" : "[A-Za-z0-9_-]{66,251}"))
             return false;
-        String encoded = text.substring(lan ? 4 : 5);
         byte[] bytes;
         try {
             bytes = Base64.getUrlDecoder().decode(encoded);

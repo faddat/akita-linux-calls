@@ -88,6 +88,38 @@ public final class VoiceChecks {
         next.start(null);
         reject(() -> next.allowRelayVoice(true));
         check(!VoiceState.enabled(next.profile, next.relayVoice()));
+
+        // The Internet path and voice permissions are independent choices.
+        Model internet = new Model();
+        internet.select(Model.Profile.RELAY);
+        internet.tryDirect(true);
+        check(internet.profile == Model.Profile.PEER && !internet.relayVoice());
+        check(!VoiceState.enabled(internet.profile, internet.relayVoice()));
+        check(Arrays.equals(VoiceState.startFields(internet.profile, "/test", null, false),
+                new Object[]{"dir", "/test", "profile", "peer"}));
+        internet.allowRelayVoice(true);
+        internet.tryDirect(false);
+        check(internet.profile == Model.Profile.RELAY && internet.relayVoice());
+        internet.tryDirect(true);
+        check(internet.profile == Model.Profile.PEER && internet.relayVoice());
+        internet.select(Model.Profile.LAN);
+        internet.select(Model.Profile.PEER);
+        check(!internet.relayVoice());
+        internet.allowRelayVoice(true);
+        internet.start(null);
+        reject(() -> internet.allowRelayVoice(false));
+        check(VoiceState.enabled(internet.profile, internet.relayVoice()));
+        check(Arrays.equals(VoiceState.startFields(internet.profile, "/test", null, internet.relayVoice()),
+                new Object[]{"dir", "/test", "profile", "peer", "relay_voice", true}));
+        reject(() -> VoiceState.startFields(internet.profile, "/test", "127.0.0.1", true));
+        internet.readyRelay(local, "relay.invalid", "mmp1.test");
+        internet.pin(peer, true);
+        internet.accept();
+        internet.connected(peer);
+        check(internet.path(peer, "relay") && internet.relayVoice());
+        check(internet.path(peer, "direct") && internet.relayVoice());
+        internet.disconnected();
+        check(internet.route.isEmpty() && internet.relayVoice());
     }
 
     private static void consent() {

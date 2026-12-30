@@ -11,14 +11,23 @@ delivery or phone services.
   appears, join a private network and tap **Refresh addresses**. This
   mode needs no Internet access and never switches to a relay.
 - **Internet relay** requires Internet access. Select this mode, review
-  the privacy notice, then tap **Start via relay**. Only this action
-  starts a connection to n0’s public relay service. No local IP selection
+  the privacy notice, leave **Try a direct connection** off and tap
+  **Start via relay** to keep traffic on n0’s public relay service. No local IP selection
   is needed. The relay can see your IP address, endpoint ID, traffic timing
   and volume. Messages are encrypted end to end. The header shows the
   active mode and the sharing screen identifies the relay.
+- **[Internet peer mode](../PEER.md)** is an additional choice under
+  **Internet relay**. Both people turn on **Try a direct connection**,
+  then choose **Start with direct option**. Only do this with someone you
+  trust with your public and local IP addresses. Exchange a fresh `mmp1.`
+  invite. The conversation shows the current route. For a supported
+  headset build, enable **Allow Internet test calls** after selecting
+  the direct option and before starting. Changing the option clears
+  call consent. The silent preview is local only.
 
-The modes have different IDs and invites. If the relay is unavailable or
-disconnects, the app ends sharing and returns to **Local network**. To retry,
+All three modes have different invites. The two Internet modes share
+one ID, separate from the local ID. Losing the relay ends a relay-only
+share. An independent chat can continue until disconnect. To retry,
 select **Internet relay** again, start sharing and exchange the new invite.
 
 ## Use

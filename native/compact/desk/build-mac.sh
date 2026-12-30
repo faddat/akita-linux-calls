@@ -13,12 +13,14 @@ lib=$1
 out=$2
 cd "$(dirname "$0")/../../.."
 mkdir -m 700 "$out"
+cache=$(mktemp -d "$out/.modules.XXXXXXXX")
+trap 'rm -rf -- "$cache"' EXIT
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 build() {
     local name=$1
     shift
     xcrun --sdk macosx swiftc -swift-version 6 -warnings-as-errors -O \
-        -target arm64-apple-macosx14.0 -sdk "$sdk" -parse-as-library \
+        -target arm64-apple-macosx14.0 -sdk "$sdk" -parse-as-library -module-cache-path "$cache" \
         -import-objc-header iroh/chat/mm_chat.h \
         iroh/chat/apple/State.swift iroh/chat/apple/Bridge.swift "$@" \
         "$lib" -framework CoreFoundation -framework Security -framework SystemConfiguration \

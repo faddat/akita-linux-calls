@@ -3,6 +3,7 @@
 mod config;
 mod engine;
 mod link;
+mod peer;
 #[cfg(target_vendor = "apple")]
 mod qr;
 mod relay;
@@ -76,6 +77,7 @@ impl Controller {
         let calls = voice::Router::default();
         let commands = engine::Commands {
             chat,
+            transient: peer::Transient::default(),
             #[cfg(feature = "voice")]
             calls: calls.clone(),
         };

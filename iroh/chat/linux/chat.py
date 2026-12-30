@@ -99,16 +99,31 @@ def identity_dir(*, relay=False):
     return str(path)
 
 
-def invite_text(value, *, relay=None):
+def _profile(relay, peer, address=None):
+    if type(relay) is not bool or type(peer) is not bool or (relay and peer):
+        raise ValueError("Choose one sharing mode")
+    if (relay or peer) and address is not None:
+        raise ValueError("Internet sharing cannot use a local address")
+    return "peer" if peer else "relay" if relay else "lan"
+
+
+def invite_text(value, *, relay=None, peer=None):
     if not isinstance(value, str):
         raise ValueError(ERRORS["invalid_invite"])
     value = value.strip()
     if not re.fullmatch(r"[!-~]{1,256}", value):
         raise ValueError(ERRORS["invalid_invite"])
-    if relay is True and not re.fullmatch(r"mmr1\.[A-Za-z0-9_-]+={0,2}", value):
-        raise ValueError(ERRORS["invalid_invite"])
-    if relay is False and value.startswith("mmr1."):
-        raise ValueError(ERRORS["invalid_invite"])
+    # QR rendering also accepts an already-validated invite without a mode.
+    if relay is None and peer is None:
+        return value
+    profile = _profile(False if relay is None else relay, False if peer is None else peer)
+    if profile == "lan":
+        if value.startswith(("mmr1.", "mmp1.")):
+            raise ValueError(ERRORS["invalid_invite"])
+    else:
+        prefix = "mmp1" if peer else "mmr1"
+        if not re.fullmatch(prefix + r"\.[A-Za-z0-9_-]+={0,2}", value):
+            raise ValueError(ERRORS["invalid_invite"])
     return value
 
 
@@ -153,16 +168,19 @@ def grouped_id(value):
 class Endpoint:
     """Two bounded queues keep pipe I/O and child shutdown off the GTK loop."""
 
-    def __init__(self, helper, address=None, *, relay=False, voice=False, relay_voice=False):
-        if type(relay_voice) is not bool or (relay_voice and relay is not True):
-            raise ValueError("Relay calls require explicit relay mode")
-        if relay:
-            if address is not None or voice:
-                raise ValueError("Relay mode cannot use local options")
-            start = {"type": "start", "dir": identity_dir(relay=True), "profile": "relay"}
+    def __init__(self, helper, address=None, *, relay=False, peer=False, voice=False, relay_voice=False):
+        profile = _profile(relay, peer, address)
+        if type(voice) is not bool or type(relay_voice) is not bool:
+            raise ValueError("Expected explicit call settings")
+        if profile != "lan":
+            if voice:
+                raise ValueError("Internet sharing cannot use local call settings")
+            start = {"type": "start", "dir": identity_dir(relay=True), "profile": profile}
             if relay_voice:
                 start["relay_voice"] = True
         else:
+            if relay_voice:
+                raise ValueError("Internet calls require Internet sharing")
             if not address:
                 raise ValueError("Choose a local address")
             start = {"type": "start", "dir": identity_dir(), "bind": address, "port": 0}
@@ -274,11 +292,14 @@ class Message:
 class Chat:
     """A foreground listener owns one identity and at most one conversation."""
 
-    def __init__(self, emit, address=None, *, relay=False):
+    def __init__(self, emit, address=None, *, relay=False, peer=False):
         self.emit = emit
         self.address = address
+        self.profile = _profile(relay, peer, address)
+        self.internet = self.profile != "lan"
+        self.peer_mode = peer
         self.relay_mode = relay
-        self.relay = ""
+        self.relay = self.route = ""
         self.state = "starting"
         self.notice = self.peer = self.own_id = self.invite = self.addr = ""
         self.next_tag = 1
@@ -286,10 +307,13 @@ class Chat:
         self.pending = set()
         self.started = time.monotonic()
 
+    def parse_invite(self, value):
+        return invite_text(value, relay=self.relay_mode, peer=self.peer_mode)
+
     def connect(self, value):
         if self.state != "ready":
             return
-        self.emit({"type": "connect", "invite": invite_text(value, relay=self.relay_mode)})
+        self.emit({"type": "connect", "invite": self.parse_invite(value)})
         self.notice = ""
         self.state = "dialing"
 
@@ -306,7 +330,7 @@ class Chat:
             self.emit({"type": "disconnect"})
             self.messages.clear()
             self.pending.clear()
-            self.notice = ""
+            self.notice = self.route = ""
             self.state = "closing"
 
     def send(self, text):
@@ -329,7 +353,7 @@ class Chat:
     def clear(self):
         self.messages.clear()
         self.pending.clear()
-        self.own_id = self.invite = self.peer = self.addr = self.relay = ""
+        self.own_id = self.invite = self.peer = self.addr = self.relay = self.route = ""
         self.state = "stopped"
 
     def event(self, event):
@@ -337,13 +361,16 @@ class Chat:
         if kind == "stopped":
             if self.state == "stopped":
                 return
+            self.notice = ("Sharing did not start. Check the helper version."
+                           if self.peer_mode and self.state == "starting" else "Sharing stopped. Try again.")
             self.clear()
-            self.notice = "Sharing stopped. Try again."
         elif kind == "error":
             code = event.get("code")
             self.notice = ERRORS.get(code, "Chat request failed.")
             if self.relay_mode and code == "invalid_start":
                 self.notice = "Could not start with these relay settings. Check the helper version and try again."
+            if self.peer_mode and self.state == "starting" and code in ("invalid_start", "invalid_command"):
+                self.notice = "Could not start with the direct option. Check the helper version and try again."
             if self.state in ("starting", "closing") or code in ("relay_unavailable", "relay_lost"):
                 self.clear()
             elif self.state == "dialing":
@@ -352,9 +379,9 @@ class Chat:
                 self.state = "incoming"
         elif kind == "ready" and self.state == "starting":
             own_id = identifier(event.get("id"))
-            invite = invite_text(event.get("invite"), relay=self.relay_mode)
-            if self.relay_mode:
-                if event.get("profile") != "relay" or "addr" in event:
+            invite = self.parse_invite(event.get("invite"))
+            if self.internet:
+                if event.get("profile") != self.profile or "addr" in event:
                     raise ValueError("Unexpected sharing mode")
                 self.relay = relay_name(event.get("relay"))
             else:
@@ -381,6 +408,11 @@ class Chat:
                 raise ValueError("Unexpected connection")
             self.notice = ""
             self.state = "connected"
+            self.route = "checking" if self.peer_mode else ""
+        elif kind == "path" and self.peer_mode and self.state == "connected":
+            route = event.get("route")
+            if event.get("peer") == self.peer and route in ("checking", "direct", "relay"):
+                self.route = route
         elif kind == "message" and self.state == "connected":
             tag, text = event.get("tag"), event.get("text")
             if (event.get("peer") == self.peer and type(tag) is int and 0 < tag <= 2147483647 and valid_text(text)):
@@ -398,6 +430,6 @@ class Chat:
         elif kind == "disconnected" and self.own_id:
             self.messages.clear()
             self.pending.clear()
-            self.peer = ""
+            self.peer = self.route = ""
             self.state = "ready"
             self.notice = REASONS.get(event.get("reason"), "Chat ended.")

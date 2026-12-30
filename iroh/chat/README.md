@@ -1,7 +1,8 @@
 # Manjaro Mobile Chat
 
 Chat directly between two devices on the same private network. When
-they're on different networks, both people can opt into an Internet relay.
+they're on different networks, both people can opt into an Internet relay
+or [let Iroh try a direct connection](PEER.md).
 Share an invite, check identities and accept the connection. Keep both
 apps open. No login or contact upload is required.
 
@@ -111,13 +112,22 @@ camera photo of a physical screen still needs testing.
 
 ## Across networks
 
-With Internet access on both devices, choose **Internet relay** on each,
+For [Internet peer mode](PEER.md), choose **Internet relay** and enable
+**Try a direct connection** on both devices before starting. Use a fresh
+`mmp1.` invite. Only do this with a trusted peer. After **Connect** and
+**Accept**, both peers may learn each other's public and local IP
+addresses, even if they end up using a relay. Check the current route in
+the chat. Both Internet choices use the same Internet ID. The direct
+option is off by default and clears when sharing stops.
+
+For relay-only chat, choose **Internet relay** on both devices,
+leave **Try a direct connection** off,
 review the notice and explicitly start the relay. No manual IP selection
 is needed. Share one fresh `mmr1.` invite and compare the new relay IDs.
 The request, conversation and delivery checks work as above.
 Local `mm1.` invites stay local. Failure never changes the mode for you.
 
-This option uses the [Iroh builder](https://docs.rs/iroh/1.7.0/iroh/endpoint/struct.Builder.html)
+The relay-only option uses the [Iroh builder](https://docs.rs/iroh/1.7.0/iroh/endpoint/struct.Builder.html)
 with n0's public relays for [development and testing](https://docs.iroh.computer/add-a-relay).
 There is no public peer lookup or
 direct IP dialing in this mode. The relay sees IP addresses, endpoint
@@ -137,9 +147,11 @@ can be used again while sharing. The receiver must approve each session.
 Keep invites off public channels and remember that other software can
 retain clipboard and keyboard contents.
 
-Iroh carries the `manjaro-mobile/chat/1` protocol over an authenticated
+For local and relay-only chat, Iroh carries `manjaro-mobile/chat/1` over an authenticated
 QUIC connection. A single bidirectional stream carries the invitation
 check, consent, length-delimited UTF-8 messages and ordered acknowledgments.
+[Internet peer mode](PEER.md#what-happens-on-the-wire) uses separate
+protocols for the invitation and the short-lived connection.
 The key stays in an app-private directory. No transcript is stored by
 the app. Rebooting a RAM-only phone also loses its local identity.
 There is no offline mailbox, group chat, cellular integration, multi-hop

@@ -149,6 +149,62 @@ struct Identity: View {
     }
 }
 
+private struct InternetSetup: View {
+    @ObservedObject var model: Controller
+
+    var body: some View {
+        let sharing = model.state.sharingID
+        let profile = model.state.profile
+        let peerMode = profile == .peer
+        #if MM_VOICE
+        let allowCalls = model.state.relayVoice
+        #endif
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Internet required", systemImage: "globe").font(.headline).foregroundStyle(Ink.jade)
+                #if MM_VOICE
+                Text("The n0 public relay is for development only. It can see your IP address, IDs, chat and call timing, and traffic sizes. Messages and audio are encrypted.")
+                #else
+                Text("The n0 public relay can see your IP address and chat ID, plus traffic timing and volume. Message content is encrypted.")
+                #endif
+                Text("Both Internet modes share one ID, separate from your local ID.")
+            }.font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Try a direct connection", isOn: Binding(
+                    get: { model.state.profile == .peer },
+                    set: { enabled in
+                        if model.state.sharingID == sharing { model.state.setTryDirect(enabled) }
+                    }
+                )).toggleStyle(.switch).font(.headline)
+                Text("Both devices must enable this. After the inviter accepts, each person can see the other’s public and local IP addresses. Iroh may still use public relays. Share only with someone you trust.")
+                    .font(.callout).foregroundStyle(peerMode ? .white : Ink.muted)
+            }.fixedSize(horizontal: false, vertical: true)
+            #if MM_VOICE
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(peerMode ? "Allow test calls" : "Allow test calls over relay", isOn: Binding(
+                    get: { model.state.relayVoice },
+                    set: { enabled in
+                        if model.state.sharingID == sharing { model.state.setRelayVoice(enabled) }
+                    }
+                )).toggleStyle(.switch).font(.headline)
+                Text("Both people must opt in. Calls may use mobile data. Only Call or Answer asks for microphone access.")
+                    .font(.callout).foregroundStyle(Ink.muted)
+            }.fixedSize(horizontal: false, vertical: true)
+            #endif
+            Button(peerMode ? "Start Internet peer mode" : "Start Internet relay") {
+                // Only start with the choices shown alongside this button.
+                guard model.state.sharingID == sharing, model.state.profile == profile else { return }
+                #if MM_VOICE
+                guard model.state.relayVoice == allowCalls else { return }
+                #endif
+                model.start()
+            }.buttonStyle(ActionStyle(primary: true))
+        }
+    }
+}
+
 struct LocalPanel: View {
     @ObservedObject var model: Controller
     var body: some View {
@@ -156,35 +212,14 @@ struct LocalPanel: View {
         case .offline:
             VStack(alignment: .leading, spacing: 15) {
                 Text("Connection").font(.headline)
-                Picker("Connection mode", selection: Binding(get: { model.state.profile }, set: model.select)) {
+                Picker("Connection mode", selection: Binding(
+                    get: { model.state.profile.isInternet ? Profile.relay : .direct }, set: model.select
+                )) {
                     Text("Local").tag(Profile.direct)
                     Text("Internet relay").tag(Profile.relay)
                 }.pickerStyle(.segmented).labelsHidden()
-                if model.state.profile == .relay {
-                    Label("Internet required", systemImage: "globe").font(.headline).foregroundStyle(Ink.jade)
-                    #if MM_VOICE
-                    Text("The n0 public relay is for development only. It can see your IP address, IDs, chat and call timing, and traffic sizes. Messages and audio are encrypted.")
-                        .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    #else
-                    Text("The n0 public relay can see your IP address and chat ID, plus traffic timing and volume. Message content is encrypted.")
-                        .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    #endif
-                    Text("Relay mode uses a separate identity on this device.")
-                        .font(.callout).foregroundStyle(Ink.muted)
-                    #if MM_VOICE
-                    let sharing = model.state.sharingID
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("Allow test calls over relay", isOn: Binding(
-                            get: { model.state.relayVoice },
-                            set: { enabled in
-                                if model.state.sharingID == sharing { model.state.setRelayVoice(enabled) }
-                            }
-                        )).toggleStyle(.switch).font(.headline).fixedSize(horizontal: false, vertical: true)
-                        Text("Both people must opt in. Calls may use mobile data. Only Call or Answer asks for microphone access.")
-                            .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    }
-                    #endif
-                    Button("Start Internet relay", action: model.start).buttonStyle(ActionStyle(primary: true))
+                if model.state.profile.isInternet {
+                    InternetSetup(model: model)
                 } else {
                     #if MM_VOICE
                     Text("Calls are optional. Only Call or Answer asks for microphone access.")
@@ -233,7 +268,8 @@ struct LocalPanel: View {
                     if model.state.phase == .listening {
                         #if MM_VOICE
                         if model.state.relayVoice {
-                            Label("Relay test calls enabled", systemImage: "phone")
+                            Label(model.state.profile == .peer ? "Test calls enabled" : "Relay test calls enabled",
+                                  systemImage: "phone")
                                 .font(.callout).foregroundStyle(Ink.jade)
                         }
                         #endif
@@ -268,9 +304,11 @@ struct RemotePanel: View {
             VStack(alignment: .leading, spacing: 16) {
                 Image(systemName: model.state.profile.icon)
                     .font(.system(size: 42)).foregroundStyle(Ink.jade)
-                if model.state.profile == .relay {
+                if model.state.profile.isInternet {
                     Text("Chat across networks").font(.largeTitle.bold())
-                    Text("Choose Internet relay on both devices and exchange a relay invite privately. Compare the relay IDs before chatting.")
+                    Text(model.state.profile == .peer
+                         ? "Turn on “Try a direct connection” on both devices. Exchange a peer invite privately and compare both Internet IDs before chatting."
+                         : "Choose Internet relay on both devices and exchange a relay invite privately. Compare the relay IDs before chatting.")
                         .foregroundStyle(Ink.muted)
                 } else {
                     Text("Chat on the same network").font(.largeTitle.bold())
@@ -283,6 +321,9 @@ struct RemotePanel: View {
         case .listening:
             VStack(alignment: .leading, spacing: 14) {
                 Text("Join a chat").font(.title2.bold())
+                if model.state.profile == .peer {
+                    Text("Use a peer invite (mmp1.) from someone you trust.").font(.callout).foregroundStyle(Ink.jade)
+                }
                 #if os(iOS) && !targetEnvironment(simulator)
                 Text("Scan a private QR code, import an image or paste an invite. Compare the full IDs before chatting.")
                     .foregroundStyle(Ink.muted)
@@ -315,6 +356,10 @@ struct RemotePanel: View {
                 Text("Compare every line with the other person's ID over a separate trusted channel. Decline if anything differs.")
                     .foregroundStyle(Ink.muted)
                 Identity(title: "Request from", value: expected)
+                if model.state.profile == .peer {
+                    Text("Accepting lets this person see your public and local IP addresses.")
+                        .font(.callout).foregroundStyle(Ink.warm).fixedSize(horizontal: false, vertical: true)
+                }
                 Text("Requests expire after 60 seconds.").font(.callout).foregroundStyle(Ink.muted)
                 HStack {
                     Button("Decline") { model.answer(false, expected: expected) }.buttonStyle(ActionStyle())

@@ -18,6 +18,7 @@ import android.system.OsConstants;
 import android.system.StructStat;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.RadioButton;
@@ -480,6 +481,31 @@ public class LocalActivityTest {
         assertTrue(find(name).performClick());
     }
 
+    void checkInternet(boolean peer, boolean canStart) {
+        String button = peer ? "Start Internet peer mode" : "Start Internet relay";
+        String voice = peer ? "Allow test calls" : "Allow test calls over relay";
+        assertNotNull(find("Internet required"));
+        assertNotNull(find("This device contacts n0 only when you tap " + button + "."));
+        assertNotNull(find("Both devices must enable this. Iroh uses a public relay for setup and may "
+                + "keep using it. After the inviter accepts, each person can see the other’s public "
+                + "and local IP addresses. Share only with someone you trust."));
+        assertNotNull(find(button));
+        assertEquals(canStart, find(button).isEnabled());
+        assertNull(find(peer ? "Start Internet relay" : "Start Internet peer mode"));
+        assertNull(find("Nearby hotspot"));
+        if (VoiceFeature.ENABLED) {
+            assertTrue(find(voice) instanceof CheckBox);
+            assertFalse(((CheckBox) find(voice)).isChecked());
+        } else {
+            assertNull(find(voice));
+        }
+        assertNull(find(peer ? "Allow test calls over relay" : "Allow test calls"));
+        CheckBox direct = (CheckBox) find("Try a direct connection");
+        assertNotNull(direct);
+        assertFalse(direct.isSaveEnabled());
+        assertEquals(peer, direct.isChecked());
+    }
+
     @Test
     public void chat() throws Exception {
         try (ActivityController<MainActivity> scene =
@@ -488,9 +514,18 @@ public class LocalActivityTest {
             final String local = LOOP;
             tickUntil("addresses", () -> find(local) != null);
             assertNotNull(find("Import QR image"));
+            final String direct = "Try a direct connection";
+            assertNull(find(direct));
             tap("Internet relay");
-            assertNotNull(find("Internet required"));
-            assertNotNull(find("Start Internet relay"));
+            checkInternet(false, true);
+            tap(direct);
+            checkInternet(true, true);
+            // Leave before Start. Only the separate, fully shadowed fixture
+            // exercises an Internet start in this suite.
+            tap("Local network");
+            assertNull(find(direct));
+            tap("Internet relay");
+            checkInternet(false, true);
             tap("Local network");
             tap(local);
             assertTrue(((RadioButton) find(local)).isChecked());

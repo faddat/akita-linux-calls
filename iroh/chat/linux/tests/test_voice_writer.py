@@ -58,23 +58,29 @@ class WriterTests(unittest.TestCase):
         value["expires_ns"] = self.clock.return_value + lifetime
         return value
 
-    def test_relay_voice_uses_mailboxes_and_serializes_one_explicit_start(self):
-        with patch.object(chat, "identity_dir", return_value="/test/relay") as directory, \
-                patch.object(chat.subprocess, "Popen"), patch.object(chat.threading, "Thread"):
-            endpoint = chat.Endpoint("/helper", relay=True, relay_voice=True)
-            directory.assert_called_once_with(relay=True)
-            self.assertIs(endpoint.voice_enabled, True)
-            self.assertIsInstance(endpoint.inbox, lab.Mailbox)
-            self.assertIsInstance(endpoint.outbox, lab.Mailbox)
-            endpoint.outbox.put(None)
-            endpoint._writer()
-            self.os.write.assert_called_once()
-            line = bytes(self.os.write.call_args.args[1])
-            self.assertTrue(line.endswith(b"\n"))
-            request = json.loads(line)
-            self.assertIs(request.pop("relay_voice"), True)
-            self.assertEqual(request, dict(type="start", dir="/test/relay", profile="relay"))
-            endpoint.stop()
+    def test_internet_voice_uses_mailboxes_and_serializes_one_explicit_start(self):
+        for profile in ("relay", "peer"):
+            with (
+                self.subTest(profile=profile),
+                patch.object(chat, "identity_dir", return_value="/test/relay") as directory,
+                patch.object(chat.subprocess, "Popen"),
+                patch.object(chat.threading, "Thread"),
+            ):
+                self.os.write.reset_mock()
+                endpoint = chat.Endpoint("/helper", relay_voice=True, **{profile: True})
+                directory.assert_called_once_with(relay=True)
+                self.assertIs(endpoint.voice_enabled, True)
+                self.assertIsInstance(endpoint.inbox, lab.Mailbox)
+                self.assertIsInstance(endpoint.outbox, lab.Mailbox)
+                endpoint.outbox.put(None)
+                endpoint._writer()
+                self.os.write.assert_called_once()
+                line = bytes(self.os.write.call_args.args[1])
+                self.assertTrue(line.endswith(b"\n"))
+                request = json.loads(line)
+                self.assertIs(request.pop("relay_voice"), True)
+                self.assertEqual(request, dict(type="start", dir="/test/relay", profile=profile))
+                endpoint.stop()
 
     def test_invalidation_after_pop_drops_old_generation_even_when_control_already_cleared(self):
         self.box.put(self.packet())

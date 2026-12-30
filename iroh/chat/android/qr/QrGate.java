@@ -13,6 +13,7 @@ final class QrGate {
     boolean busy() { return active != 0; }
     boolean waiting() { return busy() && !decoding; }
     boolean loaded() { return pending != null; }
+    Model.Profile profile() { return mode; }
     boolean matches(int request) { return busy() && active == request; }
 
     int launch(Model.Profile profile, long now) {

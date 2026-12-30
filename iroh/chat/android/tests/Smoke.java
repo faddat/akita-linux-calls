@@ -129,6 +129,12 @@ public final class Smoke extends Instrumentation {
         check(relay.length() == 3 && relay.getString("type").equals("start")
                 && relay.getString("dir").equals("/test/relay")
                 && relay.getString("profile").equals("relay"));
+        m.tryDirect(true);
+        JSONObject peer = Session.decode(Session.json("start",
+                m.profile.startFields("/test/relay", null)));
+        check(peer.length() == 3 && peer.getString("type").equals("start")
+                && peer.getString("dir").equals(relay.getString("dir"))
+                && peer.getString("profile").equals("peer"));
     }
 
     private void test() throws Exception {

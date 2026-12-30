@@ -54,7 +54,7 @@ pub enum Start {
     },
     Relay {
         dir: String,
-        profile: RelayOnly,
+        profile: Internet,
         #[cfg(feature = "voice")]
         #[serde(default)]
         relay_voice: bool,
@@ -76,9 +76,11 @@ impl Start {
 }
 
 #[derive(Deserialize)]
-pub enum RelayOnly {
+pub enum Internet {
     #[serde(rename = "relay")]
     Relay,
+    #[serde(rename = "peer")]
+    Peer,
 }
 
 impl Command {
@@ -137,6 +139,7 @@ pub struct Invite {
 pub enum Route {
     Direct(SocketAddrV4),
     Relay(RelayUrl),
+    Peer(RelayUrl),
 }
 
 impl Invite {
@@ -149,10 +152,14 @@ impl Invite {
                 bytes.extend_from_slice(&self.token);
                 "mm1."
             }
-            Route::Relay(url) => {
+            Route::Relay(url) | Route::Peer(url) => {
                 bytes.extend_from_slice(&self.token);
                 bytes.extend_from_slice(url.as_str().as_bytes());
-                "mmr1."
+                if matches!(self.route, Route::Peer(_)) {
+                    "mmp1."
+                } else {
+                    "mmr1."
+                }
             }
         };
         format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
@@ -174,7 +181,7 @@ impl Invite {
                 }
                 (Route::Direct(SocketAddrV4::new(ip, port)), 38)
             }
-            (Route::Relay(_), "mmr1") if bytes.len() > 48 => {
+            (Route::Relay(_), "mmr1") | (Route::Peer(_), "mmp1") if bytes.len() > 48 => {
                 // Only use a URL from this build's production relay map.
                 // Invite text never supplies an arbitrary server to dial.
                 let url = RelayMode::Default
@@ -183,7 +190,14 @@ impl Invite {
                     .into_iter()
                     .find(|url| url.as_str().as_bytes() == &bytes[48..])
                     .ok_or("invalid_invite")?;
-                (Route::Relay(url), 32)
+                (
+                    if prefix == "mmp1" {
+                        Route::Peer(url)
+                    } else {
+                        Route::Relay(url)
+                    },
+                    32,
+                )
             }
             _ => return Err("invalid_invite"),
         };
@@ -299,6 +313,7 @@ mod tests {
         for data in [
             r#"{"type":"start","dir":"/private/test","bind":"10.1.0.2","port":0}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer"}"#,
         ] {
             assert!(matches!(
                 Command::parse(data.as_bytes()),
@@ -308,6 +323,11 @@ mod tests {
         for data in [
             r#"{"type":"start","dir":"/private/test"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"direct"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","bind":"127.0.0.1","port":0}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","profile":"relay"}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","relay_voice":1}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","url":"https://example.org"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","bind":"127.0.0.1"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","port":0}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","voice":true}"#,
@@ -334,6 +354,8 @@ mod tests {
             r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"voice":false}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":true}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","relay_voice":false}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","relay_voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"peer","relay_voice":false}"#,
             r#"{"type":"voice_call","session":"0123456789abcdef"}"#,
         ] {
             assert_eq!(
@@ -357,6 +379,11 @@ mod tests {
             ),
             (
                 json!({"type":"start","dir":"test","profile":"relay"}),
+                "relay_voice",
+                Codec::Adpcm,
+            ),
+            (
+                json!({"type":"start","dir":"test","profile":"peer"}),
                 "relay_voice",
                 Codec::Adpcm,
             ),
@@ -399,6 +426,21 @@ mod tests {
             assert_eq!(Invite::parse(&wire, &peer).err(), Some("self_peer"));
             assert!(Invite::parse(&lan.encode(), &local).is_err());
             assert!(Invite::parse(&wire, &lan).is_err());
+            let peer_mode = Invite {
+                id: local.id,
+                route: Route::Peer(url.clone()),
+                token: [7; 16],
+            };
+            let candidate = wire.replacen("mmr1.", "mmp1.", 1);
+            assert!(Invite::parse(&candidate, &lan).is_err());
+            assert!(Invite::parse(&candidate, &local).is_err());
+            assert!(Invite::parse(&wire, &peer_mode).is_err());
+            assert!(Invite::parse(&lan.encode(), &peer_mode).is_err());
+            let fresh = Invite::parse(&candidate, &peer_mode).unwrap();
+            assert_eq!(fresh.encode(), candidate);
+            assert_eq!(fresh.route, Route::Peer(url.clone()));
+            assert_eq!(fresh.id, peer.id);
+            assert_eq!(fresh.token, peer.token);
             for suffix in [
                 "",
                 "http://127.0.0.1/",

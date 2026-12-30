@@ -141,6 +141,9 @@ public class HotspotActivityTest {
         links = BEFORE;
         tap("Nearby hotspot");
         assertNull(find("Internet relay"));
+        assertNull(find("Try a direct connection"));
+        assertNull(find("Start Internet peer mode"));
+        assertNull(find("Allow test calls")); // Substring lookup excludes both voice labels.
         assertNotNull(find("Stop"));
         assertNull(driver.pending);
         if (scans == 0) assertNull(((ShadowActivity) Shadow.extract(app)).getLastRequestedPermission());
@@ -161,7 +164,12 @@ public class HotspotActivityTest {
         assertNotNull(find("Fixture"));
         tap("Internet relay");
         assertNull(find("Nearby hotspot"));
+        tap("Try a direct connection");
+        assertNotNull(find("Start Internet peer mode"));
+        assertNull(find("Start Internet relay"));
+        assertNull(find("Nearby hotspot"));
         tap("Local network");
+        assertNull(find("Try a direct connection"));
         ShadowActivity activity = Shadow.extract(app);
         create();
         var prompt = activity.getLastRequestedPermission();

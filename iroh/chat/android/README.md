@@ -170,11 +170,20 @@ device. Choose **Start sharing** on each device.
 **Internet relay** is optional. Both people must choose it explicitly.
 An Internet connection is required. The app first explains that n0’s public
 relay sees your IP address, relay endpoint ID, traffic timing and volume.
-Message content remains end-to-end encrypted. Only **Start Internet relay**
-initiates the connection. This mode uses a separate identity and needs no
-local address selection. The active mode appears in the header, and the
-invite screen names the relay. Loss of the relay ends the session. Starting
-again takes a new explicit action.
+Message content remains end-to-end encrypted. Leave **Try a direct connection**
+off and choose **Start Internet relay** for a relay-only share. The active
+mode appears in the header and the invite screen names the relay. Losing
+the relay in this mode ends sharing. Starting again takes a new action.
+
+For [Internet peer mode](../PEER.md), enable **Try a direct connection**
+on both devices. Only do this with someone you trust with your public and
+local IP addresses. The direct route may still fall back to the relay.
+Use **Start Internet peer mode** and a new `mmp1.` invite. Both Internet
+modes share the same ID and need no address selection. When receiving
+a QR invite, choose the mode before scanning or importing. Re-enable
+the direct option and any **Allow test calls** choice on return, then
+start. Look for **Route · Direct**, **Route · Relay** or **Route · Checking…**
+in the conversation. The label can change during a chat or call.
 
 1. One person taps **Copy invite** and passes it privately to the other
    person, who pastes it and taps **Connect**. **Keep this app visible.**

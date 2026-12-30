@@ -78,7 +78,12 @@ private final class JavaPeer: Peer {
 
 // Compare the entire advertised destination before dialing either test peer.
 private func destination(_ ready: Event, _ profile: Profile) throws -> (id: String, invite: String) {
-    let prefix = profile == .relay ? "mmr1." : "mm1."
+    let prefix: String
+    switch profile {
+    case .direct: prefix = "mm1."
+    case .relay: prefix = "mmr1."
+    case .peer: prefix = "mmp1."
+    }
     guard let id = ready.id, Session.validID(id),
           let invite = ready.invite, profile.acceptsInvite(invite), invite.hasPrefix(prefix),
           let address = profile.endpoint(ready) else { throw Failed() }
@@ -92,8 +97,9 @@ private func destination(_ ready: Event, _ profile: Profile) throws -> (id: Stri
         try check(invite.utf8.count == 76 && raw.count == 54 && raw[32..<36].elementsEqual([127, 0, 0, 1]))
         let port = Int(raw[36]) * 256 + Int(raw[37])
         try check(port > 0 && address == "127.0.0.1:\(port)")
-    case .relay:
-        // A relay invite contains the ID, a 16-byte token and exactly one URL.
+    case .relay, .peer:
+        // Both Internet profiles start with only an ID, a token and one relay URL.
+        try check(ready.profile == (profile == .peer ? "peer" : "relay") && ready.addr == nil)
         try check(address.wholeMatch(of: /[a-z0-9-]+\.relay\.n0\.iroh\.link/) != nil)
         try check(raw.dropFirst(48).elementsEqual("https://\(address)./".utf8))
     }
@@ -101,7 +107,7 @@ private func destination(_ ready: Event, _ profile: Profile) throws -> (id: Stri
 }
 
 private func checkKey(in dir: String, _ profile: Profile) throws {
-    let (key, other) = profile == .relay ? ("relay-identity", "identity") : ("identity", "relay-identity")
+    let (key, other) = profile == .direct ? ("identity", "relay-identity") : ("relay-identity", "identity")
     var info = stat()
     try check(lstat(dir + "/" + key, &info) == 0 && info.st_uid == getuid() &&
               info.st_mode == S_IFREG | 0o600 && info.st_nlink == 1 && info.st_size == 32)
@@ -130,10 +136,10 @@ private extension Peer {
                                                 attributes: [.posixPermissions: 0o700])
         let host = profile == .direct ? "127.0.0.1" : nil
         #if MM_VOICE
-        let command = try Command.start(profile, in: directory, host: host, relayVoice: profile == .relay)
+        let command = try Command.start(profile, in: directory, host: host, relayVoice: profile != .direct)
         switch profile {
         case .direct: try check(command.voice == true && command.relay_voice == nil)
-        case .relay: try check(command.voice == nil && command.relay_voice == true)
+        case .relay, .peer: try check(command.voice == nil && command.relay_voice == true)
         }
         #else
         let command = try Command.start(profile, in: directory, host: host)
@@ -143,25 +149,68 @@ private extension Peer {
         switch profile {
         case .direct:
             try check(command.profile == nil && command.bind == "127.0.0.1" && command.port == 0)
-        case .relay:
-            try check(command.profile == "relay" && command.bind == nil && command.port == nil)
+        case .relay, .peer:
+            try check(command.profile == (profile == .peer ? "peer" : "relay") &&
+                      command.bind == nil && command.port == nil)
         }
         try submit(command)
-        let ready = try expect("ready", seconds: profile == .relay ? 15 : 10)
+        let ready = try expect("ready", seconds: profile == .direct ? 10 : 15)
         try checkKey(in: path, profile)
         return try destination(ready, profile)
     }
 }
 
+// Path notifications can interleave with any chat, call or frame event.
+// Consume at most one notification per poll so callers retain their deadlines.
+private final class ObservedPeer: Peer {
+    private let transport: any Peer
+    let profile: Profile
+    private var connectedID: String?
+    private var route: String?
+
+    init(_ transport: any Peer, profile: Profile) {
+        self.transport = transport
+        self.profile = profile
+    }
+
+    func submit(_ command: Command) throws { try transport.submit(command) }
+
+    func poll() throws -> Event? {
+        guard let event = try transport.poll() else { return nil }
+        if event.type == "path" {
+            guard profile == .peer, let connectedID, event.peer == connectedID,
+                  let path = event.route, ["checking", "direct", "relay"].contains(path),
+                  path != route, event.addr == nil, event.relay == nil, event.invite == nil
+                  else { throw Failed() }
+            route = path
+            return nil
+        }
+        try check(event.route == nil)
+        if event.type == "connected" {
+            guard connectedID == nil, let id = event.peer, Session.validID(id) else { throw Failed() }
+            connectedID = id
+        } else if event.type == "disconnected" {
+            connectedID = nil
+            route = nil
+        }
+        return event
+    }
+
+    func hasRoute(requireDirect: Bool) -> Bool {
+        route == "direct" || (!requireDirect && route == "relay")
+    }
+}
+
 private final class Endpoint {
-    let bridge: any Peer
+    let bridge: ObservedPeer
     let id: String
     let invite: String
     #if MM_VOICE
     var session = ""
     #endif
 
-    init(_ bridge: any Peer, in work: URL, profile: Profile) throws {
+    init(_ transport: any Peer, in work: URL, profile: Profile) throws {
+        let bridge = ObservedPeer(transport, profile: profile)
         self.bridge = bridge
         (id, invite) = try bridge.start(in: work, profile: profile)
     }
@@ -171,7 +220,7 @@ private final class Endpoint {
         try check(bridge.expect("error").code == code)
     }
 
-    func request(_ remote: Endpoint, accept: Bool) throws {
+    func request(_ remote: Endpoint, accept: Bool, requireDirect: Bool = false) throws {
         try bridge.submit(Command(type: "connect", invite: remote.invite))
         try bridge.expect("connecting", peer: remote.id)
         try remote.bridge.expect("incoming", peer: id)
@@ -182,8 +231,25 @@ private final class Endpoint {
         try check(bridge.expect("error").code == "not_connected")
         try remote.bridge.submit(Command(type: accept ? "accept" : "decline", peer: id))
         if accept {
-            try remote.bridge.expect("connected", peer: id)
-            try bridge.expect("connected", peer: remote.id)
+            // Peer mode can spend another 30 seconds negotiating after consent.
+            let timeout = bridge.profile == .peer ? 40 : 10
+            try remote.bridge.expect("connected", peer: id, seconds: timeout)
+            try bridge.expect("connected", peer: remote.id, seconds: timeout)
+            #if MM_VOICE
+            try control("ready", from: remote, call: 0, fresh: true)
+            try remote.control("ready", from: self, call: 0, fresh: true)
+            #endif
+            if bridge.profile == .peer {
+                // Both endpoints must have a concrete route in this connection.
+                // A checking notification alone never counts as success.
+                let until = ContinuousClock.now + .seconds(25)
+                while !bridge.hasRoute(requireDirect: requireDirect) ||
+                      !remote.bridge.hasRoute(requireDirect: requireDirect) {
+                    try check(ContinuousClock.now < until)
+                    try check(bridge.poll() == nil && remote.bridge.poll() == nil)
+                    Thread.sleep(forTimeInterval: 0.03)
+                }
+            }
         } else {
             try check(remote.bridge.expect("disconnected").reason == "declined")
             try check(bridge.expect("disconnected").reason == "declined")
@@ -215,6 +281,9 @@ private final class Endpoint {
         try check(bridge.expect("disconnected").reason == "ended")
         try check(remote.bridge.expect("disconnected").reason == "ended")
         #endif
+        if bridge.profile == .peer {
+            try check(bridge.poll() == nil && remote.bridge.poll() == nil)
+        }
     }
 }
 
@@ -320,8 +389,6 @@ private extension Endpoint {
     }
 
     func exerciseVoice(_ remote: Endpoint, profile: Profile) throws {
-        try control("ready", from: remote, call: 0, fresh: true)
-        try remote.control("ready", from: self, call: 0, fresh: true)
         let declined = try offer(remote)
         try remote.hangup(self, call: declined)
         let call = try offer(remote)
@@ -350,9 +417,9 @@ private extension Endpoint {
                                              data: inbound.payload()))
             try drain(milliseconds: 20)
         }
-        try drain(milliseconds: profile == .relay ? 800 : 160)
+        try drain(milliseconds: profile == .direct ? 160 : 800)
         try hangup(remote, call: call, inbound: inbound, outbound: outbound)
-        let minimum = profile == .relay ? 4 : 12
+        let minimum = profile == .direct ? 12 : 4
         try check(inbound.received >= minimum && outbound.received >= minimum)
     }
 }
@@ -373,8 +440,11 @@ private extension Endpoint {
         switch options {
         case []: profile = .direct
         case ["--use-public-relays"]: profile = .relay
+        case ["--use-public-relays", "--peer"],
+             ["--use-public-relays", "--peer", "--require-direct"]: profile = .peer
         default: throw Failed()
         }
+        let requireDirect = options.contains("--require-direct")
         let work = URL(fileURLWithPath: tmp, isDirectory: true)
         let child = try JavaPeer(java: CommandLine.arguments[1], work: tmp)
         defer { child.close() }
@@ -383,19 +453,22 @@ private extension Endpoint {
         let java = try Endpoint(child, in: work, profile: profile)
         try check(swift.id != java.id)
         try child.checkBounds()
-        if profile == .relay {
+        if profile != .direct {
             try swift.reject(swift.invite, code: "self_peer")
             try java.reject("mm1." + String(repeating: "A", count: 72), code: "invalid_invite")
         }
+        if profile == .peer {
+            try java.reject("mmr1." + String(swift.invite.dropFirst(5)), code: "invalid_invite")
+        }
         try swift.request(java, accept: false)
-        try swift.request(java, accept: true)
+        try swift.request(java, accept: true, requireDirect: requireDirect)
         #if MM_VOICE
         try swift.exerciseVoice(java, profile: profile)
         #endif
         try swift.send("សួស្តី 🌿\n\te\u{301}", tag: 1, to: java)
         try java.send("តបវិញ 🥭\n\"backslash\" \\ 👋🏽", tag: 1, to: swift)
         try java.end(swift)
-        try java.request(swift, accept: true)
+        try java.request(swift, accept: true, requireDirect: requireDirect)
         #if MM_VOICE
         try java.exerciseVoice(swift, profile: profile)
         #endif
