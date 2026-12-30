@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parent
 PACKAGE = Path("org/manjaro/mobile/chat")
 SOURCE = ROOT / "src" / PACKAGE
 TESTS = ROOT / "tests"
+QR = ROOT / "qr"
+ZXING_BYTES = 630132
+ZXING_SHA256 = "79f35eddfe9d72b3a0c84324a712d6fd4c14263e34cff15cb2ab1f3fad6e5392"
 SDK = Path(
     os.environ.get("ANDROID_HOME", "/opt/homebrew/share/android-commandlinetools")
 ).resolve()
@@ -76,7 +79,26 @@ def javac(classes, cp, *sources):
     )
 
 
-def host_checks(home):
+def verified_core(path):
+    """Check and use the same snapshot. Never let a mutable input reach javac or D8."""
+    if path is None:
+        return None
+    failure = "Expected the pinned com.google.zxing:core:3.6.0 JAR."
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as handle:
+            meta = os.fstat(handle.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_size != ZXING_BYTES:
+                raise SystemExit(failure)
+            data = handle.read(ZXING_BYTES + 1)
+    except OSError:
+        raise SystemExit(failure) from None
+    if len(data) != ZXING_BYTES or hashlib.sha256(data).hexdigest() != ZXING_SHA256:
+        raise SystemExit(failure)
+    return data
+
+
+def host_checks(home, zxing):
     classes = Path("host")
     javac(
         classes,
@@ -118,11 +140,21 @@ def host_checks(home):
     )
 
 
-def app(name, manifest, sources, test=False):
+    if zxing:
+        tests = Path("qr-checks")
+        javac(tests, str(zxing), SOURCE / "Model.java", QR / "QrCodec.java",
+              QR / "QrGate.java", TESTS / "QrChecks.java")
+        run("java", "-cp", str(tests) + os.pathsep + str(zxing),
+            "org.manjaro.mobile.chat.QrChecks")
+
+
+def app(name, manifest, sources, test=False, zxing=None):
     base = Path(name + "-base.apk")
     classes = Path(name + "-classes")
     extra = []
     cp = str(PLATFORM)
+    if zxing:
+        cp += os.pathsep + str(zxing)
     if test:
         cp += os.pathsep + "app-classes"
     else:
@@ -138,7 +170,10 @@ def app(name, manifest, sources, test=False):
     dex = Path(name + "-dex")
     dex.mkdir()
     libs = ["--classpath", "app.jar"] if test else []
-    run(BT / "d8", "--min-api", "26", "--lib", PLATFORM, *libs, "--output", dex, jar)
+    jars = [jar, zxing] if zxing else [jar]
+    run(BT / "d8", "--min-api", "26", "--lib", PLATFORM, *libs, "--output", dex, *jars)
+    if list(dex.glob("*.dex")) != [dex / "classes.dex"]:
+        raise SystemExit("Expected a single DEX file.")
     with zipfile.ZipFile(base, "a") as archive:
         archive.write(
             dex / "classes.dex", "classes.dex", compress_type=zipfile.ZIP_DEFLATED
@@ -171,14 +206,17 @@ def sign(base, filename, path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--zxing-core", type=Path, metavar="JAR",
+                        help="Enable private QR testing with a verified local ZXing Core 3.6.0 JAR.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--library", type=Path)
     mode.add_argument("--check-only", action="store_true")
     mode.add_argument("--host-tests", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
+    core_bytes = verified_core(args.zxing_core)
     output = private_folder(args.output)
     library = args.library.resolve(strict=True) if args.library else None
     if library:
@@ -197,7 +235,13 @@ def main():
             JAVA_TOOL_OPTIONS="-Duser.home=. -Djava.io.tmpdir=. --enable-native-access=ALL-UNNAMED",
             CLANG_MODULE_CACHE_PATH=workspace + "/modules",
         )
-        host_checks(home)
+        zxing = None
+        if core_bytes:
+            zxing = Path("core-3.6.0.jar")
+            zxing.write_bytes(core_bytes)
+            zxing.chmod(0o400)
+            print("Private QR test build with verified ZXing Core 3.6.0")
+        host_checks(home, zxing)
         if args.host_tests:
             return
         clang = toolchain() / "aarch64-linux-android26-clang"
@@ -220,8 +264,10 @@ def main():
                 "-o",
                 name + ".o",
             )
+        optional = sorted(QR.glob("*.java")) if zxing else [QR / "off" / "QrFeature.java"]
         main_apk = app(
-            "app", ROOT / "AndroidManifest.xml", sorted(SOURCE.glob("*.java"))
+            "app", ROOT / "AndroidManifest.xml", sorted(SOURCE.glob("*.java")) + optional,
+            zxing=zxing,
         )
         test_apk = app(
             "smoke",

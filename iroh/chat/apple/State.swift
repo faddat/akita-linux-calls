@@ -76,6 +76,7 @@ struct Message: Identifiable {
 }
 
 struct Session {
+    let sharingID = UUID()
     enum Phase { case offline, starting, listening, incoming, dialing, accepting, connected, ending, stopping }
     var phase = Phase.offline
     var profile = Profile.direct

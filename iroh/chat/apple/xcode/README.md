@@ -21,7 +21,7 @@ PROJECT="$HOME/ManjaroMobileChat"
 python3 xcode/generate.py "$LIBS" "$PROJECT"
 ```
 
-The generator copies the current seven Swift sources, the C bridge header
+The generator copies the current Swift sources, the C bridge header
 and both local archives. It renders the existing app icon and creates
 `ManjaroMobileChat.xcodeproj` with one app target. The target links the
 correct library for each SDK. There are no package downloads, account

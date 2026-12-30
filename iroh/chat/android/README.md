@@ -29,6 +29,55 @@ so a later build cannot update the first one in place. Removing the app
 deletes its local and relay identities. These debuggable APKs are for disposable testing.
 The script does not install anything.
 
+## Optional QR support for private testing
+
+The standard build omits QR controls and ZXing. The optional build uses
+[ZXing Core 3.6.0](https://github.com/zxing/zxing/releases/tag/zxing-3.6.0)
+from [Maven Central](https://repo.maven.apache.org/maven2/com/google/zxing/core/3.6.0/core-3.6.0.jar).
+Supply that JAR separately. The build never downloads a dependency.
+It checks the exact 630,132-byte file and SHA-256 before using a private
+copy for Java tests, compilation and the app DEX. The expected digest is
+`79f35eddfe9d72b3a0c84324a712d6fd4c14263e34cff15cb2ab1f3fad6e5392`.
+
+```sh
+python3 -I -B build-offline.py --output "$HOME/mm-chat-qr-test" \
+    --library "$HOME/mm-chat-android/android/libmm_chat.a" \
+    --zxing-core "$HOME/deps/core-3.6.0.jar"
+```
+
+Use this combined build for private tests. ZXing uses the Apache License
+2.0 and the project uses GPL-2.0-only. Review [Apache’s compatibility
+guidance](https://www.apache.org/licenses/GPL-compatibility.html) before
+considering redistribution. No ZXing binary is included in this repository.
+
+### Invite by QR
+
+1. The person sharing an invite starts their chosen mode and taps **Show QR**.
+   Keep the screen private and stay in the app. The code contains the same
+   invitation as **Copy invite**.
+2. On the receiving phone, select the same mode **before starting**. Tap
+   **Import QR image** and use the
+   [system picker](https://developer.android.com/training/data-storage/shared/documents-files)
+   to choose a local photo of the other screen. If sharing is already on,
+   stop first. Leaving an active session for the picker would end sharing.
+3. Check the mode and local address. Tap **Start sharing** or **Start Internet
+   relay** to fill an empty invite field. Then tap **Connect** and compare
+   the full identities as usual. Importing alone opens no endpoint. Use
+   **Remove invite** or change modes to discard a selection before starting.
+
+Choose one clear JPEG or PNG with just one visible code. The picker requests
+local files. The reader requires a known length up to 6 MiB, dimensions of
+64–4,608 pixels per side and up to 13 million pixels. It downsamples before
+QR detection. Multiple detected codes, split codes, malformed or wrong-mode
+invites and stale results are rejected. Picker requests expire in two minutes
+and decoding has a 15-second deadline. The Rust core performs definitive
+peer ID, address and configured-relay checks when you tap **Connect**.
+
+Import uses a temporary read grant. It does not request camera or storage
+permissions, keep URI access, save a copy, log contents or put the code on
+the clipboard. The original photo remains with its owner. Use a trusted
+image provider and consider whether that provider syncs photos elsewhere.
+
 ## Connect
 
 **Local network** is the default. Select a private Wi-Fi, Ethernet or USB
@@ -69,6 +118,12 @@ checks profile isolation, startup fields, relay invite limits and failure
 handling with synthetic values. `--check-only` additionally compiles Android
 resources, Java, DEX and the AArch64 JNI objects. Neither mode signs an APK.
 Both APKs exclude the mocks. No automatic test contacts a public relay.
+
+Supply `--zxing-core` to either test mode for additional synthetic checks.
+They cover LAN and relay encoding, rotation, repeated codes, image bounds,
+wrong-mode rejection, one-shot field filling and stale picker callbacks.
+These checks use host memory only. Android picker behavior, real image
+providers and camera photos of physical screens need separate testing.
 
 The optional instrumentation runner is
 `org.manjaro.mobile.chat.tests/org.manjaro.mobile.chat.Smoke`. Its APK

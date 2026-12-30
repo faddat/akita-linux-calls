@@ -50,6 +50,13 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
   permissions, text limits, delivery tags, queue limits and cleanup. The
   synthetic relay checks cover the exact start payload, identity separation,
   profile and hostname checks, invite boundaries and relay failure events.
+  It also renders QR codes, decodes PNG data and checks size limits,
+  invite validation and session changes with synthetic scanner results.
+- `./build.sh qr-check "$LIBS" "$OUT"` repeats these checks and invokes
+  Apple Vision on generated images in memory. It checks exact QR round trips
+  in both modes and rejects blank images and images with two codes. It
+  needs a Mac where Vision can load its barcode detector. Use `check`
+  on headless builders without that support.
 - `host-check` links the actual Mac library and verifies that selecting the
   relay leaves the endpoint stopped. It opens no sockets or windows.
 - `fixture` uses the actual Mac library and two command-line processes, each
@@ -76,7 +83,8 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
 3. Choose **Start sharing** on both devices and allow local network access
    if prompted. If the permission is unavailable, check Local Network in
    Privacy & Security. Keep the apps in the foreground.
-4. One person privately copies or shares their invite. On iOS, use the
+4. One person privately copies or shares their invite, or uses a
+   [QR code](#exchange-an-invite-by-qr-code). On iOS, use the
    share sheet while keeping Chat open. The other person pastes it and
    chooses **Connect**. If Chat went into the background, start sharing
    again and get a fresh invite. Avoid public clipboards and group shares.
@@ -90,6 +98,27 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
    **Disconnect** clears the conversation and returns to listening with
    the current invite. **Stop sharing** closes the endpoint and invalidates
    that invite. Moving to the background also ends sharing.
+
+## Exchange an invite by QR code
+
+1. Start sharing on both devices in the same mode. Choose **Show my QR
+   code** to display your current invite. Only show it to the intended
+   person. Choose **Hide my QR code** to put it away.
+2. To use an image of the other device’s code, choose **Import QR image**
+   under **Join a chat** and select one PNG, JPEG or HEIC file. If the
+   field contains text, **Clear** it first. Use a clear image containing
+   exactly one QR code, at most 8 MiB, 13 megapixels and 4,608 pixels on
+   either side. Crop an oversized picture before importing it.
+3. Review the filled invite, then choose **Connect** when ready. Import
+   never dials a peer or switches sharing modes. The app checks the
+   invitation format and mode. The core checks the actual key and allowed
+   destination on connection. Compare both full IDs before accepting.
+   If recognition is unavailable, paste the private invite instead.
+
+The app uses Apple’s file picker and processes the selected image in
+memory. It requests no camera or photo library access and saves no QR
+images. Keep the original file private. Your file provider may retain or
+sync it. Stopping sharing clears the invite field and displayed code.
 
 ## Optional Internet relay
 

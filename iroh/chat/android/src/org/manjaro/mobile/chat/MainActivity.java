@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -36,6 +37,7 @@ import static org.manjaro.mobile.chat.Model.Profile.*;
 
 public final class MainActivity extends Activity implements Session.Listener {
     private ViewKit ui;
+    private final QrFeature qr = new QrFeature();
     private Session session;
     private Model model = new Model();
     private Map<String, String> links = Collections.emptyMap();
@@ -64,8 +66,30 @@ public final class MainActivity extends Activity implements Session.Listener {
 
     @Override protected void onStop() {
         foreground = false;
-        stop("");
+        if (qr.waiting() && model.phase == OFF && session == null) {
+            // Only the selected mode and outstanding request survive the system picker.
+            ++scan;
+            resetViews();
+            links = Collections.emptyMap();
+            selected = null;
+        } else stop("");
         super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        qr.reset();
+        super.onDestroy();
+    }
+
+    private void redrawSetup() {
+        if (foreground && model.phase == OFF) draw();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override protected void onActivityResult(int request, int status, Intent data) {
+        super.onActivityResult(request, status, data);
+        if (foreground && model.phase == OFF && qr.waiting())
+            qr.result(this, request, status, data, model.profile, this::redrawSetup);
     }
 
     private void refresh() {
@@ -79,6 +103,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void stop(String explanation) {
+        qr.reset();
         ++scan;
         if (session != null) session.close();
         session = null;
@@ -125,7 +150,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void start() {
-        if (!foreground || model.phase != OFF) return;
+        if (!foreground || model.phase != OFF || qr.busy()) return;
         if (model.profile == LAN && !links.containsKey(selected)) return;
         String bind = model.profile == LAN ? selected : null;
         model.start(bind);
@@ -295,6 +320,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         boolean selectedMode = model.profile == choice;
         Button toggle = ui.button(label, selectedMode, v -> {
             if (model.phase != OFF || model.profile == choice) return;
+            qr.reset();
             model.select(choice);
             draw();
         });
@@ -323,8 +349,9 @@ public final class MainActivity extends Activity implements Session.Listener {
         }
         Button button = ui.add(page, ui.button(relay ? "Start Internet relay" : "Start sharing",
                 true, v -> start()), 20);
-        button.setEnabled(relay || !links.isEmpty());
+        button.setEnabled(!qr.busy() && (relay || !links.isEmpty()));
         button.setAlpha(button.isEnabled() ? 1f : 0.5f);
+        qr.setup(this, ui, page, model.profile, this::redrawSetup);
         ui.note(page, "You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);
     }
 
@@ -359,12 +386,21 @@ public final class MainActivity extends Activity implements Session.Listener {
         LinearLayout mine = ui.card(page);
         ui.add(mine, ui.label("Invite a friend", 21, WHITE, true), 0);
         ui.note(mine, model.profile == RELAY ? "n0 relay · " + model.relayHost : model.address, 6);
-        ui.add(mine, ui.button("Copy invite", true, v -> copyInvite()), 16);
+        if (QrFeature.ENABLED) {
+            LinearLayout actions = ui.add(mine, ui.row(), 16);
+            ui.add(actions, ui.button("Copy invite", true, v -> copyInvite()), 0, WRAP_CONTENT, 1, 0, 0);
+            ui.add(actions, ui.button("Show QR", false, v -> {
+                if (!foreground || model.phase != READY || (dialog != null && dialog.isShowing())) return;
+                dialog = QrFeature.display(this, ui, model);
+                if (dialog == null) show("Couldn’t display this invite. Use Copy invite instead.");
+            }), 0, WRAP_CONTENT, 1, 0, 8);
+        } else ui.add(mine, ui.button("Copy invite", true, v -> copyInvite()), 16);
         ui.note(mine, "Share privately. Keep this app open while connecting.", 12);
         identity(mine, model.profile == RELAY ? "Your full relay ID" : "Your full ID", model.local);
         LinearLayout theirs = ui.card(page);
         ui.add(theirs, ui.label("Have an invite?", 19, WHITE, true), 0);
         editor = ui.add(theirs, ui.field("Paste your friend’s invite", false), 14);
+        if (QrFeature.ENABLED) show(qr.fill(model, editor));
         editor.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_GO) return false;
             connect();

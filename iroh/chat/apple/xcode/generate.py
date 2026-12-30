@@ -12,7 +12,7 @@ import tempfile
 
 APPLE = Path(__file__).resolve().parents[1]
 SWIFT = ("App.swift", "Bridge.swift", "Controller.swift", "Conversation.swift",
-         "Mark.swift", "Pairing.swift", "State.swift")
+         "InviteQR.swift", "Mark.swift", "Pairing.swift", "State.swift")
 ICONS = ("AppIcon60@2x.png", "AppIcon60@3x.png", "AppIcon76@2x.png", "AppIcon83@2x.png")
 NAME = "ManjaroMobileChat"
 

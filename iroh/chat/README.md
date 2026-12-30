@@ -52,6 +52,19 @@ handset or emulator test.
    arrival at the receiving core. The recipient may not have read it.
    Disconnect ends this conversation. Stop sharing invalidates the invite.
 
+## Use a QR image
+
+Select **Show my QR code** on an Apple device or **Show QR** on Manjaro
+with qrencode or the optional [Android QR build](android/#optional-qr-support-for-private-testing).
+Treat a picture of the QR code like the private invite itself. Use a trusted
+local image and remove it when done. There is no camera permission request.
+
+On Android, import the QR image **before** starting in the same mode. On a
+Mac or iPhone, [import the image](apple/) while sharing with an empty invite
+field. If the image cannot be decoded, paste the original text instead.
+Check the invite and tap **Connect** on just one device. Verify the IDs on
+both screens before accepting.
+
 ## Across networks
 
 With Internet access on both devices, choose **Internet relay** on each,

@@ -63,6 +63,12 @@ import Foundation
     }
 
     static func main() throws {
+        do {
+            try qrChecks(useVision: CommandLine.arguments.last == "qr-check")
+        } catch QRProblem.unavailable {
+            print("Apple QR processing unavailable on this host. Use check for synthetic scanner results.")
+            exit(1)
+        }
         for host in ["10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.5", "169.254.42.1", "127.0.0.1"] {
             precondition(Interface.allowed(host))
         }

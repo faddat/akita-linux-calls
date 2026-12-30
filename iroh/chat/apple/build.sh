@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 umask 077
-if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|host-check|fixture)$ ]]; then
-    echo "usage: build.sh {mac|sim|ios|check|host-check|fixture} LIB_ROOT OUTPUT_ROOT" >&2
+if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|qr-check|host-check|fixture)$ ]]; then
+    echo "usage: build.sh {mac|sim|ios|check|qr-check|host-check|fixture} LIB_ROOT OUTPUT_ROOT" >&2
     exit 2
 fi
 mode=$1
@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d "$out/.compile.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 export TMPDIR="$work"
-sources=(Mark.swift State.swift Bridge.swift Controller.swift Pairing.swift Conversation.swift App.swift)
+sources=(Mark.swift State.swift Bridge.swift Controller.swift InviteQR.swift Pairing.swift Conversation.swift App.swift)
 
 configure() {
     case "$1" in
@@ -29,14 +29,14 @@ configure() {
            -import-objc-header ../mm_chat.h)
 }
 
-if [[ "$mode" == check ]]; then
+if [[ "$mode" == check || "$mode" == qr-check ]]; then
     for target in sim ios mac; do
         configure "$target"
         "${swift[@]}" -typecheck "${sources[@]}"
     done
     xcrun clang -target "$triple" -isysroot "$sysroot" -c tests/Stub.c -o "$work/stub.o"
-    "${swift[@]}" State.swift Bridge.swift tests/Offline.swift "$work/stub.o" -o "$work/check"
-    "$work/check"
+    "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "$work/stub.o" -o "$work/check"
+    "$work/check" "$mode"
     exit 0
 fi
 target=$mode

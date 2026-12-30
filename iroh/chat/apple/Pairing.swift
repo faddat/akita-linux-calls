@@ -1,5 +1,80 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct MyInviteCode: View {
+    let invite: String
+    @LocalState private var image: CGImage?
+    @LocalState private var failed = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button {
+                if image == nil {
+                    image = InviteQR.image(invite)
+                    failed = image == nil
+                } else {
+                    image = nil
+                }
+            } label: {
+                Label(image == nil ? "Show my QR code" : "Hide my QR code", systemImage: "qrcode")
+            }.buttonStyle(ActionStyle())
+            if let image {
+                Image(decorative: image, scale: 1).resizable().interpolation(.none).scaledToFit()
+                    .frame(maxWidth: 290).privacySensitive()
+                Text("Anyone who sees this code can request a chat.")
+                    .font(.callout).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
+            } else if failed {
+                Text("Couldn’t show this code. Copy the invite instead.")
+                    .font(.callout).foregroundStyle(Ink.warm)
+            }
+        }.onDisappear { image = nil }
+    }
+}
+
+private struct ImportInviteCode: View {
+    @ObservedObject var model: Controller
+    @LocalState private var choosing = false
+    @LocalState private var job: Task<Void, Never>?
+    @LocalState private var problem: QRProblem?
+
+    var body: some View {
+        let sharing = model.state.sharingID
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                problem = nil
+                choosing = true
+            } label: {
+                Label(job == nil ? "Import QR image" : "Reading QR image…", systemImage: "photo")
+            }.buttonStyle(ActionStyle()).disabled(job != nil || !model.state.pendingInvite.isEmpty)
+            if let problem {
+                Text(problem.rawValue).font(.callout).foregroundStyle(Ink.warm)
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: InviteQR.types) { result in
+            guard case .success(let url) = result else { problem = .unreadable; return }
+            guard model.state.phase == .listening, model.state.sharingID == sharing,
+                  model.state.pendingInvite.isEmpty, job == nil else { return }
+            job = Task {
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    try InviteQR.read(url)
+                }.result
+                guard !Task.isCancelled else { return }
+                job = nil
+                do {
+                    try model.state.importQR(decoded.get(), sharing: sharing)
+                } catch {
+                    problem = error as? QRProblem ?? .unreadable
+                }
+            }
+        }
+        .onDisappear {
+            choosing = false
+            job?.cancel()
+            job = nil
+        }
+    }
+}
 
 struct CopyButton: View {
     let value: String
@@ -109,6 +184,7 @@ struct LocalPanel: View {
                                 Label("Share", systemImage: "square.and.arrow.up")
                             }
                         }.buttonStyle(ActionStyle())
+                        MyInviteCode(invite: model.state.invite).id(model.state.sharingID)
                     }
                 }.card()
                 Identity(title: "Your ID", value: model.state.myID)
@@ -142,14 +218,22 @@ struct RemotePanel: View {
         case .listening:
             VStack(alignment: .leading, spacing: 14) {
                 Text("Join a chat").font(.title2.bold())
-                Text("Paste an invite from someone you trust. Compare the full IDs on both devices before exchanging messages.")
+                Text("Paste a private invite or choose a QR image from Files. Compare the full IDs on both devices before chatting.")
                     .foregroundStyle(Ink.muted)
                 TextField("Paste invite", text: $model.state.pendingInvite, axis: .vertical)
                     .plainInput().textFieldStyle(.plain).lineLimit(2...5).padding(12)
                     .background(Ink.navy, in: RoundedRectangle(cornerRadius: 12))
-                if !model.state.cleanInvite.isEmpty && !model.state.profile.acceptsInvite(model.state.cleanInvite) {
-                    Text("Check the invite and make sure both devices use the same mode.")
-                        .font(.callout).foregroundStyle(Ink.warm)
+                if model.state.pendingInvite.isEmpty {
+                    ImportInviteCode(model: model).id(model.state.sharingID)
+                } else {
+                    let valid = model.state.profile.acceptsInvite(model.state.cleanInvite)
+                    HStack {
+                        Text(valid ? "Review the invite before connecting." : "Check the invite and sharing mode.")
+                            .foregroundStyle(valid ? Ink.muted : Ink.warm)
+                        Spacer()
+                        Button("Clear") { model.state.pendingInvite = "" }.foregroundStyle(Ink.jade)
+                            .accessibilityLabel("Clear invite")
+                    }.font(.callout)
                 }
                 Button("Connect", action: model.connect).buttonStyle(ActionStyle(primary: true))
                     .disabled(!model.state.profile.acceptsInvite(model.state.cleanInvite))
