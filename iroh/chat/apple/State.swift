@@ -49,6 +49,13 @@ struct Command: Encodable {
     var peer: String?
     var tag: Int?
     var text: String?
+    #if MM_VOICE
+    var voice: Bool?
+    var session: String?
+    var call: Int?
+    var muted: Bool?
+    var data: String?
+    #endif
 }
 
 struct Event: Decodable, Sendable {
@@ -63,6 +70,14 @@ struct Event: Decodable, Sendable {
     var text: String?
     var code: String?
     var reason: String?
+    #if MM_VOICE
+    var state: String?
+    var session: String?
+    var call: Int?
+    var muted: Bool?
+    var data: String?
+    var seq: UInt64?
+    #endif
 }
 
 struct Message: Identifiable {

@@ -153,17 +153,23 @@ def grouped_id(value):
 class Endpoint:
     """Two bounded queues keep pipe I/O and child shutdown off the GTK loop."""
 
-    def __init__(self, helper, address=None, *, relay=False):
+    def __init__(self, helper, address=None, *, relay=False, voice=False):
         if relay:
-            if address is not None:
-                raise ValueError("Relay mode does not bind a local address")
+            if address is not None or voice:
+                raise ValueError("Relay mode requires text only and no local address")
             start = {"type": "start", "dir": identity_dir(relay=True), "profile": "relay"}
         else:
             if not address:
                 raise ValueError("Choose a local address")
             start = {"type": "start", "dir": identity_dir(), "bind": address, "port": 0}
-        self.inbox = queue.Queue(maxsize=128)
-        self.outbox = queue.Queue(maxsize=32)
+        self.voice_enabled = voice
+        if voice:
+            from voice_lab import Mailbox
+            start["voice"] = True
+            self.inbox, self.outbox = Mailbox(128), Mailbox(32)
+        else:
+            self.inbox = queue.Queue(maxsize=128)
+            self.outbox = queue.Queue(maxsize=32)
         self.closed = threading.Event()
         self.failed = threading.Event()
         self.process = subprocess.Popen(
@@ -192,6 +198,7 @@ class Endpoint:
                     if not isinstance(event, dict):
                         break
                     self.inbox.put(event, timeout=1)
+                    del line, event
         except (OSError, ValueError, RecursionError, queue.Full):
             pass
         finally:
@@ -200,6 +207,9 @@ class Endpoint:
     def _writer(self):
         try:
             with self.process.stdin as stream:
+                if self.voice_enabled:
+                    self.outbox.write_pipe(stream.fileno(), self.closed, self.failed)
+                    return
                 while True:
                     item = self.outbox.get()
                     if self.closed.is_set():
@@ -214,6 +224,9 @@ class Endpoint:
 
     def events(self):
         for _ in range(64):
+            if self.voice_enabled and self.failed.is_set():
+                yield {"type": "stopped"}
+                return
             try:
                 yield self.inbox.get_nowait()
             except queue.Empty:
@@ -221,10 +234,16 @@ class Endpoint:
                     yield {"type": "stopped"}
                 return
 
+    def discard_audio(self):
+        if self.voice_enabled:
+            self.outbox.discard_audio()
+            self.inbox.discard_audio()
+
     def stop(self):
         if self.closed.is_set():
             return
         self.closed.set()
+        self.discard_audio()
         try:
             self.outbox.put_nowait(None)
         except queue.Full:

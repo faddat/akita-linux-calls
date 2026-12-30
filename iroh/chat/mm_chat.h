@@ -6,6 +6,10 @@
 extern "C" {
 #endif
 int32_t mm_start(const char *json);
+#ifdef MM_VOICE
+/* Voice-enabled archives only. Check for version 1 before starting. */
+int32_t mm_voice_version(void);
+#endif
 int32_t mm_command(const char *json);
 char *mm_poll(void);
 #ifdef __APPLE__

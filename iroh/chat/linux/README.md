@@ -65,3 +65,87 @@ python3 -I -B -m unittest discover -s iroh/tests -p 'test_chat_linux*.py'
 The optional `--loopback` flag offers only `127.0.0.1` for local testing
 and hides Internet relay mode. The normal local picker lists assigned
 RFC 1918 and eligible IPv4 link-local addresses.
+
+## Optional foreground voice lab
+
+The desktop launcher and standard Compact images remain text-only. For the
+[local voice experiment](../VOICE.md), install `voice_lab.py` and `voice_alsa.py`
+beside `app.py`. Use a separate trusted Linux build of `mm-chat` with
+`--features voice`. The launcher checks for version 1 before opening the
+lab. Both people need compatible clients. Internet relay stays text-only.
+
+Use Linux with USB host support, a duplex USB headset, Python `ctypes`,
+`libasound.so.2` and the ALSA plug configuration. Connect your headset
+before launching. Use a private Wi-Fi link on a phone whose USB port is
+occupied by the headset. Start as the active desktop user.
+
+```sh
+python3 -IB iroh/chat/linux/app.py --voice --helper /absolute/path/to/voice/mm-chat
+```
+
+If multiple USB audio cards are connected, add `--headset-card N` with the
+intended ALSA card index (0–31). The client pins one USB interface with
+capture and playback at device 0, subdevice 0. It uses `plughw` to convert
+between the headset format and 16 kHz mono PCM. A busy device, denied
+permission or replacement headset can prevent a call. The app never
+switches to the system microphone or speakers.
+
+1. Start a **Local network** chat, check both full IDs and accept the chat.
+   Wait for **Call**. No audio stream opens during pairing.
+2. Choose **Call** on one side. The other person can **Answer** or
+   **Decline** within 25 seconds. Call and Answer authorize microphone
+   capture and playback once the core confirms both sides agreed.
+3. **Mute** immediately suppresses outgoing speech. **Unmute** waits
+   for confirmation. **End call** releases the streams and keeps the
+   text conversation open. Keep the window active. Switching away ends
+   a call or declines a ring. Audio never resumes automatically.
+
+After five seconds without a fresh incoming frame, a note appears.
+It clears when audio returns. A muted peer and a stalled media link
+can both produce silence. The note does not end the call.
+
+On Linux the helper and client share a monotonic clock. Outgoing audio
+expires 80 ms after capture. Mute and hangup invalidate queued frames,
+including any waiting at the pipe. A full pipe drops audio. Chat text
+and call controls keep their order and have a two-second input deadline.
+If the helper stops accepting commands, sharing stops.
+
+This experiment cannot call telephone numbers or emergency services.
+The app keeps no audio recordings. Hardware behavior depends on the
+headset, driver and available permissions.
+
+### Synthetic testing
+
+Run the mocked tests from the repository root without GTK, ALSA or a network.
+
+```sh
+python3 -IB -m unittest discover -s iroh/chat/linux/tests
+```
+
+For an interactive test with a synthetic peer, run the test-only launcher
+in an isolated Linux desktop or guest. It uses the actual GTK app and
+voice-enabled core, with deterministic PCM in place of the ALSA adapter.
+
+```sh
+python3 -IB iroh/chat/linux/tests/synthetic_app.py --voice --helper /absolute/path/to/voice/mm-chat
+```
+
+The fixture reports fixed start, mute, first-frame and stop markers on
+stdout. Unexpected input ends the test call. Use these fixtures only with
+synthetic peers. The [silent QEMU pair](../../../native/compact/#silent-call-preview)
+uses the frame generator in an isolated network. Hardware images omit it.
+
+Two more checks run as an ordinary user in an isolated Linux guest.
+The first needs GTK 3, PyGObject, `xvfb-run`, `xauth`, `xdotool` and
+`dbus-run-session`. The second needs libasound with the file and null plugins.
+
+```sh
+python3 -IB iroh/chat/linux/tests/windows.py /absolute/path/to/voice/mm-chat
+python3 -IB iroh/chat/linux/tests/alsa_null.py
+```
+
+The window test runs two apps on private displays, accepts calls in both
+directions and tests mute, text delivery and loss of focus. The ALSA test
+feeds synthetic samples through private file and null PCMs. It exercises
+the audio worker without selecting a device. USB routing, permissions and
+real microphone and speaker performance still require hardware.

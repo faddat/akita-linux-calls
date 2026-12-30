@@ -21,12 +21,24 @@ pub const MAX_TEXT: usize = 4096;
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Start(Start),
-    Connect { invite: String },
-    Accept { peer: String },
-    Decline { peer: String },
-    Send { tag: u32, text: String },
+    Connect {
+        invite: String,
+    },
+    Accept {
+        peer: String,
+    },
+    Decline {
+        peer: String,
+    },
+    Send {
+        tag: u32,
+        text: String,
+    },
     Disconnect {},
     Stop {},
+    #[cfg(feature = "voice")]
+    #[serde(untagged)]
+    Voice(crate::voice::Request),
 }
 
 #[derive(Deserialize)]
@@ -36,6 +48,9 @@ pub enum Start {
         dir: String,
         bind: Ipv4Addr,
         port: u16,
+        #[cfg(feature = "voice")]
+        #[serde(default)]
+        voice: bool,
     },
     Relay {
         dir: String,
@@ -61,6 +76,8 @@ impl Command {
                 valid_text(text)?;
             }
             Self::Connect { invite } if invite.len() > 256 => return Err("invalid_invite"),
+            #[cfg(feature = "voice")]
+            Self::Voice(req) => req.check()?,
             _ => {}
         }
         Ok(cmd)
@@ -276,11 +293,26 @@ mod tests {
             r#"{"type":"start","dir":"/private/test","profile":"direct"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","bind":"127.0.0.1"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","port":0}"#,
+            r#"{"type":"start","dir":"/private/test","profile":"relay","voice":true}"#,
+            r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"voice":1}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","profile":"relay"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","url":"https://example.org"}"#,
             r#"{"type":"start","dir":"/private/test","profile":"relay","bind":"10.1.0.2","port":0}"#,
         ] {
             assert!(Command::parse(data.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn voice_requires_a_specific_build_and_local_start() {
+        for data in [
+            r#"{"type":"start","dir":"/private/test","bind":"127.0.0.1","port":0,"voice":true}"#,
+            r#"{"type":"voice_call","session":"0123456789abcdef"}"#,
+        ] {
+            assert_eq!(
+                Command::parse(data.as_bytes()).is_ok(),
+                cfg!(feature = "voice")
+            );
         }
     }
 

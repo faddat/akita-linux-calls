@@ -6,10 +6,12 @@ mod link;
 #[cfg(target_vendor = "apple")]
 mod qr;
 mod relay;
+#[cfg(feature = "voice")]
+mod voice;
 
 use std::{
     ffi::{CStr, CString, c_char},
-    sync::{Mutex, mpsc},
+    sync::Mutex,
     thread,
 };
 use tokio::sync::{mpsc as queue, oneshot};
@@ -17,21 +19,67 @@ use tokio::sync::{mpsc as queue, oneshot};
 use config::Command;
 pub use config::MAX_JSON;
 type Result<T> = std::result::Result<T, &'static str>;
+const EVENT_CAPACITY: usize = 128;
+const COMMAND_CAPACITY: usize = 64;
+
+struct Event {
+    data: String,
+    expires: Option<tokio::time::Instant>,
+}
+
+impl Event {
+    fn fresh(self) -> Option<String> {
+        self.expires
+            .is_none_or(|t| tokio::time::Instant::now() < t)
+            .then_some(self.data)
+    }
+}
+
+/// Discard expired voice frames at the last handoff as well as on ingress.
+/// Control and chat events never expire.
+pub struct Events(queue::Receiver<Event>);
+
+impl Events {
+    fn try_recv(&mut self) -> std::result::Result<String, queue::error::TryRecvError> {
+        loop {
+            if let Some(data) = self.0.try_recv()?.fresh() {
+                return Ok(data);
+            }
+        }
+    }
+
+    pub fn blocking_recv(&mut self) -> Option<String> {
+        loop {
+            if let Some(data) = self.0.blocking_recv()?.fresh() {
+                return Some(data);
+            }
+        }
+    }
+}
 
 pub struct Controller {
     input: queue::Sender<Result<Command>>,
+    #[cfg(feature = "voice")]
+    calls: voice::Router,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Controller {
-    pub fn start(json: &[u8]) -> Result<(Self, mpsc::Receiver<String>)> {
+    pub fn start(json: &[u8]) -> Result<(Self, Events)> {
         let config = Command::parse(json).map_err(|_| "invalid_start")?;
         if !matches!(config, Command::Start(_)) {
             return Err("invalid_start");
         }
-        let (input, commands) = queue::channel(64);
-        let (output, events) = mpsc::sync_channel(128);
+        let (input, chat) = queue::channel(COMMAND_CAPACITY);
+        #[cfg(feature = "voice")]
+        let calls = voice::Router::default();
+        let commands = engine::Commands {
+            chat,
+            #[cfg(feature = "voice")]
+            calls: calls.clone(),
+        };
+        let (output, events) = queue::channel(EVENT_CAPACITY);
         let (stop, shutdown) = oneshot::channel();
         let worker = thread::Builder::new()
             .name("mm-chat".into())
@@ -49,16 +97,21 @@ impl Controller {
                 if let Err(code) = result {
                     let _ = engine::error(&output, code);
                 }
-                let _ = output.try_send(r#"{"type":"stopped"}"#.to_owned());
+                let _ = output.try_send(Event {
+                    data: r#"{"type":"stopped"}"#.to_owned(),
+                    expires: None,
+                });
             })
             .map_err(|_| "internal_error")?;
         Ok((
             Self {
                 input,
+                #[cfg(feature = "voice")]
+                calls,
                 stop: Some(stop),
                 worker: Some(worker),
             },
-            events,
+            Events(events),
         ))
     }
 
@@ -68,6 +121,13 @@ impl Controller {
         if matches!(cmd, Ok(Command::Stop {})) {
             self.shutdown();
             return Ok(false);
+        }
+        // Call controls must reach the voice task even if a reliable chat
+        // write or receipt is waiting for QUIC flow control.
+        #[cfg(feature = "voice")]
+        if let Ok(Command::Voice(request)) = cmd {
+            self.calls.submit(request)?;
+            return Ok(true);
         }
         self.input.try_send(cmd).map_err(|_| "busy")?;
         Ok(true)
@@ -91,10 +151,17 @@ impl Drop for Controller {
 
 struct App {
     control: Controller,
-    events: mpsc::Receiver<String>,
+    events: Events,
+    stopped: bool,
 }
 
 static APP: Mutex<Option<App>> = Mutex::new(None);
+
+#[cfg(feature = "voice")]
+#[unsafe(no_mangle)]
+pub extern "C" fn mm_voice_version() -> i32 {
+    1
+}
 
 /// # Safety
 /// Input must point to an immutable NUL-terminated UTF-8 string valid for this call.
@@ -112,7 +179,11 @@ pub unsafe extern "C" fn mm_start(json: *const c_char) -> i32 {
     let Ok((control, events)) = Controller::start(bytes) else {
         return 1;
     };
-    *app = Some(App { control, events });
+    *app = Some(App {
+        control,
+        events,
+        stopped: false,
+    });
     0
 }
 
@@ -133,14 +204,22 @@ pub unsafe extern "C" fn mm_command(json: *const c_char) -> i32 {
 /// A returned string is owned by the caller until passed to mm_free.
 #[unsafe(no_mangle)]
 pub extern "C" fn mm_poll() -> *mut c_char {
-    let Ok(state) = APP.lock() else {
+    let Ok(mut state) = APP.lock() else {
         return std::ptr::null_mut();
     };
-    state
-        .as_ref()
-        .and_then(|app| app.events.try_recv().ok())
-        .and_then(|s| CString::new(s).ok())
-        .map_or(std::ptr::null_mut(), CString::into_raw)
+    let Some(app) = state.as_mut().filter(|app| !app.stopped) else {
+        return std::ptr::null_mut();
+    };
+    const STOPPED: &str = r#"{"type":"stopped"}"#;
+    let event = match app.events.try_recv() {
+        Ok(event) => event,
+        Err(queue::error::TryRecvError::Empty) => return std::ptr::null_mut(),
+        // The queue may have been too full for the terminal event. A client
+        // must still learn that the worker is gone and release its hardware.
+        Err(queue::error::TryRecvError::Disconnected) => STOPPED.to_owned(),
+    };
+    app.stopped = event == STOPPED;
+    CString::new(event).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// # Safety

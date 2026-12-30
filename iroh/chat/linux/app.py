@@ -3,6 +3,7 @@
 """Manjaro Mobile Chat for GTK 3."""
 
 import argparse
+from collections import deque
 import os
 from pathlib import Path
 import resource
@@ -25,15 +26,17 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--helper", default=chat.HELPER, metavar="ABS", help="Absolute path to mm-chat")
     parser.add_argument("--loopback", action="store_true", help="Offer only 127.0.0.1 for local tests")
+    parser.add_argument("--voice", action="store_true", help="Enable foreground calls on the local network")
+    parser.add_argument("--headset-card", type=int, metavar="N", help="USB ALSA card index for --voice")
     options = parser.parse_args()
     if not os.path.isabs(options.helper):
         parser.error("The helper path must be absolute")
+    if options.headset_card is not None and (not options.voice or not 0 <= options.headset_card < 32):
+        parser.error("--headset-card requires --voice and a card number from 0 to 31")
     return options
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     options = arguments()
 
 import gi  # noqa: E402
@@ -91,10 +94,32 @@ def private_input(widget):
     widget.set_input_hints(hints)
 
 
+def focus_composer(view, event):
+    # If Squeekboard opens during a press, it can cover the pointer before
+    # release. GTK then sends the next tap (including Send) to the editor.
+    # Finish the first tap before requesting focus. Let GTK handle ordinary
+    # editing, selections and secondary buttons once the keyboard is open.
+    if event.button != 1 or view.has_focus():
+        return False
+    if event.type == Gdk.EventType.BUTTON_RELEASE:
+        if 0 <= event.x < event.window.get_width() and 0 <= event.y < event.window.get_height():
+            kind = view.get_window_type(event.window)
+            x, y = view.window_to_buffer_coords(kind, int(event.x), int(event.y))
+            _, position = view.get_iter_at_location(x, y)
+            view.get_buffer().place_cursor(position)
+            view.grab_focus()
+    return True
+
+
 class MobileChat(Gtk.Application):
-    def __init__(self, options):
-        super().__init__(application_id="org.manjaro.MobileChat")
+    def __init__(self, options, *, audio_factory=None, audio_name=""):
+        lab = getattr(options, "voice", False) and audio_factory is not None
+        super().__init__(application_id="org.manjaro.MobileChat.VoiceLab" if lab else "org.manjaro.MobileChat")
         self.options = options
+        self.audio_factory = audio_factory if lab else None
+        self.audio_name = audio_name
+        self.voice = self.voice_box = self.voice_view = None
+        self.previous_sessions = deque(maxlen=16)
         self.window = self.endpoint = self.chat = self.page = None
         self.exchange = self.exchange_button = None
         self.relay_setup = False
@@ -132,10 +157,13 @@ class MobileChat(Gtk.Application):
         shell.pack_start(self.notice, False, False, 0)
         self.body = column()
         shell.pack_start(self.body, True, True, 0)
+        if self.audio_factory:
+            self.window.connect("notify::is-active", self.focus_changed)
+            self.window.connect("unmap", self.focus_changed)
         self.window.maximize()
         self.window.show_all()
         self.render()
-        GLib.timeout_add(80, self.poll)
+        GLib.timeout_add(15 if self.audio_factory else 80, self.poll)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
 
     def banner(self, text):
@@ -146,12 +174,15 @@ class MobileChat(Gtk.Application):
         state = self.chat.state if self.chat else "setup"
         self.banner(self.chat.notice if self.chat else "")
         if state != self.page:
+            if state != "connected":
+                self.close_voice()
             self.end_exchange()
             self.exchange_button = None
             self.page = state
             self.bubbles.clear()
             self.entry = self.editor = self.stream = None
-            self.mode.set_text("Internet relay" if self.chat and self.chat.relay_mode else "Local network")
+            mode = "Voice lab · LAN" if self.audio_factory else "Local network"
+            self.mode.set_text("Internet relay" if self.chat and self.chat.relay_mode else mode)
             self.mode.set_visible(bool(self.chat))
             for widget in self.body.get_children():
                 widget.destroy()
@@ -200,6 +231,10 @@ class MobileChat(Gtk.Application):
         subtitle = ("Both devices need Internet access." if relay else
                     "Chat with someone on the same private network.")
         hero.pack_start(label(subtitle, align=.5), False, False, 0)
+        if self.audio_factory and not relay:
+            hero.add(label("Voice lab · " + self.audio_name, "accent", .5))
+            consent = getattr(self.audio_factory, "consent", "Call or Answer allows audio once both people agree.")
+            hero.add(label(f"{consent} Keep this window active. No emergency calls.", "hint", .5))
         content.pack_start(hero, True, True, 10)
         panel = column(10, "panel")
         if relay:
@@ -238,6 +273,8 @@ class MobileChat(Gtk.Application):
         try:
             if relay:
                 self.endpoint = chat.Endpoint(self.options.helper, relay=True)
+            elif self.audio_factory:
+                self.endpoint = chat.Endpoint(self.options.helper, address, voice=True)
             else:
                 self.endpoint = chat.Endpoint(self.options.helper, address)
         except OSError:
@@ -247,6 +284,8 @@ class MobileChat(Gtk.Application):
         self.render()
 
     def stop(self, notice=""):
+        self.close_voice()
+        self.previous_sessions.clear()
         if self.endpoint:
             self.endpoint.stop()
             self.endpoint = None
@@ -260,6 +299,7 @@ class MobileChat(Gtk.Application):
         if self.page in ("starting", "ready"):
             self.stop()
         elif self.chat:
+            self.close_voice()
             self.perform(self.chat.disconnect)
 
     def perform(self, callback, *args):
@@ -279,7 +319,15 @@ class MobileChat(Gtk.Application):
             return True
         try:
             changed = False
+            if self.voice:
+                self.voice.focus(self.foreground())
             for event in self.endpoint.events():
+                if event.get("type") in ("voice", "voice_frame"):
+                    if self.voice:
+                        self.voice.event(event)
+                    continue
+                if self.voice and event.get("type") == "error" and event.get("code") == "invalid_command":
+                    raise OSError
                 self.chat.event(event)
                 if self.chat.state == "stopped":
                     self.stop(self.chat.notice)
@@ -291,6 +339,9 @@ class MobileChat(Gtk.Application):
                     changed = True
             if changed:
                 self.render()
+            if self.voice:
+                self.voice.tick()
+                self.render_voice()
             if self.exchange:
                 self.poll_exchange()
             if self.chat and self.page == "starting":
@@ -299,6 +350,8 @@ class MobileChat(Gtk.Application):
                     self.stop(chat.ERRORS["relay_unavailable"])
                 elif not self.chat.relay_mode and elapsed > 15:
                     self.stop("Sharing did not start. Check the local address.")
+        except OSError:
+            self.stop("Call control failed. Sharing stopped.")
         except (ValueError, KeyError, TypeError, AttributeError):
             self.stop("Unexpected response. Check the helper version.")
         return True
@@ -454,6 +507,13 @@ class MobileChat(Gtk.Application):
             self.body.pack_end(row(decline, accept, True), False, False, 0)
 
     def conversation(self):
+        if self.audio_factory and not self.chat.relay_mode:
+            from voice_lab import Voice
+            self.voice = Voice(self.endpoint, self.chat.peer, self.audio_factory, self.previous_sessions)
+            self.voice.focus(self.foreground())
+            self.voice_box = column(6, "voice")
+            self.body.pack_start(self.voice_box, False, False, 0)
+            self.render_voice()
         details = Gtk.Expander(label="Connected  ·  Compare IDs")
         details.add(self.comparison())
         self.body.pack_start(details, False, False, 0)
@@ -475,6 +535,8 @@ class MobileChat(Gtk.Application):
         self.editor.set_right_margin(10)
         self.editor.get_accessible().set_name("Message")
         private_input(self.editor)
+        self.editor.connect("button-press-event", focus_composer)
+        self.editor.connect("button-release-event", focus_composer)
         draft = styled(scroll(self.editor), "composer")
         draft.set_min_content_height(52)
         overlay = Gtk.Overlay()
@@ -487,9 +549,74 @@ class MobileChat(Gtk.Application):
         overlay.add_overlay(self.placeholder)
         overlay.set_overlay_pass_through(self.placeholder, True)
         self.send_button = button("Send", self.send_text, "primary")
+        # Keep the keyboard open between messages without losing tab access.
+        self.send_button.set_focus_on_click(False)
         self.send_button.set_sensitive(False)
         self.editor.get_buffer().connect("changed", self.draft_changed)
         self.body.pack_end(row(overlay, self.send_button), False, False, 0)
+
+    def foreground(self):
+        return self.window.get_mapped() and self.window.is_active()
+
+    def focus_changed(self, *_):
+        if self.voice:
+            try:
+                self.voice.focus(self.foreground())
+                self.render_voice()
+            except OSError:
+                self.stop("Call control failed. Sharing stopped.")
+
+    def close_voice(self):
+        if self.voice:
+            self.voice.close()
+            self.voice = self.voice_box = self.voice_view = None
+
+    def render_voice(self):
+        voice = self.voice
+        snapshot = (voice.state, voice.call, voice.muted, voice.pending_mute, voice.foreground,
+                    voice.problem, voice.silent)
+        if self.voice_view == snapshot:
+            return
+        self.voice_view = snapshot
+        box = self.voice_box
+        for item in box.get_children():
+            item.destroy()
+
+        def action(text, method, style="small"):
+            def invoke():
+                if self.voice is not voice or self.voice_view is not snapshot:
+                    return
+                try:
+                    voice.focus(self.foreground())
+                    if voice.foreground:
+                        method()
+                    self.render_voice()
+                except OSError:
+                    self.stop("Call control failed. Sharing stopped.")
+
+            return button(text, invoke, style)
+
+        state = voice.state
+        if state == "ready":
+            box.add(row(label(voice.problem or self.audio_name, "hint"), action("Call", voice.place, "primary")))
+        elif state in ("requesting", "dialing", "answering"):
+            status = "Answering…" if state == "answering" else "Calling…"
+            box.add(row(label(status, "accent"), action("Cancel", voice.end)))
+        elif state == "ringing":
+            box.add(label("Incoming call · " + self.audio_name, "accent"))
+            box.add(row(action("Decline", voice.end), action("Answer", voice.answer, "primary"), True))
+        elif state == "active":
+            box.add(label("On call · " + ("Muted" if voice.muted else self.audio_name), "accent"))
+            if voice.silent:
+                box.add(label("No incoming audio · They may be muted", "hint"))
+            mute = action("Unmute" if voice.muted else "Mute", voice.toggle_mute)
+            mute.set_sensitive(voice.pending_mute is None)
+            box.add(row(mute, action("End call", voice.end, "danger"), True))
+        else:
+            titles = {"waiting": "Checking voice support…", "unavailable": "Voice unavailable · Text chat only",
+                      "ending": "Ending call…", "cancelling": "Cancelling…", "ended": "Call ended"}
+            box.add(label(voice.problem or titles[state], "hint"))
+        box.show_all()
 
     def update_placeholder(self, editor, *_):
         if self.editor is editor:
@@ -548,6 +675,8 @@ class MobileChat(Gtk.Application):
             adj.set_value(adj.get_upper() - adj.get_page_size())
 
     def do_shutdown(self):
+        self.close_voice()
+        self.previous_sessions.clear()
         self.end_exchange()
         if self.endpoint:
             self.endpoint.stop()
@@ -555,5 +684,23 @@ class MobileChat(Gtk.Application):
         Gtk.Application.do_shutdown(self)
 
 
+def run(options, *, audio_factory=None, audio_name=""):
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if options.voice:
+        try:
+            from voice_lab import supported
+            if not supported(options.helper):
+                raise SystemExit("Voice requires mm-chat built with the voice feature.")
+            if audio_factory is None:
+                from voice_alsa import headset
+                audio_factory, audio_name = headset(options.headset_card)
+        except ImportError:
+            raise SystemExit("Install the optional Linux voice modules to use --voice.") from None
+        except (OSError, ValueError):
+            raise SystemExit("Connect one duplex USB headset or select its --headset-card number.") from None
+    return MobileChat(options, audio_factory=audio_factory, audio_name=audio_name).run([sys.argv[0]])
+
+
 if __name__ == "__main__":
-    raise SystemExit(MobileChat(options).run([sys.argv[0]]))
+    raise SystemExit(run(options))

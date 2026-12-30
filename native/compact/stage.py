@@ -24,6 +24,13 @@ def require(ok, label):
         raise ValueError(label)
 
 
+def voice_helper(binary):
+    # Catch a mistakenly selected text build without running an ELF as root.
+    # These strings do not replace verification against the trusted digest.
+    require(b"--voice-version" in binary and b"voice_frame" in binary,
+            "Silent calls need a voice-enabled chat helper")
+
+
 def write(root, path, content, mode=0o644, *, replace=False):
     dest = root / path
     parent = dest.parent
@@ -67,7 +74,8 @@ color-shading-type='vertical'
         return READ(scratch / "gschemas.compiled", 8 << 20)
 
 
-def configure(root, source, build, mode, ncm, files, *, wireless=None):
+def configure(root, source, build, mode, ncm, files, *, wireless=None, silent=False):
+    require(not silent or mode == "virt", "Silent calls require the virtual pair")
     require(mode in ("virt", "akita") and (mode == "akita" or (not ncm and wireless is None)),
             "Unsupported compact mode")
     require(PAYLOAD["EXE"] in files, "Expected a verified chat release")
@@ -80,6 +88,11 @@ def configure(root, source, build, mode, ncm, files, *, wireless=None):
     if mode == "virt":
         write(root, PAYLOAD["LIB"] / "preview_pair.py",
               READ(PAYLOAD["SOURCE"] / "preview_pair.py", 1 << 20))
+        if silent:
+            write(root, PAYLOAD["LIB"] / "voice_demo.py", READ(HERE / "voice_demo.py", 1 << 20))
+            write(root, PAYLOAD["LIB"] / "voice_fixture.py",
+                  READ(PAYLOAD["SOURCE"] / "tests/synthetic_app.py", 1 << 20))
+            write(root, PAYLOAD["LAUNCHER"], READ(HERE / "SilentCalls.desktop", 1 << 20), replace=True)
     # Ask the pinned Phosh itself to lock from its first frame, also on restart.
     (root / PHOSH_OVERRIDE).mkdir(mode=0o755)
     write(root, PHOSH_OVERRIDE / "10-locked.conf",
@@ -123,19 +136,24 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("--usb-network", action="store_true")
+    parser.add_argument("--silent-calls", action="store_true")
     parser.add_argument("--wifi-lan", type=Path, nargs=2, metavar=("WIFI", "REGDB"))
     args = parser.parse_args()
     require(os.geteuid() == 0 and os.uname().machine == "aarch64" and os.uname().sysname == "Linux",
             "Run inside the disposable ARM64 Linux builder")
     require(args.mode == "akita" or (not args.usb_network and not args.wifi_lan),
             "Network hardware options require the Akita profile")
+    require(not args.silent_calls or args.mode == "virt", "Silent calls require the virtual pair")
     require(all(p.is_absolute() for p in (args.source, args.build, args.root)), "Use absolute paths")
     require("AKITA_CHAT_BINARY" in os.environ and "AKITA_SAMPLE_DIR" not in os.environ,
             "Expected a chat-only bundle")
     files = PAYLOAD["inputs"](os.environ)
+    if args.silent_calls:
+        voice_helper(files[PAYLOAD["EXE"]])
     os.umask(0o022)
     SELECT(args.source, args.root)
-    configure(args.root, args.source, args.build, args.mode, args.usb_network, files, wireless=args.wifi_lan)
+    configure(args.root, args.source, args.build, args.mode, args.usb_network, files,
+              wireless=args.wifi_lan, silent=args.silent_calls)
     print(f"Staged {args.mode} with local setup and Mobile Chat. "
           f"USB network {args.usb_network}. Wi-Fi panel {bool(args.wifi_lan)}.")
 

@@ -12,6 +12,13 @@ shows how to pair a Manjaro screen with an iPhone or the optional Android
 scanner. Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
+**[Try a call inside chat](iroh/chat/VOICE.md)** on a private network.
+The optional Voice Lab clients add Call, Answer, Decline, Mute and End call.
+Try the [silent preview](native/compact/#silent-call-preview) in two virtual
+phones without granting microphone access. Both phones received synthetic
+frames while exchanging text. Live audio on the Pixel, cellular data and
+carrier calls remain unverified. The standard chat apps have no audio controls.
+
 **[Boot two compact phones](native/compact/)** to try chat with an on-screen
 PIN, keyboard and a private network. Each phone boots its own embedded
 Manjaro ARM root with no SSH server or external root transfer. A separate

@@ -257,6 +257,12 @@ public class LocalActivityTest {
         assertTrue(in.read() == stage);
     }
 
+    void beforeMessages(InputStream from, java.io.OutputStream to, boolean caller)
+            throws Exception {}
+
+    void afterMessages(InputStream from, java.io.OutputStream to, boolean caller)
+            throws Exception {}
+
     void cross(ActivityController<MainActivity> scene) throws Exception {
         Path base = Path.of(System.getProperty("java.io.tmpdir"));
         Path root = Files.createTempDirectory(base, "private-mac-").toRealPath();
@@ -324,6 +330,7 @@ public class LocalActivityTest {
                 tap(caller ? "IDs match · Open chat" : "IDs match · Accept");
                 tickUntil("chat", () -> find("Send") != null);
                 barrier(from, to, 1);
+                beforeMessages(from, to, caller);
                 for (int j = 0; j < 2; j++) {
                     String body = j == 0 ? shortText : longText;
                     if ((j == 0) == caller) {
@@ -338,6 +345,7 @@ public class LocalActivityTest {
                     assertNotNull(find(body));
                     barrier(from, to, 2 + j);
                 }
+                afterMessages(from, to, caller);
                 if (!caller) tap("End chat");
                 tickUntil("end", () -> find("Connect") != null);
                 assertNull(find(shortText));

@@ -30,7 +30,11 @@ private func checkStorage() throws -> URL {
             try require(meta.st_uid == getuid() && meta.st_mode & S_IFMT == S_IFDIR)
         } else { try require(errno == ENOENT) }
     }
+    #if MM_VOICE
+    let identity = base.appendingPathComponent("ManjaroMobileChatVoice")
+    #else
     let identity = base.appendingPathComponent("ManjaroMobileChat")
+    #endif
     try require(lstat(identity.path, &meta) != 0 && errno == ENOENT)
     for fd in [STDIN_FILENO, STDOUT_FILENO] {
         try require(fstat(fd, &meta) == 0 && meta.st_mode & S_IFMT == S_IFIFO)
@@ -98,11 +102,94 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
     try require((image.representation(using: .png, properties: [:])?.count ?? 0) > 10_000)
 }
 
+#if MM_VOICE
+// The Android activity drives the complementary half of these barriers.
+// Use elapsed windows for media so neither UI blocks the other's audio pump
+// by reaching a minimum frame count first and waiting on the control pipe.
+@MainActor private func startAudioTest(_ model: Controller, _ audio: FakeVoiceDevice,
+                                      _ caller: Bool) throws {
+    let previous = audio.opens
+    let voice = model.voice
+    try wait { voice.phase == .ready }
+    try require(!audio.active && audio.closes == previous)
+    try barrier(6)
+    if !caller {
+        // The Android caller cancels before it sees the first call ID.
+        // Drain both notifications before testing an ordinary decline.
+        try barrier(13)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
+        try wait { voice.phase == .ready }
+        try require(!audio.active && audio.opens == previous)
+        try barrier(14)
+    }
+    if caller {
+        voice.call()
+    } else {
+        try wait { voice.phase == .ringing }
+        voice.end()
+    }
+    try wait { voice.phase == .ready }
+    try require(!audio.active && audio.opens == previous)
+    try barrier(7)
+    let received = audio.matched
+    if caller {
+        voice.call()
+    } else {
+        try wait { voice.phase == .ringing }
+        voice.answer()
+    }
+    try wait { voice.phase == .active && audio.active }
+    try barrier(8)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.2))
+    try require(audio.matched >= received + 10 && audio.mismatched == 0)
+    if caller {
+        voice.toggleMute()
+        try wait { voice.muted && !voice.mutePending }
+    }
+    try barrier(9)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+    let muted = audio.matched
+    let sent = audio.sent
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+    try require(caller ? audio.matched >= muted + 4 && audio.sent == sent
+                       : audio.matched == muted && audio.sent >= sent + 4)
+    try barrier(10)
+    if caller {
+        voice.toggleMute()
+        try wait { !voice.muted && !voice.mutePending }
+    }
+    try barrier(11)
+    let resumed = audio.matched
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.8))
+    try require(audio.active && audio.opens == previous + 1 && audio.matched >= resumed + 6)
+}
+
+@MainActor private func finishAudioTest(_ model: Controller, _ audio: FakeVoiceDevice,
+                                       _ caller: Bool) throws {
+    try require(model.voice.phase == .active && audio.active && audio.mismatched == 0)
+    if !caller {
+        // Simulate loss of foreground while the other end is still sending.
+        model.voice.setForeground(false)
+        try require(!audio.active)
+    }
+    try wait { model.voice.phase == .ready }
+    try require(!audio.active && audio.closes == audio.opens && model.state.phase == .connected)
+    model.voice.setForeground(true)
+    try barrier(12)
+}
+#endif
+
 @MainActor private func test(first: Bool, activity: Bool) throws {
     let base = try checkStorage()
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    #if MM_VOICE
+    try require(activity)
+    let audio = FakeVoiceDevice()
+    let model = Controller(audio: audio)
+    #else
     let model = Controller()
+    #endif
     let rect = NSRect(x: 0, y: 0, width: first ? 870 : 1010, height: first ? 630 : 710)
     let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -116,7 +203,11 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
     model.select(.relay)
     try draw(view)
     try require(model.state.phase == .offline && model.state.profile == .relay)
+    #if MM_VOICE
+    try require(!FileManager.default.fileExists(atPath: base.appendingPathComponent("ManjaroMobileChatVoiceRelay").path))
+    #else
     try require(!FileManager.default.fileExists(atPath: base.appendingPathComponent("ManjaroMobileChatRelay").path))
+    #endif
     model.select(.direct)
     model.selected = .loopback
     model.start()
@@ -163,6 +254,9 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
             try wait { model.state.phase == .connected }
             try require(model.state.peer == peer)
             try barrier(1)
+            #if MM_VOICE
+            try startAudioTest(model, audio, caller)
+            #endif
             for (index, text) in ["សួស្តី 🌿\nHello!", String(repeating: "🌏", count: 1024)].enumerated() {
                 let send = (index == 0) == caller
                 if send {
@@ -177,6 +271,9 @@ private func loopback(_ id: String, _ invite: String) throws -> String {
                 try draw(view)
                 try barrier(UInt8(2 + index))
             }
+            #if MM_VOICE
+            try finishAudioTest(model, audio, caller)
+            #endif
             if !caller { model.disconnect() }
             try wait { model.state.phase == .listening }
         }

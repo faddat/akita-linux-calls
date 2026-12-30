@@ -49,7 +49,8 @@ public final class UiSmoke extends Instrumentation {
 
     private void preflight() throws Exception {
         Context context = getTargetContext();
-        check(TARGET.equals(context.getPackageName()));
+        String id = context.getPackageName();
+        check(TARGET.equals(id) || (TARGET + ".voice").equals(id));
         boolean debug = (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         check(Build.SUPPORTED_ABIS.length != 0 && UiGuard.allowed(optIn, debug, Build.VERSION.SDK_INT,
                 Build.HARDWARE, Build.PRODUCT, Build.DEVICE, Build.FINGERPRINT, Build.SUPPORTED_ABIS[0]));
@@ -145,9 +146,10 @@ public final class UiSmoke extends Instrumentation {
     private void exercise() throws Exception {
         phase = "launch";
         deadline = SystemClock.elapsedRealtime() + 35000;
-        screen = startActivitySync(new Intent().setClassName(TARGET, TARGET + ".MainActivity")
+        String id = getTargetContext().getPackageName();
+        screen = startActivitySync(new Intent().setClassName(id, TARGET + ".MainActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        check(screen != null && TARGET.equals(screen.getPackageName()));
+        check(screen != null && id.equals(screen.getPackageName()));
         phase = "home";
         await(root -> visible(find(root, "Manjaro Mobile Chat")) && find(root, LOOP) != null);
         checkMode(false);

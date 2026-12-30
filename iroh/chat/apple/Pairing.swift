@@ -160,6 +160,12 @@ struct LocalPanel: View {
                     Text("Local").tag(Profile.direct)
                     Text("Internet relay").tag(Profile.relay)
                 }.pickerStyle(.segmented).labelsHidden()
+                #if MM_VOICE
+                Text(model.state.profile == .relay
+                     ? "Internet relay supports text only."
+                     : "Calls are optional. Only Call or Answer asks for microphone access.")
+                    .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                #endif
                 if model.state.profile == .relay {
                     Label("Internet required", systemImage: "globe").font(.headline).foregroundStyle(Ink.jade)
                     Text("The n0 public relay can see your IP address and chat ID, plus traffic timing and volume. Message content is encrypted.")

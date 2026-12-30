@@ -20,11 +20,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Serialize starts, commands, polling and shutdown across activity lifetimes. */
 final class Session {
     interface Listener {
         void events(List<JSONObject> batch);
+        void frame(JSONObject event, long polled);
         void failed(String reason);
     }
 
@@ -40,6 +42,9 @@ final class Session {
     private final Listener listener;
     private volatile boolean closed;
     private final Runnable poll = this::drain;
+    private final FrameSlot pendingFrame = new FrameSlot();
+    private final AtomicBoolean failing = new AtomicBoolean();
+    private boolean quickPoll; // set and read on main
 
     Session(Listener listener) {
         this.listener = listener;
@@ -101,7 +106,7 @@ final class Session {
             }
             try {
                 File dir = privateRoot(app, profile.directory);
-                byte[] request = json("start", profile.startFields(dir.getAbsolutePath(), bind));
+                byte[] request = json("start", VoiceFeature.startFields(profile, dir.getAbsolutePath(), bind));
                 if (closed) return;
                 owner = this;
                 if (Bridge.start(request) != 0) { fail("invalid_start"); return; }
@@ -117,39 +122,66 @@ final class Session {
     void command(String type, Object... fields) {
         byte[] request = json(type, fields);
         IO.post(() -> {
-            try {
-                if (!closed && (owner != this || Bridge.command(request) != 0)) fail("queue_failed");
-            } catch (RuntimeException | LinkageError e) {
-                fail("queue_failed");
-            } finally {
-                Arrays.fill(request, (byte)0);
-            }
+            try { submit(request); }
+            finally { Arrays.fill(request, (byte)0); }
         });
     }
 
+    private void submit(byte[] request) {
+        try {
+            if (!closed && !failing.get() && (owner != this || Bridge.command(request) != 0))
+                fail("queue_failed");
+        } catch (RuntimeException | LinkageError e) {
+            fail("queue_failed");
+        }
+    }
+
+    void voicePolling(boolean enabled) { quickPoll = enabled; }
+
+    void frame(byte[] request, FrameSlot.Guard guard) {
+        if (closed || failing.get()) {
+            Arrays.fill(request, (byte)0);
+            return;
+        }
+        if (!pendingFrame.offer(request, IO::post, guard, this::submit)) fail("queue_failed");
+    }
+
     private void drain() {
-        if (closed || owner != this) return;
+        if (closed || failing.get() || owner != this) return;
         List<JSONObject> batch = new ArrayList<>();
+        long received = 0;
+        JSONObject newest = null;
         try {
             for (int n = 0; n < 32 && !closed; n++) {
                 byte[] event = Bridge.poll();
                 if (event == null) break;
-                batch.add(decode(event));
+                long now = System.nanoTime();
+                JSONObject item = decode(event);
+                if (VoiceFeature.ENABLED && "voice_frame".equals(item.optString("type"))) {
+                    newest = item;
+                    received = now;
+                } else batch.add(item);
             }
         } catch (Exception | LinkageError e) {
             fail("protocol");
             return;
         }
         // At most one undelivered batch, even while the UI is busy.
+        JSONObject frame = newest;
+        long polled = received;
         MAIN.post(() -> {
-            if (closed) return;
+            if (closed || failing.get()) return;
             if (!batch.isEmpty()) listener.events(batch);
-            if (!closed) IO.postDelayed(poll, 80);
+            // Control events and text rendering may end a call or stall the UI.
+            if (!closed && !failing.get() && frame != null && System.nanoTime() - polled < 80_000_000L)
+                listener.frame(frame, polled);
+            if (!closed) IO.postDelayed(poll, quickPoll ? 12 : 80);
         });
     }
 
     private void fail(String reason) {
-        MAIN.post(() -> { if (!closed) listener.failed(reason); });
+        if (failing.compareAndSet(false, true))
+            MAIN.post(() -> { if (!closed) listener.failed(reason); });
     }
 
     void close() {

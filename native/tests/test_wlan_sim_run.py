@@ -22,10 +22,14 @@ LABELS = (b"QEMU_ONLY SOFTWARE_RADIOS MANJARO_ROOT SYSTEMD WPA2_AP DHCP_AND_DNS_
           b"SEAT_WPA2_CHAT_OUT SEAT_RETIRED SEAT_SUCCESS").split() + [b"END OK"]
 RECORDS = [b"[   23.305124] python3[81]: WL: " + label + b"\r\n" for label in LABELS]
 OUTPUT = b"unrelated guest text\n" + b"".join(RECORDS)
+ANDROID_ROOT = b"WL: ANDROID_ROOT\r\n"
+ART_BRIDGE = b"WL: SEAT_ART_BRIDGE\r\n"
+ART_OUTPUT = OUTPUT.replace(b"MANJARO_ROOT\r\n", b"MANJARO_ROOT\r\n" + ANDROID_ROOT)
+ART_OUTPUT = ART_OUTPUT.replace(b"SEAT_IROH_TWO_PEERS\r\n", b"SEAT_IROH_TWO_PEERS\r\n" + ART_BRIDGE)
 
 
 class Console(unittest.TestCase):
-    def observe(self, data, *, code=None, width=7, art=False):
+    def observe(self, data, *, code=None, width=7, art=False, voice=False):
         vm = Mock()
         vm.poll.return_value = vm.wait.return_value = code
         stream = io.BytesIO(data)
@@ -37,10 +41,7 @@ class Console(unittest.TestCase):
 
         with patch.object(sim.select, "select", select), patch.object(sim.os, "read", lambda *_: stream.read(width)), \
                 patch.object(sim.time, "monotonic", return_value=1):
-            if art:
-                sim.observe(vm, art=True)
-            else:
-                sim.observe(vm)
+            sim.observe(vm, art=art, voice=voice)
         self.assertEqual(intervals[0], 180)
         self.assertEqual(intervals[-1], .5)
 
@@ -49,10 +50,7 @@ class Console(unittest.TestCase):
         self.observe(OUTPUT.replace(b"\r\n", b"\n"), code=0)
 
     def test_android_requires_both_additional_markers_in_order(self):
-        root = b"WL: ANDROID_ROOT\r\n"
-        bridge = b"WL: SEAT_ART_BRIDGE\r\n"
-        serial = OUTPUT.replace(b"MANJARO_ROOT\r\n", b"MANJARO_ROOT\r\n" + root)
-        serial = serial.replace(b"SEAT_IROH_TWO_PEERS\r\n", b"SEAT_IROH_TWO_PEERS\r\n" + bridge)
+        root, bridge, serial = ANDROID_ROOT, ART_BRIDGE, ART_OUTPUT
         self.observe(serial, width=1, art=True)
         with self.assertRaises(ValueError):
             self.observe(serial)
@@ -62,6 +60,26 @@ class Console(unittest.TestCase):
                         serial.replace(b"WL: SEAT_DECLINED\r\n", b""), serial + b"Kernel panic"):
             with self.subTest(size=len(invalid)), self.assertRaises(ValueError):
                 self.observe(invalid, art=True)
+
+    def test_voice_requires_both_calls_before_their_chat_markers(self):
+        incoming = b"WL: SEAT_WPA2_VOICE_IN\r\n"
+        outgoing = b"WL: SEAT_WPA2_VOICE_OUT\r\n"
+        chat_in = RECORDS[LABELS.index(b"SEAT_WPA2_CHAT_IN")]
+        chat_out = RECORDS[LABELS.index(b"SEAT_WPA2_CHAT_OUT")]
+        for art, base in ((False, OUTPUT), (True, ART_OUTPUT)):
+            serial = base.replace(chat_in, incoming + chat_in).replace(chat_out, outgoing + chat_out)
+            self.observe(serial, width=1, art=art, voice=True)
+            with self.assertRaises(ValueError):
+                self.observe(serial, art=art)
+            with self.assertRaises(ValueError):
+                self.observe(serial, art=not art, voice=True)
+            for invalid in (base, serial.replace(incoming, b""), serial.replace(outgoing, b""),
+                            serial.replace(incoming, incoming*2), serial.replace(incoming, outgoing),
+                            serial.replace(incoming + chat_in, chat_in + incoming),
+                            serial.replace(outgoing + chat_out, chat_out + outgoing),
+                            serial.replace(chat_in, b""), serial.replace(outgoing, b"WL: SEAT_VOICE_FAILED\n")):
+                with self.subTest(art=art, size=len(invalid)), self.assertRaises(ValueError):
+                    self.observe(invalid, art=art, voice=True)
 
     def test_reject_missing_reordered_and_repeated_steps(self):
         for index in range(len(RECORDS)):
@@ -125,6 +143,29 @@ class Runner(unittest.TestCase):
 
     def invoke_android(self, addon):
         return sim.main([str(self.folder), "--accel", "tcg", "--android-runtime", str(addon)])
+
+    def test_voice_is_opt_in_and_never_adds_host_audio(self):
+        self.align_base()
+        for art in (False, True):
+            args = [str(self.folder), "--voice", "--accel", "tcg"]
+            options = {"voice": True}
+            if art:
+                args += ["--android-runtime", str(self.addon())]
+                options["art"] = True
+            self.assertEqual(sim.main(args), 0)
+            self.observe.assert_called_with(self.vm, **options)
+            expected = sim.command("tcg", art=art)
+            self.assertNotIn("wlab.voice", expected[-1])
+            expected[-1] += " wlab.voice=1"
+            argv = self.popen.call_args.args[0]
+            self.assertEqual(argv, expected)
+            self.assertTrue(set(argv).isdisjoint({"-audio", "-audiodev", "-soundhw", "-usb", "-netdev"}))
+            self.assertEqual(argv[argv.index("-nic")+1], "none")
+            self.assertNotIn("sound", " ".join(argv))
+        self.assertEqual(self.output.getvalue().splitlines(), [
+            "PASS. Synthetic voice and chat over simulated Wi-Fi in QEMU.",
+            "PASS. APK bridge, synthetic voice and chat over simulated Wi-Fi in QEMU. No Android UI or device.",
+        ])
 
     def test_verified_runtime_only_appended_to_copy(self):
         self.align_base()

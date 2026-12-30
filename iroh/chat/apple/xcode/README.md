@@ -36,7 +36,26 @@ The device target uses `Info.plist` with a camera purpose string for
 **Scan QR**. The Simulator uses `Info-Simulator.plist` and excludes the
 live scanner. Keep both files in the project. Camera access is optional
 and requested only when you choose **Scan QR** on an iPhone or iPad.
-Neither target requires microphone or photo library permission.
+The standard project has no microphone or photo library permission.
+
+## Optional Voice Lab
+
+For [foreground calls](../README.md#optional-voice-lab), use a **different**
+project folder and the two iOS archives built with `--voice`.
+
+```sh
+PROJECT="$HOME/ManjaroVoiceLab"
+python3 xcode/generate.py --voice "$VOICE_LIBS" "$PROJECT"
+```
+
+The project and scheme remain **ManjaroMobileChat**. The installed app
+is **Manjaro Voice Lab** and its product is `ManjaroVoiceLab.app`. Choose
+a distinct bundle ID for this app to keep both installations and their
+identities separate. The generator enables `MM_VOICE` in Debug and Release
+and includes a microphone purpose string in both platform plists.
+Only **Call** or **Answer** can request microphone access. Voice is
+available in **Local** chats with another compatible app. There is no
+background audio mode or photo library permission.
 
 ## Run on your device
 

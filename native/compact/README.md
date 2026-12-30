@@ -59,6 +59,42 @@ still works. Internet relay requires Internet access, unavailable in this
 preview. Omit `--pair` for a single offline phone. The `--headless` option
 only runs the virtual machines. It cannot complete interactive enrollment.
 
+## Silent call preview
+
+The optional **Call Preview** runs the same chat GUI and Iroh call
+protocol on a private pair of virtual phones. It generates and checks a
+known pattern of samples on each side. It never opens an audio device.
+Use this profile only with `--pair`. It rejects a single offline phone,
+physical hardware, relay mode and any other network layout.
+
+Use the [build instructions](#build-from-a-trusted-apps-stage) below with
+the Linux executable from the [voice build](../../iroh/chat/build/#optional-voice-builds)
+and its own trusted hash. Use a new folder for this version.
+
+```sh
+"$repo/native/compact/assemble.sh" virt "$src" "$kernel" "$PWD/compact-calls" --silent-calls
+python3 -IB "$repo/native/compact/verify.py" "$PWD/compact-calls/boot" \
+  --mode virt --silent-calls --ramdisk-only --enroll-build "$PWD/compact-calls/build" \
+  --chat-sha256 "$AKITA_CHAT_SHA256"
+```
+
+Transfer `boot/` and `SHA256SUMS` privately and [launch both phones](#try-two-phones).
+Open the chat icon on each. **Silent preview** appears on the first screen.
+Tap **Start sharing**, exchange invites, connect and compare both IDs as above.
+
+1. Tap **Call** on one phone. On the other, tap **Answer** within 25 seconds.
+   Check for **Test frames received** on both. A connected chat by itself
+   cannot produce that label.
+2. Type a message and wait for **Delivered**. Reply while the call is open.
+3. Tap **Mute**. After five seconds the other phone should show
+   **No incoming audio**. Tap **Unmute** and watch that notice clear.
+4. Tap **End call**. Try a return call and **Decline**. Both messages stay
+   visible until the chat ends. Closing either virtual phone clears both.
+
+The image verifier compares the special launcher and both test files to
+the checkout. It also checks for the voice feature markers. Verify the
+helper digest independently. These checks cannot establish hardware audio.
+
 ## Build from a trusted apps stage
 
 Use an unprivileged account in a dedicated disposable Debian ARM64 VM.

@@ -55,6 +55,7 @@ class LinuxUITests(unittest.TestCase):
         ui = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"gi": Mock(), "gi.repository": repo}), patch.object(sys, "path", sys.path[:]):
             spec.loader.exec_module(ui)
+        self.ui = ui
         self.chat = ui.chat
         self.endpoint = self.enterContext(patch.object(ui.chat, "Endpoint"))
         self.child = self.endpoint.return_value
@@ -287,6 +288,31 @@ class LinuxUITests(unittest.TestCase):
         self.assertEqual(self.idle_add.call_count, 1)
         self.assertEqual(len(self.app.bubbles), 3)
 
+    def test_open_touch_keyboard_on_release_and_place_caret_in_existing_draft(self):
+        view, window, caret = MagicMock(), MagicMock(), MagicMock()
+        window.get_width.return_value, window.get_height.return_value = 180, 44
+        view.has_focus.return_value = False
+        view.window_to_buffer_coords.return_value = (81, 22)
+        view.get_iter_at_location.return_value = (True, caret)
+        kind = self.ui.Gdk.EventType
+        event = SimpleNamespace(button=1, type=kind.BUTTON_PRESS, x=73.2, y=18.9, window=window)
+        self.assertTrue(self.ui.focus_composer(view, event))
+        view.grab_focus.assert_not_called()
+        event.type = kind.BUTTON_RELEASE
+        self.assertTrue(self.ui.focus_composer(view, event))
+        view.window_to_buffer_coords.assert_called_once_with(view.get_window_type(window), 73, 18)
+        view.get_iter_at_location.assert_called_once_with(81, 22)
+        view.get_buffer().place_cursor.assert_called_once_with(caret)
+        view.grab_focus.assert_called_once()
+        view.reset_mock()
+        event.y = 44
+        self.assertTrue(self.ui.focus_composer(view, event))
+        event.y, event.button = 20, 3
+        self.assertFalse(self.ui.focus_composer(view, event))
+        view.has_focus.return_value, event.button = True, 1
+        self.assertFalse(self.ui.focus_composer(view, event))
+        view.grab_focus.assert_not_called()
+
     def test_decline_accept_and_receipts(self):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(output):
@@ -302,6 +328,7 @@ class LinuxUITests(unittest.TestCase):
             self.child.send.assert_called_with(dict(type="accept", peer=FRIEND))
             self.assertIsNone(self.app.editor)
             self.receive(dict(type="connected", peer=FRIEND))
+            self.app.send_button.set_focus_on_click.assert_called_with(False)
             buf = self.app.editor.get_buffer()
             buf.get_char_count.return_value = 1025
             buf.get_text.return_value = "🙂" * 1025

@@ -80,6 +80,8 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage.configure(self.root, self.root, self.root, mode, usb, {})
         self.assertFalse((self.root / stage.LIB).exists())
+        with self.assertRaisesRegex(ValueError, "Silent calls"):
+            stage.configure(self.root, self.root, self.root, "akita", False, {}, silent=True)
         with self.assertRaisesRegex(ValueError, "Unsupported compact mode"):
             stage.configure(self.root, self.root, self.root, "virt", False, {}, wireless=[self.root, self.root])
 
@@ -87,6 +89,8 @@ class ProfileTests(unittest.TestCase):
         path = stage.HERE / "assemble.sh"
         for args in ([], ["other", "s", "k", "t"], ["virt", "s", "k", "t", "--usb-network"],
                      ["virt", "s", "k", "t", "--wifi-lan", "/one", "/two"],
+                     ["akita", "s", "k", "t", "--silent-calls"],
+                     ["virt", "s", "k", "t", "--silent-calls", "--wifi-lan", "/one", "/two"],
                      ["akita", "s", "k", "t", "--wifi-lan", "relative", "/two"],
                      ["akita", "s", "k", "t", "--usb-network", "--wifi-lan", "/one"],
                      ["akita", "s", "k", "t", "--flash"]):

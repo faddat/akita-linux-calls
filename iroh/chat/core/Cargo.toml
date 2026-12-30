@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.91"
 publish = false
 
+[features]
+voice = []
+
 [lib]
 name = "mm_chat"
 crate-type = ["rlib", "staticlib"]

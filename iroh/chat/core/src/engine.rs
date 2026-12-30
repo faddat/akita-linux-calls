@@ -2,7 +2,6 @@
 use std::{
     collections::VecDeque,
     net::{SocketAddr, SocketAddrV4},
-    sync::mpsc::SyncSender,
     time::Duration,
 };
 
@@ -25,12 +24,19 @@ use crate::{
     relay,
 };
 
-type Commands = Receiver<Result<Command>>;
-type Output = SyncSender<String>;
+pub(crate) struct Commands {
+    pub(crate) chat: Receiver<Result<Command>>,
+    #[cfg(feature = "voice")]
+    pub(crate) calls: crate::voice::Router,
+}
+pub(crate) type Output = tokio::sync::mpsc::Sender<crate::Event>;
 
-fn emit(events: &Output, value: serde_json::Value) -> Result<()> {
+pub(crate) fn emit(events: &Output, value: serde_json::Value) -> Result<()> {
     events
-        .try_send(value.to_string())
+        .try_send(crate::Event {
+            data: value.to_string(),
+            expires: None,
+        })
         .map_err(|_| "event_queue_full")
 }
 
@@ -44,6 +50,8 @@ fn check_idle(events: &Output, cmd: Result<Command>, connected: bool) -> Result<
         Ok(Command::Connect { .. }) => "busy",
         Ok(Command::Send { .. }) if !connected => "not_connected",
         Ok(Command::Accept { .. } | Command::Decline { .. }) => "wrong_peer",
+        #[cfg(feature = "voice")]
+        Ok(Command::Voice(_)) => return Ok(()), // Late frame after a hangup.
         _ => "invalid_command",
     };
     error(events, code)
@@ -79,7 +87,7 @@ async fn consent(
                     _ => Err("protocol"),
                 }
             }
-            cmd = input.recv() => match cmd.ok_or("cancelled")? {
+            cmd = input.chat.recv() => match cmd.ok_or("cancelled")? {
                 Ok(Command::Accept { peer }) if inbound && peer == remote =>
                     return link::write(&mut link.tx, &[link::ACCEPT]).await,
                 Ok(Command::Decline { peer }) if inbound && peer == remote =>
@@ -91,9 +99,28 @@ async fn consent(
     }
 }
 
-async fn chat(ep: &Endpoint, link: &mut Link, input: &mut Commands, events: &Output) -> Result<()> {
+async fn chat(
+    ep: &Endpoint,
+    link: &mut Link,
+    input: &mut Commands,
+    events: &Output,
+    inbound: bool,
+    voice: bool,
+) -> Result<()> {
     let peer = link.conn.remote_id().to_string();
     emit(events, json!({"type":"connected","peer":peer}))?;
+    #[cfg(feature = "voice")]
+    let _calls = if voice {
+        Some(
+            input
+                .calls
+                .start(link.conn.clone(), inbound, events.clone())?,
+        )
+    } else {
+        None
+    };
+    #[cfg(not(feature = "voice"))]
+    let _ = (inbound, voice);
     let mut waiting = VecDeque::new();
     let (mut last_tx, mut last_rx) = (0u32, 0u32);
     loop {
@@ -108,7 +135,7 @@ async fn chat(ep: &Endpoint, link: &mut Link, input: &mut Commands, events: &Out
                 more = ep.accept() => more.ok_or("lost")?.refuse(),
                 _ = tokio::time::sleep_until(oldest.unwrap_or_else(Instant::now)), if oldest.is_some() =>
                     return Err("timeout"),
-                cmd = input.recv() => match cmd.ok_or("lost")? {
+                cmd = input.chat.recv() => match cmd.ok_or("lost")? {
                     Ok(Command::Send { tag, text }) if tag > last_tx && waiting.len() < 32 => {
                         link::send(&mut link.tx, tag, &text).await?;
                         last_tx = tag;
@@ -150,6 +177,7 @@ async fn session(
     inbound: bool,
     input: &mut Commands,
     events: &Output,
+    voice: bool,
 ) -> &'static str {
     let (reason, signal) = match consent(ep, &mut link, inbound, input, events).await {
         Err(code) => {
@@ -162,7 +190,7 @@ async fn session(
             };
             (code, signal)
         }
-        Ok(()) => match chat(ep, &mut link, input, events).await {
+        Ok(()) => match chat(ep, &mut link, input, events, inbound, voice).await {
             Ok(()) => ("ended", Some(link::END)),
             Err(code) => (code, None),
         },
@@ -182,7 +210,7 @@ async fn dial(ep: &Endpoint, dest: Invite, input: &mut Commands, events: &Output
         tokio::select! {
             result = &mut task => return result.map_err(|_| "timeout")?,
             more = ep.accept() => more.ok_or("lost")?.refuse(),
-            msg = input.recv() => match msg.ok_or("lost")? {
+            msg = input.chat.recv() => match msg.ok_or("lost")? {
                 Ok(Command::Disconnect {}) => return Err("cancelled"),
                 other => check_idle(events, other, false)?,
             }
@@ -190,7 +218,13 @@ async fn dial(ep: &Endpoint, dest: Invite, input: &mut Commands, events: &Output
     }
 }
 
-async fn listen(ep: &Endpoint, local: Invite, mut input: Commands, events: &Output) -> Result<()> {
+async fn listen(
+    ep: &Endpoint,
+    local: Invite,
+    mut input: Commands,
+    events: &Output,
+    voice: bool,
+) -> Result<()> {
     let mut ready = json!({"type":"ready","id":local.id.to_string(),"invite":local.encode()});
     match &local.route {
         Route::Direct(addr) => ready["addr"] = json!(addr.to_string()),
@@ -207,7 +241,7 @@ async fn listen(ep: &Endpoint, local: Invite, mut input: Commands, events: &Outp
     let mut inbound = JoinSet::new();
     loop {
         let (pending, remote) = tokio::select! {
-            item = input.recv() => {
+            item = input.chat.recv() => {
                 let Some(item) = item else { return Ok(()) };
                 match item {
                     Ok(Command::Connect { invite }) => match Invite::parse(&invite, &local) {
@@ -247,7 +281,7 @@ async fn listen(ep: &Endpoint, local: Invite, mut input: Commands, events: &Outp
         };
         inbound.shutdown().await;
         let reason = match pending {
-            Ok(link) => session(ep, link, remote, &mut input, events).await,
+            Ok(link) => session(ep, link, remote, &mut input, events, voice).await,
             Err(code) => code,
         };
         emit(events, json!({"type":"disconnected","reason":reason}))?;
@@ -260,10 +294,14 @@ pub async fn run(
     events: &Output,
     stop: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<()> {
+    #[cfg(feature = "voice")]
+    let voice = matches!(&config, Command::Start(Start::Local { voice: true, .. }));
+    #[cfg(not(feature = "voice"))]
+    let voice = false;
     let (dir, local) = match config {
-        Command::Start(Start::Local { dir, bind, port }) if config::allowed(bind) => {
-            (dir, Some(SocketAddrV4::new(bind, port)))
-        }
+        Command::Start(Start::Local {
+            dir, bind, port, ..
+        }) if config::allowed(bind) => (dir, Some(SocketAddrV4::new(bind, port))),
         Command::Start(Start::Relay {
             dir,
             profile: RelayOnly::Relay,
@@ -274,12 +312,19 @@ pub async fn run(
     let mut token = [0u8; 16];
     getrandom::fill(&mut token).map_err(|_| "identity_failed")?;
     let quic = QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(1u32.into())
+        .max_concurrent_bidi_streams((if voice { 2u32 } else { 1u32 }).into())
         .max_concurrent_uni_streams(0u32.into())
         .stream_receive_window(64_000u32.into())
         .max_idle_timeout(Some(VarInt::from_u32(25_000).into()))
-        .keep_alive_interval(Duration::from_secs(6))
-        .build();
+        .keep_alive_interval(Duration::from_secs(6));
+    #[cfg(feature = "voice")]
+    let quic = if voice {
+        quic.datagram_send_buffer_size(3 * crate::voice::PACKET)
+            .datagram_receive_buffer_size(Some(8 * crate::voice::PACKET))
+    } else {
+        quic
+    };
+    let quic = quic.build();
     let builder = Endpoint::builder(presets::Minimal)
         .secret_key(identity)
         .alpns(vec![link::ALPN.to_vec()])
@@ -328,7 +373,7 @@ pub async fn run(
             };
             tokio::select! {
                 _ = &mut stop => Ok(()),
-                result = listen(&ep, local, input, events) => result,
+                result = listen(&ep, local, input, events, voice) => result,
             }
         }
         (None, []) => {
@@ -350,7 +395,7 @@ pub async fn run(
                 };
                 tokio::select! {
                     _ = relay::lost(&ep, url) => Err("relay_lost"),
-                    result = listen(&ep, invite, input, events) => result,
+                    result = listen(&ep, invite, input, events, false) => result,
                 }
             };
             tokio::select! {

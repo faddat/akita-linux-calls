@@ -89,7 +89,7 @@ def stage(bundle, work, *, android_runtime=None):
         addon.unlink()
 
 
-def command(accel, *, art=False):
+def command(accel, *, art=False, voice=False):
     check(accel in ("hvf", "tcg", "kvm"))
     return [
         "qemu-system-aarch64", "-no-user-config", "-nodefaults", "-machine", f"virt,accel={accel}",
@@ -101,17 +101,20 @@ def command(accel, *, art=False):
         "-no-reboot", "-kernel", "Image", "-initrd", "lab.cpio",
         "-append", "console=ttyAMA0 rdinit=/init net.ifnames=0 wlab.virtual=1 loglevel=4 "
                    "systemd.log_target=console systemd.log_level=notice systemd.unit=wlab.target panic=0"
-                   + (" wlab.art=1" if art else ""),
+                   + (" wlab.art=1" if art else "") + (" wlab.voice=1" if voice else ""),
     ]
 
 
-def observe(vm, *, art=False):
+def observe(vm, *, art=False, voice=False):
     # A journal prefix may precede WL:. Require exact complete records even
     # when the pipe splits a marker. Never echo or save any guest output.
     steps = list(STEPS)
     if art:
         steps.insert(steps.index(b"MANJARO_ROOT") + 1, b"ANDROID_ROOT")
         steps.insert(steps.index(b"SEAT_IROH_TWO_PEERS") + 1, b"SEAT_ART_BRIDGE")
+    if voice:
+        steps.insert(steps.index(b"SEAT_WPA2_CHAT_IN"), b"SEAT_WPA2_VOICE_IN")
+        steps.insert(steps.index(b"SEAT_WPA2_CHAT_OUT"), b"SEAT_WPA2_VOICE_OUT")
     deadline = time.monotonic() + 180
     tail, step, total = b"", 0, 0
     while (remaining := deadline - time.monotonic()) > 0:
@@ -141,6 +144,8 @@ def run(args):
         work = Path(tmp).resolve()
         stage(args.bundle, work, android_runtime=args.android_runtime)
         options = {"art": True} if args.android_runtime is not None else {}
+        if args.voice:
+            options["voice"] = True
         env = {"PATH": os.environ["PATH"], "TMPDIR": str(work), "HOME": str(work)}
         argv = command(args.accel or preview.accelerator(), **options)
         with subprocess.Popen(argv, cwd=work, env=env,
@@ -156,6 +161,7 @@ def main(argv=None):
     parser.add_argument("bundle", type=Path, help="Absolute path to the private simulation bundle")
     parser.add_argument("--accel", choices=("hvf", "tcg", "kvm"))
     parser.add_argument("--android-runtime", type=Path, help="Absolute path to a private APK bridge add-on")
+    parser.add_argument("--voice", action="store_true", help="Check voice calls with synthetic audio and no playback")
     args = parser.parse_args(argv)
 
     def interrupt(*_):
@@ -171,7 +177,11 @@ def main(argv=None):
     finally:
         os.umask(mask)
         signal.signal(signal.SIGTERM, previous)
-    if args.android_runtime is not None:
+    if args.voice and args.android_runtime is not None:
+        print("PASS. APK bridge, synthetic voice and chat over simulated Wi-Fi in QEMU. No Android UI or device.")
+    elif args.voice:
+        print("PASS. Synthetic voice and chat over simulated Wi-Fi in QEMU.")
+    elif args.android_runtime is not None:
         print("PASS. APK bridge and two-way chat over simulated Wi-Fi in QEMU. No Android UI or device.")
     else:
         print("PASS. Simulated Wi-Fi and two-way chat completed in QEMU.")

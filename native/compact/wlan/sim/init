@@ -15,12 +15,13 @@ mount -t devpts devpts /dev/pts
 
 printf 'linux,dummy-virt\000' | cmp -s - /proc/device-tree/compatible
 test "$(uname -r)" = "$(cat /etc/wlab-kernel.release)"
-virtual= target= art=
+virtual= target= art= voice=
 set -f
 for arg in $(cat /proc/cmdline); do
     case "$arg" in
         wlab.virtual=1) test -z "$virtual"; virtual=yes ;;
         wlab.art=1) test -z "$art"; art=yes ;;
+        wlab.voice=1) test -z "$voice"; voice=yes ;;
         systemd.unit=wlab.target) test -z "$target"; target=yes ;;
         console=ttyAMA0|rdinit=/init|net.ifnames=0|loglevel=4|systemd.log_target=console|systemd.log_level=notice|panic=0) ;;
         *) exit 1 ;;

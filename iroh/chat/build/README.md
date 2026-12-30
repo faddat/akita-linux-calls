@@ -39,6 +39,23 @@ python3 -I -B iroh/tests/test_chat_build.py
 
 The original manifests and registry sources stay untouched. Only the macOS project copy uses [the existing polling monitor recipe](../../build/MAC.md). It validates the locked netwatch 0.20.3 archive before substituting that crate's own polling backend. iOS, simulator, Android, and Linux use the unmodified registry dependency. The recipe remaps the Rust sysroot, the home directory, private source and Cargo paths, and the selected NDK path in Rust and native compiler output. It removes producer debug records with `llvm-strip --strip-debug` before linking the C check. A final byte scan rejects remaining macOS home or private build path markers in any output. This scan covers the core artifacts only. Check the final app separately after linking client code. Separate release invocations may produce different hashes because of SDK, compiler, and build-directory differences.
 
+## Optional voice builds
+
+Pass `--voice` to include foreground calls and the version probe. Keep this
+output separate. The clients also require their own `--voice` option.
+
+```sh
+python3 -IB iroh/chat/build/build.py "$HOME/mm-voice" --voice \
+  --ndk "$ANDROID_NDK_HOME" --linux-cache "$IROH_CROSS_CACHE"
+"$HOME/mm-voice/mac/mm-chat" --voice-version
+python3 -IB iroh/chat/tests/voice.py "$HOME/mm-voice/mac/mm-chat" \
+  --legacy "$HOME/mm-chat-apple/mac/mm-chat" --timeout --blocked-reader
+```
+
+The version probe prints `1` without starting an endpoint. The [voice
+check](../VOICE.md#test-without-live-audio) uses temporary identities on
+loopback. The voice link check also resolves `mm_voice_version`.
+
 ## Integration checks
 
 The wrapper links [link.c](link.c) against each static archive and checks the command-line binary formats. The link tests resolve all five C functions without starting an endpoint. The Apple link uses CoreFoundation, Foundation, Security, SystemConfiguration, iconv, objc, and resolv. Add Network for iOS and its simulator. Android performs a shared-library link with no undefined references and 16 KiB page alignment. Link the JNI adapter against the static archive and Android's log, android, dl, and m libraries. A final app still needs the platform client, packaging, runtime permissions and an end-to-end test. The Linux and macOS commands use `mm-chat --stdio` with the JSON protocol in the API document.

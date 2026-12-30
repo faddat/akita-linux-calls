@@ -34,7 +34,8 @@ The test supplies its own early init, service startup and input fixtures.
 It never runs the Pixel driver startup or shutdown hooks. This leaves the
 physical radio, RF controls, regulatory behavior, UI gestures, Wi-Fi
 coverage, Internet, cellular data and power management unverified.
-The voice lab is separate.
+The default run checks text chat. You can also opt into the
+[silent voice test](#silent-voice-test).
 
 ## Prepare an offline bundle
 
@@ -177,3 +178,34 @@ launches the test class as UID 1000 in the isolated access point namespace.
 The class calls the APK’s own bridge. Stale base images built without the
 ART option in their init script refuse the extra boot flag. Rebuild the
 base bundle with the current sources if the checks stop there.
+
+## Silent voice test
+
+Use `--voice` to check call signaling and two-way voice data over the
+same simulated WPA2 link. Build a fresh base bundle using the current
+guest scripts and a compact root that already includes a voice-capable
+`/usr/local/bin/mm-chat`. For the ART variant, also rebuild the separate
+add-on with a voice-capable APK and its matching ARM64 library. The
+runner uses the clients in those archives and never installs software.
+
+Run the first command for two Manjaro clients or the second for Manjaro
+and the APK bridge.
+
+```sh
+python3 -IB native/compact/wlan/sim/run.py "$BUNDLE" --voice
+python3 -IB native/compact/wlan/sim/run.py "$BUNDLE" --voice --android-runtime "$ADDON"
+```
+
+Only `--voice` adds `wlab.voice=1`. In each chat direction the receiver
+declines the first call and explicitly answers the next. Both peers send
+synthetic 640-byte PCM frames at 20 ms intervals. The test checks that
+muting the caller suppresses its frames while the other peer continues
+sending, then checks both directions again after unmuting. Each active
+direction must deliver at least 12 of 24 frames per phase with matching
+bytes. The peers hang up before exchanging text.
+
+The host requires 26 ordered markers for two Manjaro clients or 28 with
+the APK bridge. Each voice result must immediately precede its matching
+chat result. QEMU has no audio device, and the test uses no microphone,
+recordings or playback. Physical audio routing, call quality and Android
+UI behavior remain untested here.

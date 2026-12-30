@@ -21,6 +21,9 @@ SOURCE = ROOT / "src" / PACKAGE
 TESTS = ROOT / "tests"
 QR = ROOT / "qr"
 CAMERA = QR / "camera"
+VOICE = ROOT / "voice"
+JAVA_PACKAGE = ".".join(PACKAGE.parts)
+VOICE_PACKAGE = JAVA_PACKAGE + ".voice"
 ZXING_BYTES = 630132
 ZXING_SHA256 = "79f35eddfe9d72b3a0c84324a712d6fd4c14263e34cff15cb2ab1f3fad6e5392"
 SDK = Path(
@@ -100,7 +103,7 @@ def verified_core(path):
     return data
 
 
-def host_checks(home, zxing, camera):
+def host_checks(home, zxing, camera, voice=False):
     classes = Path("host")
     javac(
         classes,
@@ -130,6 +133,7 @@ def host_checks(home, zxing, camera):
             "-I",
             inc / ("darwin" if mac else "linux"),
             *options,
+            *(["-DMM_VOICE"] if voice else []),
             ROOT / "bridge.c",
             TESTS / "mock_core.c",
             "-o",
@@ -143,6 +147,13 @@ def host_checks(home, zxing, camera):
         "org.manjaro.mobile.chat.HostChecks",
     )
     run("java", "-cp", classes, "org.manjaro.mobile.chat.UiGuardChecks")
+
+    if voice:
+        tests = Path("voice-checks")
+        javac(tests, ".", SOURCE / "Model.java", SOURCE / "FrameSlot.java",
+              VOICE / "VoiceState.java", VOICE / "VoiceAudio.java",
+              TESTS / "SyntheticVoice.java", TESTS / "VoiceChecks.java")
+        run("java", "-cp", tests, "org.manjaro.mobile.chat.VoiceChecks")
 
     if zxing:
         tests = Path("qr-checks")
@@ -181,7 +192,50 @@ def camera_manifest(path=Path("AndroidManifest.xml")):
     return path
 
 
-def app(name, manifest, sources, test=False, zxing=None):
+def voice_manifest(path=Path("AndroidManifest.xml"), camera=False):
+    """Keep the JNI names but isolate installation, data and permissions."""
+    namespace = "http://schemas.android.com/apk/res/android"
+    ET.register_namespace("android", namespace)
+    android = "{" + namespace + "}"
+    source = camera_manifest(path) if camera else ROOT / "AndroidManifest.xml"
+    root = ET.parse(source).getroot()
+    root.set("package", VOICE_PACKAGE)
+    application = root.find("application")
+    application.set(android + "label", "Manjaro Mobile Chat Voice")
+    for activity in application.findall("activity"):
+        name = activity.get(android + "name")
+        if name.startswith("."):
+            activity.set(android + "name", JAVA_PACKAGE + name)
+    index = list(root).index(application)
+    root.insert(index, ET.Element("uses-permission", {
+        android + "name": "android.permission.RECORD_AUDIO",
+    }))
+    root.insert(index, ET.Element("uses-feature", {
+        android + "name": "android.hardware.microphone", android + "required": "false",
+    }))
+    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+    return path
+
+
+def voice_test_manifest(path):
+    root = ET.parse(TESTS / "AndroidManifest.xml").getroot()
+    root.set("package", VOICE_PACKAGE + ".tests")
+    for runner in root.findall("instrumentation"):
+        runner.set("{http://schemas.android.com/apk/res/android}targetPackage", VOICE_PACKAGE)
+    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+    return path
+
+
+def check_voice_archive(library):
+    symbols = subprocess.check_output(
+        [toolchain() / "llvm-nm", "-g", "--defined-only", "-j", library],
+        stderr=subprocess.DEVNULL,
+    )
+    if b"mm_voice_version" not in symbols.splitlines():
+        raise SystemExit("--voice requires a Rust archive built with --features voice.")
+
+
+def app(name, manifest, sources, test=False, zxing=None, voice=False):
     base = Path(name + "-base.apk")
     classes = Path(name + "-classes")
     extra = []
@@ -193,11 +247,18 @@ def app(name, manifest, sources, test=False, zxing=None):
     else:
         run(BT / "aapt2", "compile", "--dir", ROOT / "res", "-o", "res.zip")
         extra = ["--java", "generated", "res.zip"]
+        if voice:
+            extra += ["--custom-package", JAVA_PACKAGE]
         sources.append(Path("generated") / PACKAGE / "R.java")
     run(
         BT / "aapt2", "link", "-o", base, "--manifest", manifest, "-I", PLATFORM, *extra
     )
     javac(classes, cp, *sources)
+    if voice:
+        # Also check the alternate test adapter against the full Activity.
+        # This output is deliberately outside the packaged classes directory.
+        synthetic = [s for s in sources if s != VOICE / "VoiceDevice.java"]
+        javac(Path("synthetic-checks"), cp, *synthetic, TESTS / "SyntheticVoice.java")
     jar = name + ".jar"
     run("jar", "--create", "--file", jar, "-C", classes, ".")
     dex = Path(name + "-dex")
@@ -245,6 +306,8 @@ def main():
                         help="Enable private QR testing with a verified local ZXing Core 3.6.0 JAR.")
     parser.add_argument("--qr-camera", action="store_true",
                         help="Opt into a live Camera2 scanner. Requires --zxing-core.")
+    parser.add_argument("--voice", action="store_true",
+                        help="Separate app with foreground LAN calls. Requires a voice-enabled archive.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--library", type=Path)
     mode.add_argument("--check-only", action="store_true")
@@ -278,7 +341,9 @@ def main():
             zxing.write_bytes(core_bytes)
             zxing.chmod(0o400)
             print("Private QR test build with verified ZXing Core 3.6.0")
-        host_checks(home, zxing, args.qr_camera)
+        if library and args.voice:
+            check_voice_archive(library)
+        host_checks(home, zxing, args.qr_camera, args.voice)
         if args.host_tests:
             return
         clang = toolchain() / "aarch64-linux-android26-clang"
@@ -296,25 +361,36 @@ def main():
                 "-O2",
                 "-fvisibility=hidden",
                 *options,
+                *(["-DMM_VOICE"] if args.voice else []),
                 "-c",
                 ROOT / "bridge.c",
                 "-o",
                 name + ".o",
             )
         optional = sorted(QR.glob("*.java")) if zxing else [QR / "off" / "QrFeature.java"]
+        sources = sorted(SOURCE.glob("*.java"))
         manifest = ROOT / "AndroidManifest.xml"
+        test_manifest = TESTS / "AndroidManifest.xml"
         if args.qr_camera:
             optional.remove(QR / "ScanOption.java")
             optional.extend(sorted(CAMERA.glob("*.java")))
-            manifest = camera_manifest()
+            if not args.voice:
+                manifest = camera_manifest()
             print("Opt-in camera scanner included")
+        if args.voice:
+            sources.remove(SOURCE / "VoiceFeature.java")
+            optional.extend(sorted(VOICE.glob("*.java")))
+            manifest = voice_manifest(camera=args.qr_camera)
+            Path("test").mkdir()
+            test_manifest = voice_test_manifest(Path("test/AndroidManifest.xml"))
+            print("Opt-in foreground LAN voice app", VOICE_PACKAGE)
         main_apk = app(
-            "app", manifest, sorted(SOURCE.glob("*.java")) + optional,
-            zxing=zxing,
+            "app", manifest, sources + optional,
+            zxing=zxing, voice=args.voice,
         )
         test_apk = app(
             "smoke",
-            TESTS / "AndroidManifest.xml",
+            test_manifest,
             [TESTS / "Smoke.java", TESTS / "TestPeer.java",
              TESTS / "UiGuard.java", TESTS / "UiSmoke.java"],
             test=True,

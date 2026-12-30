@@ -28,8 +28,15 @@ extension Command {
         case .direct:
             guard let host, Interface.allowed(host),
                   Interface.offersLoopback || host != Interface.loopback.host else { throw LocalError.unavailable }
+            #if MM_VOICE
+            guard mm_voice_version() == 1 else { throw LocalError.unavailable }
+            #endif
             let dir = try privateDirectory(in: base, profile: .direct)
+            #if MM_VOICE
+            return Command(type: "start", dir: dir.path, bind: host, port: 0, voice: true)
+            #else
             return Command(type: "start", dir: dir.path, bind: host, port: 0)
+            #endif
         case .relay:
             let dir = try privateDirectory(in: base, profile: .relay)
             return Command(type: "start", profile: "relay", dir: dir.path)
@@ -38,7 +45,11 @@ extension Command {
 }
 
 func privateDirectory(in base: URL, profile: Profile = .direct) throws -> URL {
+    #if MM_VOICE
+    let name = profile == .relay ? "ManjaroMobileChatVoiceRelay" : "ManjaroMobileChatVoice"
+    #else
     let name = profile == .relay ? "ManjaroMobileChatRelay" : "ManjaroMobileChat"
+    #endif
     var folder = base.appendingPathComponent(name, isDirectory: true)
     let path = folder.path
     guard mkdir(path, 0o700) == 0 || errno == EEXIST else { throw LocalError.unavailable }

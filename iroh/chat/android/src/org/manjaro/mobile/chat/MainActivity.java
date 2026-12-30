@@ -38,6 +38,7 @@ import static org.manjaro.mobile.chat.Model.Profile.*;
 public final class MainActivity extends Activity implements Session.Listener {
     private ViewKit ui;
     private final QrFeature qr = new QrFeature();
+    private final VoiceFeature voice = new VoiceFeature();
     private Session session;
     private Model model = new Model();
     private Map<String, String> links = Collections.emptyMap();
@@ -64,6 +65,21 @@ public final class MainActivity extends Activity implements Session.Listener {
         refresh();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        voice.resume();
+    }
+
+    @Override protected void onPause() {
+        voice.pause();
+        super.onPause();
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        voice.permission(request, permissions, results);
+    }
+
     @Override protected void onStop() {
         foreground = false;
         if (qr.waiting() && model.phase == OFF && session == null) {
@@ -77,6 +93,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     @Override protected void onDestroy() {
+        voice.clear();
         qr.reset();
         super.onDestroy();
     }
@@ -103,6 +120,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
 
     private void stop(String explanation) {
+        voice.clear();
         qr.reset();
         ++scan;
         if (session != null) session.close();
@@ -120,6 +138,10 @@ public final class MainActivity extends Activity implements Session.Listener {
 
     @Override public void failed(String reason) {
         stop(reason(reason));
+    }
+
+    @Override public void frame(JSONObject event, long polled) {
+        voice.frame(event, polled);
     }
 
     private void resetViews() {
@@ -179,6 +201,7 @@ public final class MainActivity extends Activity implements Session.Listener {
 
     private void disconnect() {
         if (model.phase == ENDING) return;
+        voice.clear();
         model.ending();
         draw();
         session.command("disconnect");
@@ -233,19 +256,24 @@ public final class MainActivity extends Activity implements Session.Listener {
                         model.pin(required(event, "peer"), "incoming".equals(event.getString("type")));
                         redraw = true;
                         break;
-                    case "connected": model.connected(required(event, "peer")); break;
+                    case "connected":
+                        model.connected(required(event, "peer"));
+                        if (model.profile == LAN && model.phase != ENDING) voice.link(this, model, session);
+                        break;
+                    case "voice": voice.control(event); break;
                     case "message":
                         received |= model.incoming(required(event, "peer"), required(event, "text"), tag(event));
                         changed = true;
                         break;
                     case "delivered": model.delivered(tag(event)); changed = true; break;
                     case "disconnected":
+                        voice.clear();
                         model.disconnected();
                         hint = reason(required(event, "reason"));
                         break;
                     case "error":
                         String code = required(event, "code");
-                        if (model.shouldStop(code)) { failed(code); return; }
+                        if (model.shouldStop(code) || voice.failedControl(code)) { failed(code); return; }
                         model.rejected();
                         hint = reason(code);
                         break;
@@ -275,6 +303,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             case "relay_lost": return "Relay connection lost. Sharing stopped and messages cleared.";
             case "invalid_start": return "Chat couldn’t start. Check your connection and try again.";
             case "queue_failed": return "Chat stopped because an action couldn’t be queued.";
+            case "voice_stopped": return "Chat stopped because call status couldn’t be confirmed.";
             case "cancelled": return "Connection cancelled.";
             case "declined": return "Request declined.";
             case "ended": return "Chat ended. Messages cleared.";
@@ -350,6 +379,9 @@ public final class MainActivity extends Activity implements Session.Listener {
                 true, v -> start()), 20);
         button.setEnabled(!qr.busy() && model.canStart(selected, links.keySet()));
         button.setAlpha(button.isEnabled() ? 1f : 0.5f);
+        if (VoiceFeature.ENABLED) ui.note(page, relay ? "Relay chats are text only."
+                : "Voice calls are optional. Use a headset and keep this app open. "
+                + "Calls can’t reach phone numbers or emergency services.", 12);
         qr.setup(this, ui, page, model.profile, this::redrawSetup);
         ui.note(page, "You choose who can connect. Leaving the app stops sharing and clears the chat.", 16);
     }
@@ -486,6 +518,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             dialog = new AlertDialog.Builder(this).setTitle("Compare IDs").setView(panel)
                     .setPositiveButton("Done", null).show();
         }), WRAP_CONTENT, WRAP_CONTENT, 0, 0, 4);
+        voice.mount(ui);
         scroll = new ScrollView(this);
         bubbles = ui.content(scroll);
         notice(ui.page);

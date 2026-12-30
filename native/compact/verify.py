@@ -229,10 +229,11 @@ LOCK = str(STAGE["PHOSH_OVERRIDE"])
 PAIR = CHAT + "/preview_pair.py"
 
 
-def additions(mode, usb, paired):
+def additions(mode, usb, paired, *, silent=False):
     """Return the reviewed files and links added by compact/stage.py."""
     require(mode in ("akita", "virt") and (not usb or mode == "akita")
-            and (not paired or mode == "virt"), "incompatible compact mode or network option")
+            and (not paired or mode == "virt") and (not silent or paired),
+            "incompatible compact mode or network option")
     files = {
         "etc/akita-compact-mode": ((mode + "\n").encode(), 0o444),
         "usr/local/bin/akita-start-seat": (NATIVE / "start_seat.py", 0o755),
@@ -245,6 +246,10 @@ def additions(mode, usb, paired):
         files[CHAT + "/" + name] = (PAYLOAD["SOURCE"] / name, 0o644)
     if paired:
         files[PAIR] = (PAYLOAD["SOURCE"] / "preview_pair.py", 0o644)
+    if silent:
+        files[CHAT + "/voice_demo.py"] = (HERE / "voice_demo.py", 0o644)
+        files[CHAT + "/voice_fixture.py"] = (PAYLOAD["SOURCE"] / "tests/synthetic_app.py", 0o644)
+        files[str(PAYLOAD["LAUNCHER"])] = (HERE / "SilentCalls.desktop", 0o644)
     if usb:
         files[LIB + "/ncm.py"] = (HERE / "ncm.py", 0o644)
     links = {**SELECT["LINKS"], "usr/lib/libqrencode.so.4": "libqrencode.so.4.1.1"}
@@ -289,8 +294,8 @@ def wireless_profile(entries, content, spec, wifi, regdb):
             "missing Wi-Fi favorite")
 
 
-def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wireless=None):
-    files, links = additions(mode, usb, PAIR in entries)
+def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wireless=None, silent=False):
+    files, links = additions(mode, usb, PAIR in entries, silent=silent)
     client, supervisor = LIB + "/enroll-client", LIB + "/enroll-supervisor"
     applications = {client, supervisor, EXE, "usr/bin/qrencode", "usr/lib/libqrencode.so.4.1.1"}
     font = "usr/share/fonts/noto/NotoSansKhmer-Regular.ttf"
@@ -373,6 +378,8 @@ def profile(entries, read, mode, usb, *, enroll_build=None, chat_sha256=None, wi
                     "enrollment reference differs")
     chat = content(EXE, 64 << 20)
     PAYLOAD["VERIFY"]["check_elf"](chat)
+    if silent:
+        STAGE["voice_helper"](chat)
     if chat_sha256 is not None:
         require(hashlib.sha256(chat).hexdigest() == chat_sha256.lower(), "Mobile Chat reference differs")
 
@@ -397,7 +404,8 @@ def verify(args, work):
         metadata = listing(inspect("-lln", root))
     with checking("profile assets, accounts or program verification failed"):
         profile(metadata, lambda name: inspect("-cat", root, name), args.mode, args.usb_network,
-                enroll_build=args.enroll_build, chat_sha256=args.chat_sha256, wireless=args.wifi_lan)
+                enroll_build=args.enroll_build, chat_sha256=args.chat_sha256, wireless=args.wifi_lan,
+                silent=args.silent_calls)
 
 
 def main(argv=None):
@@ -406,6 +414,7 @@ def main(argv=None):
     parser.add_argument("package", type=Path, nargs="?", help="Unsigned five-image package")
     parser.add_argument("--unpack-bootimg", type=Path, help="Pinned AOSP unpack_bootimg.py")
     parser.add_argument("--mode", choices=("akita", "virt"), default="akita")
+    parser.add_argument("--silent-calls", action="store_true", help="Require the virtual pair's silent call preview")
     parser.add_argument("--usb-network", action="store_true", help="Require the optional Akita USB network service")
     parser.add_argument("--wifi-lan", type=Path, nargs=2, metavar=("WIFI", "REGDB"),
                         help="Require the Akita Wi-Fi panel and compare private firmware and regulatory inputs")
@@ -414,6 +423,8 @@ def main(argv=None):
     parser.add_argument("--enroll-build", type=Path, help="Compare both installed keypad programs to this build")
     parser.add_argument("--chat-sha256", help="Check the installed chat executable against a trusted digest")
     args = parser.parse_args(argv)
+    if args.silent_calls and args.mode != "virt":
+        parser.error("--silent-calls requires --mode virt")
     if args.usb_network and args.mode != "akita":
         parser.error("--usb-network requires --mode akita")
     if args.wifi_lan and args.mode != "akita":

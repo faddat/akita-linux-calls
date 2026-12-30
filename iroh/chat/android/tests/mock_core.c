@@ -5,6 +5,9 @@
 #include <string.h>
 static char *pending;
 static char *sent;
+#ifdef MM_VOICE
+int32_t mm_voice_version(void) { return 1; }
+#endif
 int32_t mm_command(const char *json) {
     if (pending || sent) abort();
     pending = strdup(json);

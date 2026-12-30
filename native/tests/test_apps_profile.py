@@ -24,7 +24,7 @@ spec.loader.exec_module(profile)
 payload = SimpleNamespace(**profile.PAYLOAD)
 
 CHAT = "org.manjaro.MobileChat.desktop"
-ASSETS = ("app.py", "chat.py", "style.css", "org.manjaro.MobileChat.svg")
+ASSETS = ("app.py", "chat.py", "voice_lab.py", "voice_alsa.py", "style.css", "org.manjaro.MobileChat.svg")
 MEDIA = {"Music/Dawn-Check.flac": b"fLaC", "Pictures/Jade-Summit.png": b"\x89PNG\r\n\x1a\n",
          "Videos/Morning-Tide.webm": b"\x1aE\xdf\xa3"}
 WEBKIT = {
@@ -123,7 +123,7 @@ class Fixtures(unittest.TestCase):
         self.samples = self.base / "samples"
         # Patch the actual runpy function namespace used by profile.stage.
         self.stack.enter_context(patch.dict(payload.inputs.__globals__, SOURCE=self.source))
-        for name in (*ASSETS, CHAT, "identity", ".env"):
+        for name in (*ASSETS, CHAT, "identity", ".env", "synthetic_app.py"):
             write(self.source / name, name.encode())
         write(self.binary, elf(), 0o755)
         self.chat = {"AKITA_CHAT_BINARY": str(self.binary), "AKITA_CHAT_SHA256": sha256(elf()).hexdigest()}

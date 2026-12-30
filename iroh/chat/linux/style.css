@@ -30,6 +30,12 @@ label.notice {
     border-radius: 18px;
     padding: 14px;
 }
+.voice {
+    background: #123530;
+    border: 1px solid #27544c;
+    border-radius: 16px;
+    padding: 9px 12px;
+}
 label.identity, label.invite {
     font-family: 'Source Code Pro', monospace;
     color: #cbdeed;

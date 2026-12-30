@@ -9,6 +9,24 @@ final class Controller: ObservableObject {
     private let worker = DispatchQueue(label: "org.manjaro.mobilechat.core", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
     private var generation = 0
+    #if MM_VOICE
+    private let audio: any VoiceDevice
+    private let voiceWire = VoiceWire()
+    lazy var voice = VoiceCall(audio: audio, wire: voiceWire, submit: { [weak self] command in
+        self?.submit(command)
+    }, fault: { [weak self] in
+        self?.stop("Call control failed. Start sharing again.")
+    })
+
+    init(audio: any VoiceDevice = AppleVoiceDevice()) { self.audio = audio }
+
+    private func updateVoicePolling() {
+        // Keep normal chat cadence until a call starts ringing or dialing.
+        let idle = [.waiting, .unavailable, .ready, .askingCall].contains(voice.phase)
+        let interval = DispatchTimeInterval.milliseconds(idle ? 100 : 10)
+        timer?.schedule(deadline: .now() + interval, repeating: interval)
+    }
+    #endif
 
     func select(_ profile: Profile) {
         guard state.phase == .offline else { return }
@@ -56,20 +74,53 @@ final class Controller: ObservableObject {
         }
         let timer = DispatchSource.makeTimerSource(queue: worker)
         self.timer = timer
+        #if MM_VOICE
+        let wire = voiceWire
+        #endif
         timer.schedule(deadline: .now(), repeating: .milliseconds(100))
         // DispatchSource fires on worker. Explicit Sendable keeps this closure
         // from inheriting the controller's main-actor isolation in Swift 6.
         timer.setEventHandler { @Sendable [weak self] in
             var batch: [Event] = []
-            while batch.count < 64, let event = Bridge.poll() { batch.append(event) }
+            for _ in 0..<64 {
+                guard let event = Bridge.poll() else { break }
+                #if MM_VOICE
+                if wire.poll(event) { continue }
+                #endif
+                batch.append(event)
+            }
+            #if MM_VOICE
+            if let stream = wire.current, !stream.transmit(Bridge.submit) {
+                stream.close()
+                Task { @MainActor [weak self] in self?.fail(current, "Call transport failed. Start sharing again.") }
+                return
+            }
+            #endif
             guard !batch.isEmpty else { return }
             DispatchQueue.main.async { [weak self, batch] in
                 guard let self, self.generation == current else { return }
                 for event in batch {
+                    #if MM_VOICE
+                    if event.type == "voice" {
+                        if self.state.phase == .connected && self.state.profile == .direct {
+                            self.voice.receive(event)
+                            self.updateVoicePolling()
+                        }
+                        continue
+                    }
+                    #endif
                     if let problem = self.state.consume(event) {
                         self.stop(problem)
                         break
                     }
+                    #if MM_VOICE
+                    if event.type == "connected", self.state.phase == .connected, self.state.profile == .direct {
+                        self.voice.connected(to: self.state.peer)
+                    } else if event.type == "disconnected" {
+                        self.voice.reset()
+                        self.updateVoicePolling()
+                    }
+                    #endif
                 }
             }
         }
@@ -85,6 +136,9 @@ final class Controller: ObservableObject {
         let current = generation
         worker.async {
             if !Bridge.submit(command) {
+                #if MM_VOICE
+                self.voiceWire.replace(nil)
+                #endif
                 Task { @MainActor in self.fail(current, "The endpoint could not process this request.") }
             }
         }
@@ -93,7 +147,12 @@ final class Controller: ObservableObject {
     func connect() { submit(state.connect()) }
     func answer(_ accept: Bool, expected: String) { submit(state.answer(accept, expected: expected)) }
     func send() { submit(state.send()) }
-    func disconnect() { submit(state.disconnect()) }
+    func disconnect() {
+        #if MM_VOICE
+        voice.reset()
+        #endif
+        submit(state.disconnect())
+    }
 
     #if os(macOS)
     func afterShutdown(_ completion: @escaping @MainActor @Sendable () -> Void) {
@@ -102,6 +161,9 @@ final class Controller: ObservableObject {
     #endif
 
     func stop(_ message: String? = nil) {
+        #if MM_VOICE
+        voice.reset()
+        #endif
         guard state.phase != .offline, state.phase != .stopping else { return }
         timer?.cancel()
         timer = nil

@@ -29,6 +29,43 @@ so a later build cannot update the first one in place. Removing the app
 deletes its local and relay identities. These debuggable APKs are for disposable testing.
 The script does not install anything.
 
+## Optional foreground voice calls
+
+Build the Android Rust archive with the [core builder](../build/README.md)
+and its `--voice` flag. Then opt in separately here.
+
+```sh
+python3 -I -B build-offline.py --output "$HOME/mm-chat-voice-apks" \
+    --library "$HOME/mm-chat-voice/android/libmm_chat.a" --voice
+```
+
+**Manjaro Mobile Chat Voice** installs separately as `org.manjaro.mobile.chat.voice`.
+It has its own permissions and fresh identities. Compare the new IDs.
+The test package is `org.manjaro.mobile.chat.voice.tests`, with the same
+fully qualified runner classes shown below. The builder checks for
+`mm_voice_version` and the bridge requires version 1 at startup. QR options
+can be combined with voice. Only `--voice` declares `RECORD_AUDIO`.
+
+1. Connect and compare IDs in **Local network** mode. Relay mode and peers
+   without voice support still offer text chat.
+2. Use a headset. Tap **Call** or **Answer** to authorize your microphone
+   for this call. Grant mic access if prompted. The app opens audio only
+   after both people agree. **Cancel call**, **Decline** and denying permission
+   leave chat open. If you cancel immediately, wait for the call to clear.
+3. **Mute** stops outgoing audio and releases capture. **Unmute** waits for
+   acknowledgement before restarting it. **End call** keeps chat open.
+   If call control fails, sharing stops to protect the microphone.
+
+After five seconds without incoming frames, a note suggests your friend may
+be muted. The call stays open and the note disappears when audio returns.
+
+Keep the app in the foreground. An active call keeps the screen awake.
+Pausing the app, losing audio focus or mic access, or disconnecting ends
+the call. Calls never resume by themselves. The app leaves Android’s audio
+routing and volume unchanged.
+It buffers audio briefly in memory without saving or logging it. This
+[LAN experiment](../VOICE.md) cannot dial phones or emergency services.
+
 ## Optional QR support for private testing
 
 The standard build omits QR controls and ZXing. The optional build uses
@@ -159,6 +196,15 @@ the AArch64 JNI objects. Neither mode signs an APK.
 Host checks also exercise emulator restrictions, nonempty directories
 and symlink rejection in a disposable build workspace. Both APKs exclude
 the host mocks and checks. No automatic test contacts a public relay.
+
+Add `--voice` to exercise call consent, quick cancellation, crossing calls,
+late permissions, session changes, delayed frames behind text, incoming
+audio gaps, mute acknowledgement, partial IO, interruption and restart
+with synthetic PCM. `--check-only` also compiles
+the Activity with `tests/SyntheticVoice.java` replacing the Android device
+adapter, separately from the APK. Neither test uses real audio. Test
+permission prompts, focus, routing, echo and latency on authorized hardware
+before relying on calls.
 
 Supply `--zxing-core` to either test mode for additional synthetic checks.
 They cover LAN and relay encoding, rotation, repeated codes, image bounds,

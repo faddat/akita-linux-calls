@@ -269,7 +269,7 @@ def clean_release(name, work, release, env):
     return clean
 
 
-def cargo_args(name):
+def cargo_args(name, voice=False):
     args = [
         "cargo",
         "build",
@@ -281,6 +281,8 @@ def cargo_args(name):
         "--target",
         TARGETS[name],
     ]
+    if voice:
+        args.extend(["--features", "voice"])
     if name != "linux":
         args.append("--lib")
     if name in ("mac", "linux"):
@@ -288,8 +290,10 @@ def cargo_args(name):
     return args
 
 
-def link_check(name, archive, work, env):
+def link_check(name, archive, work, env, voice=False):
     inputs = ["-I", str(HERE.parent), str(HERE / "link.c"), str(archive)]
+    if voice:
+        inputs.insert(0, "-DMM_VOICE")
     if name in APPLE:
         sdk, triple = APPLE[name]
         cmd = [
@@ -329,14 +333,14 @@ def link_check(name, archive, work, env):
     )
 
 
-def compile_one(name, work, env, ndk):
+def compile_one(name, work, env, ndk, voice=False):
     project = work / ("mac-core" if name == "mac" else "core")
     env = target_env(name, work, env, ndk)
-    subprocess.run(cargo_args(name), cwd=project, env=env, check=True)
+    subprocess.run(cargo_args(name, voice), cwd=project, env=env, check=True)
     release = Path(env["CARGO_TARGET_DIR"]) / TARGETS[name] / "release"
     release = clean_release(name, work, release, env)
     if name != "linux":
-        link_check(name, release / "libmm_chat.a", work, env)
+        link_check(name, release / "libmm_chat.a", work, env, voice)
     if name in ("linux", "mac"):
         kind = subprocess.check_output(["file", "-b", release / "mm-chat"], text=True)
         if name == "linux" and not (
@@ -370,7 +374,7 @@ def publish(name, release, out):
         print(digest(dst), dst, flush=True)
 
 
-def build(out, targets, cache=None, ndk=None, fetch=False):
+def build(out, targets, cache=None, ndk=None, fetch=False, voice=False):
     if sys.platform != "darwin":
         raise ValueError("Run on Apple Silicon macOS")
     if "linux" in targets and not cache:
@@ -403,7 +407,7 @@ def build(out, targets, cache=None, ndk=None, fetch=False):
         if "mac" in targets:
             prepare_mac(work)
         for name in targets:
-            release = compile_one(name, work, env, ndk)
+            release = compile_one(name, work, env, ndk, voice)
             publish(name, release, out)
 
 
@@ -414,6 +418,9 @@ def main():
     parser.add_argument("--target", choices=TARGETS, nargs="+", default=list(TARGETS))
     parser.add_argument("--ndk", type=Path, default=os.environ.get("ANDROID_NDK_HOME"))
     parser.add_argument("--linux-cache", type=Path)
+    parser.add_argument(
+        "--voice", action="store_true", help="Build the optional foreground call lab"
+    )
     parser.add_argument(
         "--fetch-missing",
         action="store_true",
@@ -427,6 +434,7 @@ def main():
             args.linux_cache.resolve() if args.linux_cache else None,
             args.ndk.resolve() if args.ndk else None,
             args.fetch_missing,
+            args.voice,
         )
     except (
         OSError,

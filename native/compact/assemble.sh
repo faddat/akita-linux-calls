@@ -6,12 +6,12 @@ export LC_ALL=C
 umask 077
 fail() { printf 'Compact build refused. %s\n' "$1" >&2; exit 1; }
 [[ $# == 4 || $# == 5 || $# == 7 || $# == 8 ]] ||
-    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--usb-network] [--wifi-lan WIFI REGDB]'
+    fail 'Usage: assemble.sh virt|akita APPS_STAGE_ROOT KERNEL_BUILD NEW_OUT [--silent-calls | [--usb-network] [--wifi-lan WIFI REGDB]]'
 [[ $1 == akita || $1 == virt ]] || fail 'Choose virt or akita.'
-[[ $# == 4 || $1 == akita ]] || fail 'Hardware options require akita.'
+[[ $# == 4 || $1 == akita || ( $# == 5 && $5 == --silent-calls ) ]] || fail 'Hardware options require akita.'
 usb=no
 wifi=no
-if [[ $# == 5 || $# == 8 ]]; then
+if [[ $1 == akita && ( $# == 5 || $# == 8 ) ]]; then
     [[ $5 == --usb-network ]] || fail 'Expected --usb-network before any Wi-Fi arguments.'
     usb=yes
 fi

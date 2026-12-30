@@ -4,6 +4,9 @@ import Foundation
 // Link the real ABI but never start an endpoint or inspect interfaces.
 @main enum Host {
     @MainActor static func main() throws {
+        #if MM_VOICE
+        precondition(mm_voice_version() == 1)
+        #endif
         let controller = Controller()
         precondition(controller.state.phase == .offline && controller.state.profile == .direct)
         controller.select(.relay)

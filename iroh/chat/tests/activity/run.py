@@ -90,6 +90,15 @@ def command(args, env, work, timeout=100, *, private=False):
                     b"decline",
                     b"outgoing",
                     b"incoming",
+                    b"mic denied",
+                    b"mic granted",
+                    b"quick cancel",
+                    b"declined call",
+                    b"audio started",
+                    b"audio matched",
+                    b"audio muted",
+                    b"audio resumed",
+                    b"audio ended",
                     b"restart",
                 )
             ]
@@ -104,11 +113,15 @@ def command(args, env, work, timeout=100, *, private=False):
 def resources(args, env, work, platform_jar):
     tools = args.sdk / "build-tools/36.0.0"
     manifest = ANDROID / "AndroidManifest.xml"
-    if args.qr_camera:
+    if args.qr_camera or args.voice:
         spec = importlib.util.spec_from_file_location("app_builder", ANDROID / "build-offline.py")
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
-        manifest = builder.camera_manifest(work / "AndroidManifest.xml")
+        manifest = work / "AndroidManifest.xml"
+        if args.voice:
+            manifest = builder.voice_manifest(manifest, camera=args.qr_camera)
+        else:
+            manifest = builder.camera_manifest(manifest)
     command(
         [tools / "aapt2", "compile", "--dir", ANDROID / "res", "-o", "res.zip"],
         env,
@@ -127,6 +140,7 @@ def resources(args, env, work, platform_jar):
             platform_jar,
             "--java",
             "generated",
+            *(["--custom-package", "org.manjaro.mobile.chat"] if args.voice else []),
             "res.zip",
         ],
         env,
@@ -166,7 +180,16 @@ def build(args, env, work):
     if args.qr_camera:
         sources.remove(ANDROID / "qr/ScanOption.java")
         sources.extend(sorted((ANDROID / "qr/camera").glob("*.java")))
-        checks.append(HERE / "CameraActivityTest.java")
+        if not args.voice:
+            checks.append(HERE / "CameraActivityTest.java")
+    if args.voice:
+        sources.remove(ANDROID / "src" / PACKAGE / "VoiceFeature.java")
+        sources.extend(
+            path for path in sorted((ANDROID / "voice").glob("*.java"))
+            if path.name != "VoiceDevice.java"
+        )
+        sources.append(ANDROID / "tests/SyntheticVoice.java")
+        checks.append(HERE / "VoiceActivityTest.java")
     cp = f"classes:{libraries}/*:{platform_jar}"
     common = ["-proc:none", "-encoding", "UTF-8", "-d", "classes"]
     command(
@@ -195,6 +218,7 @@ def build(args, env, work):
             "-Wall",
             "-Wextra",
             "-Werror",
+            *(["-DMM_VOICE"] if args.voice else []),
             "-I",
             args.jdk / "include",
             "-I",
@@ -218,7 +242,10 @@ def build(args, env, work):
         env,
         work,
     )
-    command([CHAT / "apple/build.sh", "window-peer", args.libs, work], env, work, 240)
+    command(
+        [CHAT / "apple/build.sh", *(["--voice"] if args.voice else []),
+         "window-peer", args.libs, work], env, work, 240,
+    )
     print(
         "Verified fixture dependencies and matching APK resources. Both peers built.",
         flush=True,
@@ -269,6 +296,7 @@ def main():
         )
     parser.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
     parser.add_argument("--qr-camera", action="store_true", help="Check scanner APK with synthetic frames")
+    parser.add_argument("--voice", action="store_true", help="Exercise both call directions with synthetic audio")
     args = parser.parse_args()
     require(
         sys.platform == "darwin" and platform.machine() == "arm64" and os.getuid() != 0,
@@ -286,11 +314,17 @@ def main():
             )
         with isolated(work) as (_, env):
             java = build(args, env, work)
-        for run in range(args.repeat):
+        # Calling onRequestPermissionsResult directly in Robolectric does
+        # not reset the framework's pending-request flag. Keep the denial
+        # and grant paths in fresh processes, one mock prompt per activity.
+        total = args.repeat * (2 if args.voice else 1)
+        for run in range(total):
+            grant = args.voice and run % 2 == 1
             with isolated(work) as (home, env):
                 command(
                     [
                         java[0],
+                        *(["-Dvoice.promptGrant=true"] if grant else []),
                         f"-Djava.io.tmpdir={home}",
                         f"-Duser.home={home}",
                         *java[1:],
@@ -301,8 +335,12 @@ def main():
                     private=True,
                 )
                 method = "cancel, denial and synthetic scan" if args.qr_camera else "two-way QR import"
+                if args.voice:
+                    permission = "prompt grant" if grant else "denial and later settings grant"
+                    method = (f"two-way QR import, mock mic {permission}, quick cancel, two synthetic calls, "
+                              "one-way mute and resume, loss of foreground")
                 print(
-                    f"PASS {run + 1}/{args.repeat}. Android activity and SwiftUI, {method}, decline, "
+                    f"PASS {run + 1}/{total}. Android activity and SwiftUI, {method}, decline, "
                     "two dial directions, four receipts, foreground restart.",
                     flush=True,
                 )

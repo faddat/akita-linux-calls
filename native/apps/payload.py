@@ -14,7 +14,9 @@ CHAT = "org.manjaro.MobileChat"
 LAUNCHER = Path("usr/share/applications") / (CHAT + ".desktop")
 LIB = Path("usr/local/lib/akita/mm-chat")
 EXE = Path("usr/local/bin/mm-chat")
-ASSETS = ("app.py", "chat.py", "style.css", CHAT + ".svg")
+# The desktop launcher keeps chat text-only. The optional voice modules are
+# imported only on --voice with a compatible helper. Never install test audio.
+ASSETS = ("app.py", "chat.py", "voice_lab.py", "voice_alsa.py", "style.css", CHAT + ".svg")
 SAMPLES = {"Music/Dawn-Check.flac": b"fLaC", "Pictures/Jade-Summit.png": b"\x89PNG\r\n\x1a\n",
            "Videos/Morning-Tide.webm": b"\x1aE\xdf\xa3"}
 HOME = Path("home/handset")

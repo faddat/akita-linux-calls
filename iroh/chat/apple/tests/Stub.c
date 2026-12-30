@@ -3,6 +3,9 @@
 #include "../../mm_chat.h"
 #include <stdlib.h>
 #include <string.h>
+#ifdef MM_VOICE
+int32_t mm_voice_version(void) { return 1; }
+#endif
 
 static int consume;
 /* Fail the offline test if it accidentally uses a real detector path. */

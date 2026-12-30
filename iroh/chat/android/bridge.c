@@ -33,6 +33,9 @@ static jint submit(JNIEnv *env, jbyteArray input, int32_t (*call)(const char *))
 
 JNIEXPORT jint JNICALL BRIDGE(start)(JNIEnv *env, jclass cls, jbyteArray input) {
     (void)cls;
+#ifdef MM_VOICE
+    if (mm_voice_version() != 1) return -1;
+#endif
     return submit(env, input, mm_start);
 }
 

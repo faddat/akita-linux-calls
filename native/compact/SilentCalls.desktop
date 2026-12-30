@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Call Preview
+GenericName=Manjaro Mobile Chat
+Comment=Try a silent call between two virtual phones
+Exec=/usr/bin/python3 -I -B /usr/local/lib/akita/mm-chat/voice_demo.py --voice
+Icon=/usr/local/lib/akita/mm-chat/org.manjaro.MobileChat.svg
+Terminal=false
+StartupNotify=true
+Categories=Network;InstantMessaging;Chat;
+X-Purism-FormFactor=Workstation;Mobile;

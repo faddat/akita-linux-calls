@@ -80,21 +80,28 @@ def _invite(value, address):
     return raw[:32].hex(), port
 
 
-def _profile(chat):
-    _require(chat.state == "ready" and not chat.relay_mode and chat.address in ("10.77.0.1", "10.77.0.2"))
+def check_link(address):
+    """Require one end of the isolated two-machine QEMU link."""
+    _require(address in ("10.77.0.1", "10.77.0.2"))
     marker = "/etc/akita-compact-mode"
     info = os.lstat(marker)
     _require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0
              and stat.S_IMODE(info.st_mode) == 0o444 and _read(marker) == b"virt\n")
     _require(_read("/proc/device-tree/compatible") == b"linux,dummy-virt\0")
-    peer = int(chat.address[-1])
+    peer = int(address[-1])
     args = _read("/proc/cmdline").split()
     expected = [b"akita.lab=virt", b"akita.panel=portrait", f"akita.peer={peer}".encode()]
     _require(b"--" not in args and sorted(arg for arg in args if arg.startswith(b"akita.")) == expected)
     _require(set(os.listdir("/sys/class/net")) == {"lo", "eth0"})
     _require(Path(os.readlink("/sys/class/net/eth0/device/driver")).name == "virtio_net")
     _require(_read("/sys/class/net/eth0/address").strip() == f"52:54:00:aa:77:0{peer}".encode())
-    _routes(chat.address.encode())
+    _routes(address.encode())
+    return peer
+
+
+def _profile(chat):
+    _require(chat.state == "ready" and not chat.relay_mode)
+    peer = check_link(chat.address)
     _require(isinstance(chat.invite, str) and len(chat.invite) == 76)
     invite = chat.invite.encode("ascii")
     own, port = _invite(invite, chat.address)

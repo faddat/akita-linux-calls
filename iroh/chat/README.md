@@ -13,8 +13,10 @@ apps open. No login or contact upload is required.
 | Android API 26+ on ARM64 | Java, JNI and an Android native library | [Android](android/), disposable debug build |
 
 All four clients use the [same Rust implementation](core/), [commands and
-events](API.md) and [build recipe](build/). The [voice lab](../) is a
-separate experiment. Text chat does not open a microphone.
+events](API.md) and [build recipe](build/). Text chat does not open a
+microphone. Optional [Voice Lab builds](VOICE.md) support foreground calls
+within a private-network chat. Try a [silent two-phone call](../../native/compact/#silent-call-preview)
+with test frames. The older [Opus dialer](../) uses a different protocol.
 
 <p>
   <img src="../../docs/screens/mobile-local.png" width="23%" alt="Local network sharing">

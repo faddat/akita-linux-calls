@@ -51,8 +51,8 @@ def archive(**replace):
     return b"".join(record(name, *parts) for name, parts in files.items()) + record("TRAILER!!!", 0)
 
 
-def fixture(mode="akita", usb=False, paired=False):
-    additions, links = v.additions(mode, usb, paired)
+def fixture(mode="akita", usb=False, paired=False, *, silent=False):
+    additions, links = v.additions(mode, usb, paired, silent=silent)
     data = {
         "etc/shadow": b"root:!:1:0:99999:7:::\nhandset:!:1:0:99999:7:::\n",
         "etc/gshadow": b"root:!::\nhandset:!::\n",
@@ -66,7 +66,8 @@ def fixture(mode="akita", usb=False, paired=False):
     executables = {
         v.LIB + "/enroll-client": elf(b"Akita PIN setup\0" + keypad),
         v.LIB + "/enroll-supervisor": elf(("/" + v.LIB + "/enroll-client\0").encode()),
-        v.EXE: elf(), "usr/bin/qrencode": elf(), "usr/lib/libqrencode.so.4.1.1": elf(),
+        v.EXE: elf(b"--voice-version\0voice_frame\0" if silent else b""),
+        "usr/bin/qrencode": elf(), "usr/lib/libqrencode.so.4.1.1": elf(),
         "usr/lib/systemd/systemd": elf(), "usr/lib/phosh/phosh": elf(),
         "usr/bin/phoc": elf(), "usr/bin/python3.11": elf(),
     }
@@ -201,6 +202,25 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 v.profile(parsed, data.__getitem__, "virt" if mode == "akita" else "akita", False)
 
+    def test_silent_preview_is_strictly_opt_in_and_virtual(self):
+        entries, data = fixture("virt", paired=True, silent=True)
+        v.profile(entries, data.__getitem__, "virt", False, silent=True)
+        regular_chat = data[v.EXE].replace(b"voice_frame", b"other_frame")
+        with self.assertRaisesRegex(ValueError, "voice-enabled"):
+            v.profile(entries, {**data, v.EXE: regular_chat}.__getitem__, "virt", False, silent=True)
+        with self.assertRaises(ValueError):
+            v.profile(entries, data.__getitem__, "virt", False)
+        for mode, paired in (("virt", False), ("akita", False), ("akita", True)):
+            with self.assertRaises(ValueError):
+                v.additions(mode, False, paired, silent=True)
+        for key in (v.CHAT + "/voice_demo.py", v.CHAT + "/voice_fixture.py", str(v.PAYLOAD["LAUNCHER"])):
+            changed = {**data, key: b"X" * len(data[key])}
+            with self.assertRaises(ValueError):
+                v.profile(entries, changed.__getitem__, "virt", False, silent=True)
+        plain, regular = fixture("virt", paired=True)
+        with self.assertRaises(ValueError):
+            v.profile(plain, regular.__getitem__, "virt", False, silent=True)
+
     def test_credentials_personal_keys_and_hidden_services(self):
         entries, data = fixture()
         for name in ("etc/ssh/ssh_host_ed25519_key", "root/.ssh/authorized_keys", "home/handset/.identity",
@@ -217,7 +237,8 @@ class ProfileTests(unittest.TestCase):
     def test_guards_locked_startup_and_owning_modes(self):
         entries, data = fixture()
         for name in ("etc/akita-compact-mode", "usr/local/bin/akita-start-seat", v.LIB + "/first_boot.py",
-                     v.LOCK + "/10-locked.conf", v.UNIT + "/akita-compact.service", v.CHAT + "/app.py"):
+                     v.LOCK + "/10-locked.conf", v.UNIT + "/akita-compact.service", v.CHAT + "/app.py",
+                     v.CHAT + "/voice_lab.py", v.CHAT + "/voice_alsa.py"):
             edited = {**data, name: b"x" + data[name][1:]}
             with self.assertRaises(ValueError):
                 v.profile(entries, edited.__getitem__, "akita", False)

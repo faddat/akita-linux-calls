@@ -73,6 +73,26 @@ test](../art/). Matching resources alone cannot establish matching code.
   timeout ends the test process group. No real phone, ADB, public relay,
   system clipboard or user account is needed.
 
+## Silent calls
+
+Use [voice-enabled libraries](../../build/#optional-voice-builds), a
+matching private [Android build](../../android/#optional-foreground-voice-calls)
+with `--voice --zxing-core` and the same dependencies as above.
+
+```sh
+python3 -IB iroh/chat/tests/activity/run.py --voice \
+  --deps "$FIXTURES" --libs "$VOICE_LIBS" --apk "$VOICE_APK" \
+  --jdk "$JAVA_HOME" --sdk "$ANDROID_HOME" --repeat 2
+```
+
+Each repetition runs two fresh processes. The simulated Android permission
+dialog first denies access followed by a grant in settings, then in the
+other run grants access at the prompt. Both paths check that a quick
+cancellation preserves the draft, that a declined call stays silent and
+that two accepted calls exchange known test frames. The test checks
+one-way mute and recovery, text during a call, stopping on loss of focus
+and a fresh conversation after restart. Audio adapters are fixtures.
+
 ## Limits
 
 The Android side uses Robolectric 4.18.1 with API 35 and native graphics on

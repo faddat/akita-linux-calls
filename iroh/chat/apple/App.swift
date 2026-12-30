@@ -25,7 +25,12 @@ struct MobileChat: App {
     #endif
     var body: some Scene {
         #if os(macOS)
-        Window("Manjaro Mobile Chat", id: "chat") {
+        #if MM_VOICE
+        let title = "Manjaro Voice Lab"
+        #else
+        let title = "Manjaro Mobile Chat"
+        #endif
+        Window(title, id: "chat") {
             ChatShell(model: delegate.model).frame(minWidth: 870, minHeight: 630)
         }.defaultSize(width: 1010, height: 710)
         #else
@@ -48,7 +53,7 @@ struct ActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.body.weight(.semibold))
-            .foregroundStyle(primary ? Ink.navy : .white)
+            .foregroundStyle(primary ? Ink.navy : configuration.role == .destructive ? Ink.warm : .white)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(primary ? Ink.jade : Ink.field, in: RoundedRectangle(cornerRadius: 13))
             .opacity(!enabled ? 0.46 : configuration.isPressed ? 0.76 : 1)
@@ -79,7 +84,11 @@ struct Brand: View {
             }.frame(width: 52, height: 52).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("MANJARO").font(.caption.bold()).tracking(2.2).foregroundStyle(Ink.jade)
+                #if MM_VOICE
+                Text("Voice Lab").font(.title2.bold())
+                #else
                 Text("Mobile Chat").font(.title2.bold())
+                #endif
             }
         }.accessibilityElement(children: .combine)
     }
@@ -170,6 +179,9 @@ struct ChatShell: View {
             #endif
         }
         .onChange(of: scenePhase) { _, phase in
+            #if MM_VOICE
+            model.voice.setForeground(phase == .active)
+            #endif
             if phase == .background { endForegroundSession() }
             if phase == .active { model.refresh() }
         }

@@ -91,6 +91,77 @@ build the same Mac test window and exchange QR images with Android
 running under Robolectric. Both peers must decode the other app’s PNG
 and confirm real chat delivery. The test harness launches the peer for you.
 
+## Optional Voice Lab
+
+**Manjaro Voice Lab** is a separate foreground experiment for two people on
+the same private network. It cannot call telephone numbers or emergency
+services. The standard build omits the microphone permission and voice
+sources. Voice Lab uses a separate bundle ID and separate local and relay
+identity folders. Compare both new IDs even if you have chatted before.
+
+From this directory, use a fresh private output directory. Prepare the
+[Rust build prerequisites](../build/) first. Skip the library build if
+you already have matching voice archives and set `VOICE_LIBS` accordingly.
+
+```sh
+umask 077
+OUT=$(mktemp -d)
+VOICE_LIBS="$OUT/libraries"
+./build.sh --voice check /unused "$OUT"
+python3 -IB tests/VoiceProject.py
+python3 ../build/build.py --voice "$VOICE_LIBS" --target mac ios sim
+./build.sh --voice host-check "$VOICE_LIBS" "$OUT"
+./build.sh --voice mac "$VOICE_LIBS" "$OUT"
+./build.sh --voice sim "$VOICE_LIBS" "$OUT"
+./build.sh --voice ios "$VOICE_LIBS" "$OUT"
+```
+
+The output is `Manjaro Voice Lab.app` in each platform folder. The same
+signing rules apply as above. The build checks for the voice ABI export.
+The app verifies version 1 before starting **Local**. See the
+[Xcode guide](xcode/README.md#optional-voice-lab) for a personal iPhone build.
+
+1. Use a headset. Start a [local chat](#chat-without-internet) and verify
+   both full IDs. Wait for **Call**. The other person needs a
+   [voice-capable client](../VOICE.md). Internet relay supports text only.
+2. Choose **Call** on one side. The other person can **Answer** or
+   **Decline**. Only Call and Answer can request
+   [microphone access](https://developer.apple.com/documentation/avfaudio/avaudioapplication/requestrecordpermission%28completionhandler%3A%29).
+   Denial leaves chat available. Audio starts only after both people agree.
+3. **Mute** drops queued capture and stops sending microphone frames.
+   The microphone stays open and its system indicator may remain visible.
+   Playback continues. **Unmute** waits for confirmation before sending
+   fresh frames. **End call** releases the audio devices and keeps chat open.
+4. Keep both apps active. An interruption, device change or leaving the
+   foreground can end a call. Calls never restart automatically. Moving
+   the app to the background also ends sharing. If call control fails,
+   restart sharing and exchange a new invite.
+
+After five seconds without a valid incoming frame, the call shows **No
+incoming audio**. The other person may have muted their microphone.
+The call stays connected and the hint clears when frames resume.
+Separate checks stop local audio if capture or playback callbacks stall
+for a second or the app interface stops responding for two seconds.
+
+During an active call on iPhone or iPad, Voice Lab temporarily disables
+the [idle timer](https://developer.apple.com/documentation/uikit/uiapplication/isidletimerdisabled)
+to keep microphone status and **End call** visible. It restores the prior
+setting on stop. Locking the device manually still ends the call.
+
+The app uses [Audio Queue Services](https://developer.apple.com/documentation/audiotoolbox/audio-queue-services)
+for 16 kHz mono PCM. It holds only short in-memory queues and saves no
+audio. Speech quality, device routing and permission dialogs need testing
+on the intended hardware. There is no app-level echo cancellation.
+
+`--voice check` type-checks all three platforms and exercises permission
+races, calls, interruptions, mute, missing audio, stalled callbacks,
+foreground responsiveness and bounded PCM buffers using a fake
+device. `VoiceProject.py` checks the generated target settings in memory.
+`--voice host-check` checks the real Mac library. None of these checks
+opens a microphone, speaker, window or network endpoint. The separate
+`--voice window-peer` test build uses fixed synthetic frames for the
+Android activity fixture. The fake is excluded from both real apps.
+
 ## Chat without internet
 
 1. Connect both devices to the same private Wi-Fi or wired network. The

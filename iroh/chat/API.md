@@ -6,6 +6,10 @@ Never log identities, tickets, keys, paths, or messages. No recorded history.
 Messages are plain text. Ignore unknown event fields. No server or Internet
 access is necessary on the same private IPv4 network.
 
+For the opt-in `voice` feature see [Voice Lab](VOICE.md). Its new commands
+and events require a voice build and an explicit `"voice":true` on a local
+start. The standard start and relay contract below stays text-only.
+
 ## Starting a local endpoint
 
 Call `mm_start` with `{"type":"start","dir":"/private/app/mm-chat","bind":"192.168.1.23","port":0}`.

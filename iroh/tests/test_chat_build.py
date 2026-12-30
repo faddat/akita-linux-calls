@@ -39,6 +39,15 @@ class ChatBuildTest(unittest.TestCase):
             self.assertEqual("--lib" in args, name != "linux")
             self.assertEqual("--bin" in args, name in ("linux", "mac"))
 
+    def test_voice_is_opt_in_across_all_targets(self):
+        for name in builder.TARGETS:
+            default = builder.cargo_args(name)
+            self.assertNotIn("--features", default)
+            enabled = builder.cargo_args(name, voice=True)
+            pos = enabled.index("--features")
+            self.assertEqual(enabled[pos:pos + 2], ["--features", "voice"])
+            self.assertEqual(default, enabled[:pos] + enabled[pos + 2:])
+
     def test_mac_patch_rejects_wrong_archive_before_unpack(self):
         project = builder.snapshot(self.work)
         cache = self.work / "cargo/registry/cache/index.crates.io-test"

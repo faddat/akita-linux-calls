@@ -2,11 +2,20 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 umask 077
+voice=0
+if [[ "${1:-}" == --voice ]]; then
+    voice=1
+    shift
+fi
 if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|qr-check|host-check|fixture|window-check|window-peer)$ ]]; then
-    echo "usage: build.sh {mac|sim|ios|check|qr-check|host-check|fixture|window-check|window-peer} LIB_ROOT OUTPUT_ROOT" >&2
+    echo "usage: build.sh [--voice] {mac|sim|ios|check|qr-check|host-check|fixture|window-check|window-peer} LIB_ROOT OUTPUT_ROOT" >&2
     exit 2
 fi
 mode=$1
+if [[ "$voice" == 1 && ! "$mode" =~ ^(mac|sim|ios|check|host-check|window-peer)$ ]]; then
+    echo "Use --voice with mac, sim, ios, check, host-check or window-peer." >&2
+    exit 2
+fi
 libs=$2
 if [[ "$libs" != /* ]]; then libs="$PWD/$libs"; fi
 mkdir -p "$3"
@@ -16,6 +25,11 @@ work=$(mktemp -d "$out/.compile.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 export TMPDIR="$work"
 sources=(Mark.swift State.swift Bridge.swift Controller.swift InviteQR.swift InviteScanner.swift Pairing.swift Conversation.swift App.swift)
+host_sources=(State.swift Bridge.swift Controller.swift)
+if [[ "$voice" == 1 ]]; then
+    sources+=(Voice.swift VoiceAudio.swift VoiceControls.swift)
+    host_sources+=(Voice.swift VoiceAudio.swift)
+fi
 
 configure() {
     case "$1" in
@@ -27,6 +41,7 @@ configure() {
     swift=(xcrun --sdk "$sdk" swiftc -swift-version 6 -target "$triple" -sdk "$sysroot"
            -module-cache-path "$out/ModuleCache" -parse-as-library
            -import-objc-header ../mm_chat.h)
+    if [[ "$voice" == 1 ]]; then swift+=(-DMM_VOICE -Xcc -DMM_VOICE); fi
 }
 
 if [[ "$mode" == check ]]; then
@@ -34,8 +49,13 @@ if [[ "$mode" == check ]]; then
         configure "$target"
         "${swift[@]}" -typecheck "${sources[@]}"
     done
-    xcrun clang -target "$triple" -isysroot "$sysroot" -c tests/Stub.c -o "$work/stub.o"
-    "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "$work/stub.o" -o "$work/check"
+    if [[ "$voice" == 1 ]]; then
+        xcrun clang -DMM_VOICE -target "$triple" -isysroot "$sysroot" -c tests/Stub.c -o "$work/stub.o"
+        "${swift[@]}" "${host_sources[@]}" tests/FakeVoice.swift tests/VoiceTests.swift "$work/stub.o" -o "$work/check"
+    else
+        xcrun clang -target "$triple" -isysroot "$sysroot" -c tests/Stub.c -o "$work/stub.o"
+        "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "$work/stub.o" -o "$work/check"
+    fi
     "$work/check" "$mode"
     exit 0
 fi
@@ -47,6 +67,11 @@ if [[ ! -s "$lib" ]]; then
     echo "Missing $target Rust static library" >&2
     exit 1
 fi
+if [[ "$voice" == 1 ]] && ! xcrun nm --no-llvm-bc -gU "$lib" 2>/dev/null |
+        awk '$NF == "_mm_voice_version" {found=1} END {exit !found}'; then
+    echo "Missing mm_voice_version in $target archive. Build the Rust library with --voice." >&2
+    exit 1
+fi
 link=("$lib" -framework CoreFoundation -framework Security -framework SystemConfiguration -framework Foundation -lobjc -liconv -lresolv -framework Network)
 if [[ "$mode" == qr-check ]]; then
     "${swift[@]}" State.swift Bridge.swift InviteQR.swift tests/Offline.swift tests/QR.swift "${link[@]}" -o "$work/reader"
@@ -54,6 +79,7 @@ if [[ "$mode" == qr-check ]]; then
     exit 0
 fi
 if [[ "$mode" == window-* ]]; then
+    if [[ "$voice" == 1 ]]; then sources+=(tests/FakeVoice.swift); fi
     "${swift[@]}" -O -DMM_WINDOW_CHECK "${sources[@]}" tests/Window.swift "${link[@]}" -o "$work/window"
     if [[ "$mode" == window-check ]]; then
         python3 -IB tests/windows.py "$work/window"
@@ -65,7 +91,7 @@ if [[ "$mode" == window-* ]]; then
     exit 0
 fi
 if [[ "$mode" == host-check ]]; then
-    "${swift[@]}" State.swift Bridge.swift Controller.swift tests/Host.swift "${link[@]}" -o "$work/host-check"
+    "${swift[@]}" "${host_sources[@]}" tests/Host.swift "${link[@]}" -o "$work/host-check"
     "$work/host-check"
     exit 0
 fi
@@ -77,6 +103,12 @@ fi
 
 name='Manjaro Mobile Chat'
 exe=ManjaroMobileChat
+identifier=org.manjaro.mobilechat
+if [[ "$voice" == 1 ]]; then
+    name='Manjaro Voice Lab'
+    exe=ManjaroVoiceLab
+    identifier=org.manjaro.mobilechat.voice
+fi
 app="$work/$name.app"
 dest="$out/$target"
 mkdir -p "$dest"
@@ -105,7 +137,7 @@ cat > "$info" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>org.manjaro.mobilechat</string>
+<key>CFBundleIdentifier</key><string>$identifier</string>
 <key>CFBundleExecutable</key><string>$exe</string>
 <key>CFBundleDisplayName</key><string>$name</string>
 <key>CFBundleName</key><string>$name</string>
@@ -119,6 +151,12 @@ cat > "$info" <<PLIST
 <key>NSLocalNetworkUsageDescription</key>
 <string>Connect directly to a person you invite on your local network while Chat is open.</string>
 PLIST
+if [[ "$voice" == 1 ]]; then
+    cat >> "$info" <<'PLIST'
+<key>NSMicrophoneUsageDescription</key>
+<string>Send your voice to your chat partner during a local call you place or answer.</string>
+PLIST
+fi
 if [[ "$target" == ios ]]; then
     cat >> "$info" <<'PLIST'
 <key>NSCameraUsageDescription</key>
