@@ -96,7 +96,8 @@ def check_artifacts(app):
 
 class Peer:
     def __init__(self, stack, prefix, android):
-        self.android = android
+        self.command_pipe = android
+        self.label = "ART" if android else "Linux"
         command = DEX if android else [WORK + "/mm-chat", "--stdio"]
         self.process = subprocess.Popen(
             [*prefix, *command], env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -104,7 +105,9 @@ class Peer:
         stack.callback(self.close)
         directory = "/art-test" if android else "/cli-test"
         self.send("start", dir=WORK + directory, bind="127.0.0.1", port=0)
-        ready = self.expect("ready")
+        self.accept_ready(self.expect("ready"))
+
+    def accept_ready(self, ready):
         self.id, self.invite = ready["id"], ready["invite"]
         check(re.fullmatch("[0-9a-f]{64}", self.id) and
               re.fullmatch(r"mm1\.[A-Za-z0-9_-]{72}", self.invite), "LAN invite")
@@ -132,39 +135,39 @@ class Peer:
         stream = self.process.stdout
         check(select.select([stream], [], [], 20)[0], "pipe deadline")
         data = stream.readline(32769)
-        check(data.endswith(b"\n"), "ART pipe" if self.android else "Linux pipe")
+        check(data.endswith(b"\n"), self.label + " pipe")
         return data[:-1]
 
     def send(self, kind, **fields):
         raw = json.dumps(dict(type=kind, **fields), ensure_ascii=False).encode()
-        if self.android:
+        if self.command_pipe:
             raw = (b"start " if kind == "start" else b"command ") + raw
         self.write(raw)
-        if self.android:
-            check(self.read() == b"ok", "ART command")
+        if self.command_pipe:
+            check(self.read() == b"ok", self.label + " command")
 
     def expect(self, kind, **fields):
-        if self.android:
+        if self.command_pipe:
             until = time.monotonic() + 15
             while True:
                 self.write(b"poll")
                 line = self.read()
                 if line != b"empty":
                     break
-                check(time.monotonic() < until, "ART poll deadline")
+                check(time.monotonic() < until, self.label + " poll deadline")
                 time.sleep(.08)
         else:
             line = self.read()
         event = json.loads(line.decode("utf-8"))
-        check(event["type"] == kind, ("ART " if self.android else "Linux ") + kind)
+        check(event["type"] == kind, self.label + " " + kind)
         for name, value in fields.items():
             check(type(event[name]) is type(value) and event[name] == value, "event mismatch")
         return event
 
     def stop(self):
-        if self.android:
+        if self.command_pipe:
             self.write(b"stop")
-            check(self.read() == b"ok", "ART stop")
+            check(self.read() == b"ok", self.label + " stop")
         else:
             self.send("stop")
             self.expect("stopped")
@@ -190,7 +193,7 @@ def session(caller, listener, tag):
     caller.expect("disconnected", reason="ended")
 
 
-def run(prefix):
+def check_sandbox(prefix):
     check(len(prefix) >= 2 and Path(prefix[0]).is_absolute(), "sandbox launcher")
     root = Path(prefix[-1])
     check(root.is_absolute() and root != Path("/") and root.resolve(strict=True) == root,
@@ -199,6 +202,11 @@ def run(prefix):
           [name for _, name in socket.if_nameindex()] == ["lo"], "isolated ARM64 loopback")
     app = root / WORK[1:]
     check_artifacts(app)
+    return app
+
+
+def run(prefix):
+    app = check_sandbox(prefix)
     with ExitStack() as stack:
         a = prepare(stack, app, "art-test")
         b = prepare(stack, app, "cli-test")
