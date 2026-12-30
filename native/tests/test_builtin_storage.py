@@ -57,7 +57,7 @@ class StorageTests(unittest.TestCase):
     def test_unsafe_entry_is_never_read_or_writable(self):
         other = self.home / "other"
         other.write_bytes(b"abc")
-        self.path.mkdir()
+        self.path.mkdir(mode=0o700)
         (self.path / "link").symlink_to(other)
         os.link(other, self.path / "alias")
         (self.path / "dir").mkdir()
