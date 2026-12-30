@@ -76,9 +76,41 @@ private final class JavaPeer: Peer {
     }
 }
 
+// Compare the entire advertised destination before dialing either test peer.
+private func destination(_ ready: Event, _ profile: Profile) throws -> (id: String, invite: String) {
+    let prefix = profile == .relay ? "mmr1." : "mm1."
+    guard let id = ready.id, Session.validID(id),
+          let invite = ready.invite, profile.acceptsInvite(invite), invite.hasPrefix(prefix),
+          let address = profile.endpoint(ready) else { throw Failed() }
+    let encoded = invite.dropFirst(prefix.count).replacingOccurrences(of: "-", with: "+")
+        .replacingOccurrences(of: "_", with: "/")
+    let padded = encoded + String(repeating: "=", count: (4 - encoded.utf8.count % 4) % 4)
+    guard let raw = Data(base64Encoded: padded), raw.base64EncodedString() == padded,
+          raw.prefix(32).map({ String(format: "%02x", $0) }).joined() == id else { throw Failed() }
+    switch profile {
+    case .direct:
+        try check(invite.utf8.count == 76 && raw.count == 54 && raw[32..<36].elementsEqual([127, 0, 0, 1]))
+        let port = Int(raw[36]) * 256 + Int(raw[37])
+        try check(port > 0 && address == "127.0.0.1:\(port)")
+    case .relay:
+        // A relay invite contains the ID, a 16-byte token and exactly one URL.
+        try check(address.wholeMatch(of: /[a-z0-9-]+\.relay\.n0\.iroh\.link/) != nil)
+        try check(raw.dropFirst(48).elementsEqual("https://\(address)./".utf8))
+    }
+    return (id, invite)
+}
+
+private func checkKey(in dir: String, _ profile: Profile) throws {
+    let (key, other) = profile == .relay ? ("relay-identity", "identity") : ("identity", "relay-identity")
+    var info = stat()
+    try check(lstat(dir + "/" + key, &info) == 0 && info.st_uid == getuid() &&
+              info.st_mode == S_IFREG | 0o600 && info.st_nlink == 1 && info.st_size == 32)
+    try check(lstat(dir + "/" + other, &info) == -1 && errno == ENOENT)
+}
+
 private extension Peer {
-    @discardableResult func expect(_ type: String, peer: String? = nil) throws -> Event {
-        let end = ContinuousClock.now + .seconds(10)
+    @discardableResult func expect(_ type: String, peer: String? = nil, seconds: Int = 10) throws -> Event {
+        let end = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < end {
             if let event = try poll() {
                 try check(event.type == type && (peer == nil || peer == event.peer))
@@ -89,23 +121,23 @@ private extension Peer {
         throw Failed()
     }
 
-    func start(in work: URL) throws -> (id: String, invite: String) {
+    func start(in work: URL, profile: Profile) throws -> (id: String, invite: String) {
         let directory = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        let path = try privateDirectory(in: directory)
-        try submit(Command(type: "start", dir: path.path, bind: "127.0.0.1", port: 0))
-        let ready = try expect("ready")
-        guard let id = ready.id, let invite = ready.invite, Session.validID(id),
-              invite.hasPrefix("mm1."), invite.utf8.count == 76 else { throw Failed() }
-        let encoded = invite.dropFirst(4).replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        guard let raw = Data(base64Encoded: encoded), raw.count == 54,
-              raw[32..<36].elementsEqual([127, 0, 0, 1]),
-              raw.prefix(32).map({ String(format: "%02x", $0) }).joined() == id else { throw Failed() }
-        let port = Int(raw[36]) * 256 + Int(raw[37])
-        try check(port > 0 && ready.addr == "127.0.0.1:\(port)")
-        return (id, invite)
+        let command = try Command.start(profile, in: directory, host: profile == .direct ? "127.0.0.1" : nil)
+        guard let path = command.dir, URL(fileURLWithPath: path).deletingLastPathComponent().path == directory.path
+            else { throw Failed() }
+        switch profile {
+        case .direct:
+            try check(command.profile == nil && command.bind == "127.0.0.1" && command.port == 0)
+        case .relay:
+            try check(command.profile == "relay" && command.bind == nil && command.port == nil)
+        }
+        try submit(command)
+        let ready = try expect("ready", seconds: profile == .relay ? 15 : 10)
+        try checkKey(in: path, profile)
+        return try destination(ready, profile)
     }
 }
 
@@ -114,9 +146,14 @@ private struct Endpoint {
     let id: String
     let invite: String
 
-    init(_ bridge: any Peer, in work: URL) throws {
+    init(_ bridge: any Peer, in work: URL, profile: Profile) throws {
         self.bridge = bridge
-        (id, invite) = try bridge.start(in: work)
+        (id, invite) = try bridge.start(in: work, profile: profile)
+    }
+
+    func reject(_ ticket: String, code: String) throws {
+        try bridge.submit(Command(type: "connect", invite: ticket))
+        try check(bridge.expect("error").code == code)
     }
 
     func request(_ remote: Endpoint, accept: Bool) throws {
@@ -155,16 +192,26 @@ private struct Endpoint {
 
 @main private enum Loopback {
     static func run() throws {
-        guard CommandLine.arguments.count == 2,
+        guard CommandLine.arguments.count >= 2,
               let tmp = ProcessInfo.processInfo.environment["TMPDIR"] else { throw Failed() }
+        let profile: Profile
+        switch Array(CommandLine.arguments.dropFirst(2)) {
+        case []: profile = .direct
+        case ["--use-public-relays"]: profile = .relay
+        default: throw Failed()
+        }
         let work = URL(fileURLWithPath: tmp, isDirectory: true)
         let child = try JavaPeer(java: CommandLine.arguments[1], work: tmp)
         defer { child.close() }
-        let swift = try Endpoint(SwiftPeer(), in: work)
         defer { Bridge.stop() }
-        let java = try Endpoint(child, in: work)
+        let swift = try Endpoint(SwiftPeer(), in: work, profile: profile)
+        let java = try Endpoint(child, in: work, profile: profile)
         try check(swift.id != java.id)
         try child.checkBounds()
+        if profile == .relay {
+            try swift.reject(swift.invite, code: "self_peer")
+            try java.reject("mm1." + String(repeating: "A", count: 72), code: "invalid_invite")
+        }
         try swift.request(java, accept: false)
         try swift.request(java, accept: true)
         try swift.send("សួស្តី 🌿\n\te\u{301}", tag: 1, to: java)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Offline Swift ↔ JNI bridge test on Apple Silicon macOS with a trusted archive."""
+"""Swift ↔ JNI on Apple Silicon macOS. Defaults to local loopback."""
 
 import argparse
 import os
@@ -32,7 +32,15 @@ def compile_clients(archive, jdk, work, env):
     ]
     target = ["-target", "arm64-apple-macosx14.0"]
     tool = ["xcrun", "--sdk", "macosx"]
-    run = dict(cwd=work, env=env, check=True, timeout=120)
+    run = dict(
+        cwd=work,
+        env=env,
+        check=True,
+        timeout=120,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     subprocess.run(
         [
             jdk / "bin/javac",
@@ -94,7 +102,9 @@ def run(args):
     archive = args.archive.resolve(strict=True)
     jdk = args.jdk or Path(
         subprocess.check_output(
-            ["/usr/libexec/java_home", "-a", "arm64"], text=True
+            ["/usr/libexec/java_home", "-a", "arm64"],
+            text=True,
+            stderr=subprocess.DEVNULL,
         ).strip()
     )
     jdk = jdk.resolve(strict=True)
@@ -111,26 +121,32 @@ def run(args):
         if "DEVELOPER_DIR" in os.environ:
             env["DEVELOPER_DIR"] = os.environ["DEVELOPER_DIR"]
         compile_clients(archive, jdk, work, env)
+        command = [work / "fixture", jdk / "bin/java"]
+        if args.use_public_relays:
+            command.append("--use-public-relays")
         for _ in range(args.repeat):
             # Private pipes carry only test data. Report no identities, invites or text.
             subprocess.run(
-                [work / "fixture", jdk / "bin/java"],
+                command,
                 cwd=work,
                 env=env,
-                timeout=60,
+                timeout=120 if args.use_public_relays else 60,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=True,
             )
+    mode = "public relay" if args.use_public_relays else "loopback"
+    runs = "1 run" if args.repeat == 1 else f"{args.repeat} runs"
     print(
-        f"PASS macOS Swift ↔ Java/JNI ({args.repeat} runs), consent, UTF-8, delivery and reconnect"
+        f"PASS macOS Swift ↔ Java/JNI ({mode}, {runs}), "
+        "consent, UTF-8, delivery and reconnect"
     )
 
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "archive", type=Path, help="mac/libmm_chat.a from the macOS polling build"
     )
@@ -138,6 +154,11 @@ def main():
         "--jdk", type=Path, help="ARM64 JDK home with javac and JNI headers"
     )
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument(
+        "--use-public-relays",
+        action="store_true",
+        help="Contact n0 public relays, exposing IP, temporary endpoint IDs and traffic metadata",
+    )
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("Choose a positive run count")
