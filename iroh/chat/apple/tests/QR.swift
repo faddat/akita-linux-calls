@@ -5,6 +5,56 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension Offline {
+    private static func scanChecks(local: String, relay: String) throws {
+        var state = Session()
+        precondition(InviteScan(state) == nil)
+        state.phase = .listening
+        state.address = "192.168.4.6:333"
+        state.myID = String(repeating: "ab", count: 32)
+        var pending: InviteScan?
+        let invalid: [[String?]] = [[], [nil], [local, nil], [local, local], [local, relay],
+                                   [relay], ["https://example.invalid"]]
+        for batch in invalid {
+            let request = InviteScan(state)!
+            pending = request
+            precondition((try? state.receiveScan(batch, from: request, pending: &pending)) == nil)
+            precondition(pending == nil && state.pendingInvite.isEmpty && state.phase == .listening)
+        }
+        // A cancelled scan cannot consume a new sheet's callback, even in the same session.
+        let cancelled = InviteScan(state)!
+        let current = InviteScan(state)!
+        pending = current
+        precondition((try? state.receiveScan([local], from: cancelled, pending: &pending)) == nil)
+        precondition(pending?.id == current.id && state.pendingInvite.isEmpty)
+        try state.receiveScan([local], from: current, pending: &pending)
+        precondition(pending == nil && state.pendingInvite == local && state.phase == .listening)
+        precondition(InviteScan(state) == nil)
+        state.pendingInvite = ""
+        precondition((try? state.receiveScan([local], from: current, pending: &pending)) == nil)
+        precondition(state.pendingInvite.isEmpty)
+
+        let stale = InviteScan(state)!
+        pending = stale
+        state.pendingInvite = "typed"
+        precondition(!stale.isCurrent(in: state))
+        precondition((try? state.receiveScan([local], from: stale, pending: &pending)) == nil)
+        precondition(state.pendingInvite == "typed")
+        state.pendingInvite = ""
+        state.phase = .incoming
+        precondition(!stale.isCurrent(in: state) && InviteScan(state) == nil)
+        state = Session()
+        state.phase = .listening
+        pending = stale
+        precondition((try? state.receiveScan([local], from: stale, pending: &pending)) == nil)
+        precondition(state.pendingInvite.isEmpty)
+        state.profile = .relay
+        let currentRelay = InviteScan(state)!
+        pending = currentRelay
+        try state.receiveScan([relay], from: currentRelay, pending: &pending)
+        precondition(state.pendingInvite == relay && state.phase == .listening)
+        print("Synthetic live QR checks passed without camera access.")
+    }
+
     private static func png(_ image: CGImage) -> Data {
         let data = NSMutableData()
         let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
@@ -32,6 +82,7 @@ extension Offline {
         let token = [UInt8](repeating: 0xbb, count: 16)
         let direct = ticket("mm1.", id + [192, 168, 4, 5, 1, 2] + token)
         let relay = ticket("mmr1.", id + token + Array("https://synthetic.relay.n0.iroh.link./".utf8))
+        try scanChecks(local: direct, relay: relay)
         guard let first = InviteQR.image(direct), let second = InviteQR.image(relay) else { throw QRProblem.unavailable }
         // Exercise ImageIO and all selection rules even on headless hosts without Vision support.
         let local = try InviteQR.decode(png(first)) { image in

@@ -111,3 +111,69 @@ Run the synthetic checks without a VM or a network using
 ```sh
 python3 -IB -m unittest discover -s native/tests -p 'test_wlan_sim*.py'
 ```
+
+## Android APK and Manjaro
+
+This optional test replaces the access point's Linux client with the
+Android app’s Java bridge and native library under Android Runtime (ART).
+The station still runs the chat executable from the compact Manjaro
+filesystem. The Android files stay in a **separate disposable archive**.
+They are never part of the Pixel Linux image.
+
+We tested both the QR image and the live scanner APK builds. Each passed
+three fresh QEMU boots. A run checks 26 markers, including the mounted ART
+filesystem and a JNI input check. The clients decline the first request,
+connect once in each direction and acknowledge four messages. The chat
+traffic crosses the simulated WPA2 link. The control socket carries test
+commands and results only. This exercises the APK, ART and Bionic with
+the Linux guest kernel. The [activity and scanner test](../../../../iroh/chat/tests/activity/)
+covers UI behavior separately. Neither test uses a physical phone or camera.
+
+### Build the separate test archive
+
+Use the same unprivileged Debian ARM64 builder with `mksquashfs` and the
+current base bundle. Prepare a private Android 35 runtime as described in
+the [ART test](../../../../iroh/chat/tests/art/). The tested input was a
+minimal, trusted test directory containing the Android runtime and linker
+files, with no device data. The [packager](build_art.py) selects specific
+directories, executable names and library formats. It requires the
+`system`, `apex` and `linkerconfig` trees, relative `bin` and `etc` links,
+and only these three inputs from `data/local/tmp/mm`.
+
+| File | Check |
+| --- | --- |
+| `app.apk` | Verified local debug build with its independently recorded SHA-256 |
+| `art-peer.jar` | Pinned fixture containing only the JavaPeer test class |
+| `lib/libmobile_chat.so` | Byte match with the APK’s ARM64 library |
+
+Set mode 0700 on the input root and the private output parent, and 0400
+on those three files. No elevated privileges are needed. Record the file
+digests on the original build host before transferring them to the lab.
+`JAR_SHA256` is the digest of the **whole JAR file**, distinct from the
+DEX digest printed by the fixture build. Use absolute paths and a new
+output directory outside the checkout.
+
+```sh
+python3 -IB native/compact/wlan/sim/build_art.py "$ART_ROOT" "$ADDON" \
+  --apk-sha256 "$APK_SHA256" --jar-sha256 "$JAR_SHA256"
+```
+
+Keep all owner-supplied files private. The project distributes no
+Android runtime, system image, test APK, device firmware or signing key.
+Transfer the add-on folder privately with the same permissions as the
+base bundle. Verify each folder against its own build records.
+
+### Run with the APK
+
+```sh
+python3 -IB native/compact/wlan/sim/run.py "$BUNDLE" --android-runtime "$ADDON"
+```
+
+This option allocates 4 GiB of guest RAM. On the tested build, ART could
+not reserve its startup memory in a 2 GiB guest. The runner verifies the
+two archives and joins them in a temporary copy on the QEMU host.
+The guest checks the Android filesystem hash, mounts it read-only and
+launches the test class as UID 1000 in the isolated access point namespace.
+The class calls the APK’s own bridge. Stale base images built without the
+ART option in their init script refuse the extra boot flag. Rebuild the
+base bundle with the current sources if the checks stop there.

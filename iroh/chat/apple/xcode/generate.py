@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 
 APPLE = Path(__file__).resolve().parents[1]
 SWIFT = ("App.swift", "Bridge.swift", "Controller.swift", "Conversation.swift",
-         "InviteQR.swift", "Mark.swift", "Pairing.swift", "State.swift")
+         "InviteQR.swift", "InviteScanner.swift", "Mark.swift", "Pairing.swift", "State.swift")
 ICONS = ("AppIcon60@2x.png", "AppIcon60@3x.png", "AppIcon76@2x.png", "AppIcon83@2x.png")
 NAME = "ManjaroMobileChat"
 SMOKE = "OfflineSmoke"
@@ -57,12 +57,14 @@ def project(ui_smoke=False):
     sources.append(add("PBXFileReference", path="mm_chat.h", lastKnownFileType="sourcecode.c.h",
                        sourceTree="<group>"))
     info = add("PBXFileReference", path="Info.plist", lastKnownFileType="text.plist.xml", sourceTree="<group>")
+    sim_info = add("PBXFileReference", path="Info-Simulator.plist", lastKnownFileType="text.plist.xml",
+                   sourceTree="<group>")
     product = add("PBXFileReference", path=NAME + ".app", explicitFileType="wrapper.application",
                   includeInIndex="0", sourceTree="BUILT_PRODUCTS_DIR")
     products = add("PBXGroup", name="Products", children=[product], sourceTree="<group>")
     source_group = add("PBXGroup", path="Sources", children=sources, sourceTree="<group>")
     icon_group = add("PBXGroup", path="Icons", children=icons, sourceTree="<group>")
-    main = add("PBXGroup", children=[source_group, icon_group, info, products], sourceTree="<group>")
+    main = add("PBXGroup", children=[source_group, icon_group, info, sim_info, products], sourceTree="<group>")
     project_configs = configurations({
         "SDKROOT": "iphoneos", "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "ARCHS": "arm64", "CLANG_ENABLE_MODULES": "YES",
@@ -72,6 +74,7 @@ def project(ui_smoke=False):
         "CODE_SIGN_STYLE": "Automatic", "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
         "SUPPORTS_MACCATALYST": "NO", "TARGETED_DEVICE_FAMILY": "1,2",
         "INFOPLIST_FILE": "Info.plist", "SWIFT_VERSION": "6.0",
+        "INFOPLIST_FILE[sdk=iphonesimulator*]": "Info-Simulator.plist",
         "SWIFT_OBJC_BRIDGING_HEADER": "Sources/mm_chat.h",
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": ['"$(PROJECT_DIR)/Rust/ios"'],
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": ['"$(PROJECT_DIR)/Rust/sim"'],
@@ -137,11 +140,11 @@ def smoke_scheme(graph):
     return ET.tostring(scheme, encoding="utf-8", xml_declaration=True)
 
 
-def info_plist():
+def info_plist(simulator=False):
     def icons(*names):
         return {"CFBundlePrimaryIcon": {"CFBundleIconFiles": list(names)}}
 
-    return {
+    info = {
         "CFBundleDevelopmentRegion": "en", "CFBundleDisplayName": "Manjaro Mobile Chat",
         "CFBundleExecutable": "$(EXECUTABLE_NAME)", "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
         "CFBundleName": "$(PRODUCT_NAME)", "CFBundleInfoDictionaryVersion": "6.0",
@@ -157,6 +160,11 @@ def info_plist():
                                               "UIInterfaceOrientationLandscapeLeft",
                                               "UIInterfaceOrientationLandscapeRight"],
     }
+    if not simulator:
+        info["NSCameraUsageDescription"] = (
+            "Scan another person’s chat invitation QR code. Chat does not save camera images."
+        )
+    return info
 
 
 def generate(libs, destination, ui_smoke=False):
@@ -198,6 +206,7 @@ def generate(libs, destination, ui_smoke=False):
         graph = project(ui_smoke)
         (bundle / "project.pbxproj").write_bytes(plistlib.dumps(graph, sort_keys=False))
         (root / "Info.plist").write_bytes(plistlib.dumps(info_plist()))
+        (root / "Info-Simulator.plist").write_bytes(plistlib.dumps(info_plist(simulator=True)))
         if ui_smoke:
             tests = root / "UITests"
             tests.mkdir()

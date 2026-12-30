@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -18,6 +19,7 @@ from compact import preview  # noqa: E402
 
 
 LIMITS = {"Image": 64 << 20, "lab.cpio": 128 << 20, "SHA256SUMS": 256}
+ANDROID_LIMITS = {"android.cpio": 128 << 20, "SHA256SUMS": 256}
 STEPS = (
     b"QEMU_ONLY", b"SOFTWARE_RADIOS", b"MANJARO_ROOT", b"SYSTEMD", b"WPA2_AP",
     b"DHCP_AND_DNS_SERVER", b"SUPPLICANT", b"NETWORKMANAGER", b"AP_PEER", b"SEAT_USER",
@@ -38,16 +40,16 @@ class Parser(argparse.ArgumentParser):
         self.exit(2, FAIL + "\n")
 
 
-def stage(bundle, work):
+def copy_bundle(bundle, work, limits):
     # The local sums check integrity only. Never take paths from the manifest.
     check(bundle.is_absolute() and bundle.resolve(strict=True) == bundle)
     folder = os.open(bundle, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         info = os.fstat(folder)
         check(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700)
-        check(set(os.listdir(folder)) == set(LIMITS))
+        check(set(os.listdir(folder)) == set(limits))
         sums = bytearray()
-        for name, limit in LIMITS.items():
+        for name, limit in limits.items():
             info = os.stat(name, dir_fd=folder, follow_symlinks=False)
             check(info.st_uid == os.getuid() and info.st_mode == stat.S_IFREG | 0o600
                   and info.st_nlink == 1 and 0 < info.st_size <= limit)
@@ -68,26 +70,48 @@ def stage(bundle, work):
                 check(os.fstat(fd).st_ctime_ns == info.st_ctime_ns)
     finally:
         os.close(folder)
-    with (work / "Image").open("rb") as image, (work / "lab.cpio").open("rb") as ramdisk:
+
+
+def stage(bundle, work, *, android_runtime=None):
+    copy_bundle(bundle, work, LIMITS)
+    base = work / "lab.cpio"
+    with (work / "Image").open("rb") as image, base.open("rb") as ramdisk:
         check(image.read(64)[56:60] == b"ARM\x64" and ramdisk.read(6) == b"070701")
+    if android_runtime is not None:
+        check(base.stat().st_size % 512 == 0)
+        copy_bundle(android_runtime, work, ANDROID_LIMITS)
+        addon = work / "android.cpio"
+        with addon.open("rb") as archive:
+            check(addon.stat().st_size % 512 == 0 and archive.read(6) == b"070701")
+            archive.seek(0)
+            with base.open("ab") as target:
+                shutil.copyfileobj(archive, target, length=1 << 20)
+        addon.unlink()
 
 
-def command(accel):
+def command(accel, *, art=False):
     check(accel in ("hvf", "tcg", "kvm"))
     return [
         "qemu-system-aarch64", "-no-user-config", "-nodefaults", "-machine", f"virt,accel={accel}",
-        "-cpu", "max" if accel == "tcg" else "host", "-m", "1600M", "-smp", "2",
+        # The ARM64 Android 35 runtime could not reserve LinearAlloc in a
+        # 2 GiB guest. Leave room for the test runtime and its boot image.
+        "-cpu", "max" if accel == "tcg" else "host", "-m", "4096M" if art else "1600M", "-smp", "2",
         "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "stdio",
         "-object", "rng-builtin,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
         "-no-reboot", "-kernel", "Image", "-initrd", "lab.cpio",
         "-append", "console=ttyAMA0 rdinit=/init net.ifnames=0 wlab.virtual=1 loglevel=4 "
-                   "systemd.log_target=console systemd.log_level=notice systemd.unit=wlab.target panic=0",
+                   "systemd.log_target=console systemd.log_level=notice systemd.unit=wlab.target panic=0"
+                   + (" wlab.art=1" if art else ""),
     ]
 
 
-def observe(vm):
+def observe(vm, *, art=False):
     # A journal prefix may precede WL:. Require exact complete records even
     # when the pipe splits a marker. Never echo or save any guest output.
+    steps = list(STEPS)
+    if art:
+        steps.insert(steps.index(b"MANJARO_ROOT") + 1, b"ANDROID_ROOT")
+        steps.insert(steps.index(b"SEAT_IROH_TWO_PEERS") + 1, b"SEAT_ART_BRIDGE")
     deadline = time.monotonic() + 180
     tail, step, total = b"", 0, 0
     while (remaining := deadline - time.monotonic()) > 0:
@@ -105,22 +129,24 @@ def observe(vm):
         for line in lines:
             _, marker, label = line.partition(b"WL:")
             if marker:
-                check(step < len(STEPS) and label.removesuffix(b"\r") == b" " + STEPS[step])
+                check(step < len(steps) and label.removesuffix(b"\r") == b" " + steps[step])
                 step += 1
-                if step == len(STEPS):
+                if step == len(steps):
                     deadline = min(deadline, time.monotonic() + .5)
-    check(step == len(STEPS) and b"WL:" not in tail and vm.poll() in (None, 0))
+    check(step == len(steps) and b"WL:" not in tail and vm.poll() in (None, 0))
 
 
 def run(args):
     with tempfile.TemporaryDirectory(prefix="wlan-sim-") as tmp:
         work = Path(tmp).resolve()
-        stage(args.bundle, work)
+        stage(args.bundle, work, android_runtime=args.android_runtime)
+        options = {"art": True} if args.android_runtime is not None else {}
         env = {"PATH": os.environ["PATH"], "TMPDIR": str(work), "HOME": str(work)}
-        with subprocess.Popen(command(args.accel or preview.accelerator()), cwd=work, env=env,
+        argv = command(args.accel or preview.accelerator(), **options)
+        with subprocess.Popen(argv, cwd=work, env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as vm:
             try:
-                observe(vm)
+                observe(vm, **options)
             finally:
                 preview.stop([vm])
 
@@ -129,6 +155,7 @@ def main(argv=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("bundle", type=Path, help="Absolute path to the private simulation bundle")
     parser.add_argument("--accel", choices=("hvf", "tcg", "kvm"))
+    parser.add_argument("--android-runtime", type=Path, help="Absolute path to a private APK bridge add-on")
     args = parser.parse_args(argv)
 
     def interrupt(*_):
@@ -144,7 +171,10 @@ def main(argv=None):
     finally:
         os.umask(mask)
         signal.signal(signal.SIGTERM, previous)
-    print("PASS. Simulated Wi-Fi and two-way chat completed in QEMU.")
+    if args.android_runtime is not None:
+        print("PASS. APK bridge and two-way chat over simulated Wi-Fi in QEMU. No Android UI or device.")
+    else:
+        print("PASS. Simulated Wi-Fi and two-way chat completed in QEMU.")
     return 0
 
 

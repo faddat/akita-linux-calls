@@ -7,7 +7,9 @@ a Manjaro ARM desktop and peer-to-peer communication apps in one repository.
 [Manjaro](iroh/chat/linux/), [macOS and iOS](iroh/chat/apple/) and
 [Android](iroh/chat/android/). Start sharing on a private network or opt into
 an [Internet relay](iroh/chat/#across-networks) on both devices. Exchange one
-invite and compare the IDs before accepting. Both peers must be online together.
+invite and compare the IDs before accepting. The [QR guide](iroh/chat/#use-a-qr-image)
+shows how to pair a Manjaro screen with an iPhone or the optional Android
+scanner. Both peers must be online together.
 [Build the core](iroh/chat/build/) or [read the app protocol](iroh/chat/API.md).
 
 **[Boot two compact phones](native/compact/)** to try chat with an on-screen
@@ -20,8 +22,9 @@ It still needs an on-device boot test.
 **[Test chat over simulated Wi-Fi](native/compact/wlan/sim/)** with two
 software radios and the compact Manjaro filesystem. The station joined a
 private WPA2 network, got a DHCP lease, resolved a local name and exchanged
-Iroh messages in both directions. The physical Pixel radio still needs
-an association test.
+Iroh messages in both directions. A separate [Android Runtime test](native/compact/wlan/sim/#android-apk-and-manjaro)
+replaced the second Linux client with the Java bridge and native library
+from the Android APK. The physical Pixel radio still needs an association test.
 
 **[Try Manjaro Mobile in QEMU](native/apps/)** with a browser, files,
 terminal, settings, calculator, notes, messaging, contacts, maps, dialers,

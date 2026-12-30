@@ -25,7 +25,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** The system picker is only launched while sharing is off. */
+/** Image selection and optional live scans are only offered while sharing is off. */
 final class QrFeature {
     static final boolean ENABLED = true;
     private static final String RETRY = "Choose a clear local JPEG or PNG with one invite for this mode.";
@@ -36,12 +36,14 @@ final class QrFeature {
     private String hint = "";
     private Runnable redraw;
     private CancellationSignal cancel;
+    private int scanRequest;
 
     boolean waiting() { return gate.waiting(); }
     boolean busy() { return gate.busy(); }
 
     void reset() {
         gate.clear();
+        scanRequest = 0;
         hint = "";
         redraw = null;
         main.removeCallbacksAndMessages(null);
@@ -64,14 +66,37 @@ final class QrFeature {
 
     void setup(Activity activity, ViewKit ui, LinearLayout page, Model.Profile mode, Runnable draw) {
         if (busy()) {
-            ui.note(page, waiting() ? "Waiting for the picker…" : "Reading QR image…", 14);
+            ui.note(page, scanRequest != 0 ? "Scanning invite…"
+                    : waiting() ? "Waiting for the picker…" : "Reading QR image…", 14);
             ui.add(page, ui.button("Cancel import", false, v -> abort("")), 10);
         } else if (gate.loaded()) {
             ui.note(page, "Invite ready. Start sharing, then check the invite and tap Connect.", 14);
             ui.add(page, ui.button("Remove invite", false, v -> { reset(); draw.run(); }), 10);
         } else {
+            if (ScanOption.ENABLED) {
+                ui.add(page, ui.button("Scan QR", false, v -> scan(activity, mode, draw)), 12);
+                ui.note(page, "Use the rear camera for one invite. No photo is saved.", 8);
+            }
             ui.add(page, ui.button("Import QR image", false, v -> choose(activity, mode, draw)), 12);
             ui.note(page, hint.isEmpty() ? "Optional · choose a private photo before sharing." : hint, 8);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void scan(Activity activity, Model.Profile mode, Runnable draw) {
+        if (!ScanOption.ENABLED) return;
+        int request = gate.launch(mode, SystemClock.elapsedRealtime());
+        if (request == 0) return;
+        scanRequest = request;
+        redraw = draw;
+        Intent intent = new Intent().setClassName(activity, "org.manjaro.mobile.chat.ScanActivity")
+                .putExtra("mode", mode.name());
+        expire(request, 120000);
+        try {
+            activity.startActivityForResult(intent, request);
+            draw.run();
+        } catch (RuntimeException unavailable) {
+            abort("Camera unavailable. Import an image instead.");
         }
     }
 
@@ -107,6 +132,35 @@ final class QrFeature {
 
     void result(Activity activity, int request, int status, Intent data, Model.Profile mode, Runnable draw) {
         if (!gate.matches(request) || !waiting()) return;
+        if (ScanOption.ENABLED && scanRequest == request) {
+            if (status == Activity.RESULT_CANCELED) { abort(""); return; }
+            if (status != Activity.RESULT_OK) {
+                if (status == Activity.RESULT_FIRST_USER)
+                    abort("Camera permission denied. You can still import a QR image.");
+                else if (status == Activity.RESULT_FIRST_USER + 1)
+                    abort("Scan timed out. Hold one " + mode.label + " code in view and try again.");
+                else abort("Camera unavailable. Import an image instead.");
+                return;
+            }
+            try {
+                if (data == null || data.getData() != null || data.getClipData() != null
+                        || !gate.read(request, mode, SystemClock.elapsedRealtime())
+                        || !gate.finish(request, mode, SystemClock.elapsedRealtime(),
+                                data.getStringExtra("invite"))) {
+                    abort(RETRY);
+                    return;
+                }
+                data.removeExtra("invite");
+                main.removeCallbacksAndMessages(null);
+                scanRequest = 0;
+                redraw = null;
+                hint = "";
+                draw.run();
+            } catch (RuntimeException invalid) {
+                abort(RETRY);
+            }
+            return;
+        }
         if (status != Activity.RESULT_OK) { abort(""); return; }
         if (!gate.read(request, mode, SystemClock.elapsedRealtime())) { abort(RETRY); return; }
         try {

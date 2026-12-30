@@ -61,6 +61,8 @@ installs or launches a GUI. It refuses to replace an existing app. Leave
   profile and hostname checks, invite boundaries and relay failure events.
   It also renders QR codes, decodes PNG data and checks size limits,
   invite validation and session changes with synthetic scanner results.
+  Live scan tests cover cancellation, duplicate codes, repeated callbacks,
+  changed sessions and existing text. They never open a camera.
 - `./build.sh qr-check "$LIBS" "$OUT"` links the current Mac static library.
   It reads generated PNGs through both the software reader and the app’s
   default detector. It checks exact local and relay invite round trips
@@ -131,22 +133,33 @@ and confirm real chat delivery. The test harness launches the peer for you.
 1. Start sharing on both devices in the same mode. Choose **Show my QR
    code** to display your current invite. Only show it to the intended
    person. Choose **Hide my QR code** to put it away.
-2. To use an image of the other device’s code, choose **Import QR image**
-   under **Join a chat** and select one PNG, JPEG or HEIC file. If the
-   field contains text, **Clear** it first. Use a clear image containing
+2. On an iPhone or iPad, choose **Scan QR** under **Join a chat** while
+   the invite field is empty. Grant camera access if you want to scan,
+   then point the rear camera at one code. Choose **Cancel** to close
+   the preview. If you decline access or the camera is unavailable, you
+   can still import an image or paste the invitation.
+3. To use an existing image, choose **Import QR image** and select
+   one PNG, JPEG or HEIC file. If the field contains text, **Clear**
+   it first. Use a clear image containing
    exactly one QR code, at most 8 MiB, 13 megapixels and 4,608 pixels on
    either side. Crop an oversized picture before importing it.
-3. Review the filled invite, then choose **Connect** when ready. Import
-   never dials a peer or switches sharing modes. The app checks the
+4. Review the filled invite, then choose **Connect** when ready. Scanning
+   and file import never dial a peer or switch modes. The app checks the
    invitation format and mode. The core checks the actual key and allowed
    destination on connection. Compare both full IDs before accepting.
    If recognition is unavailable, paste the private invite instead.
 
+Only **Scan QR** requests camera access. The live scanner uses
+[AVFoundation QR metadata](https://developer.apple.com/documentation/avfoundation/avcapturemetadataoutput)
+on the device. It saves no images, sends no camera data and requests no
+microphone or photo library access. Leaving the scanner closes the camera.
+Sending Chat to the background also ends sharing. The Mac and Simulator
+offer image import and paste without a camera permission request.
+
 The app uses Apple’s file picker and processes the selected image in
 memory. If Vision is unavailable or detects no QR code, a local software
 reader checks the same thumbnail. Any detection of multiple codes stops
-the import. The app requests no camera or photo library access and saves no QR
-images. Keep the original file private. Your file provider may retain or
+the import. Keep the original file private. Your file provider may retain or
 sync it. Stopping sharing clears the invite field and displayed code.
 
 ## Optional Internet relay

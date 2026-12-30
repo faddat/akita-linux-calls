@@ -37,10 +37,31 @@ private struct ImportInviteCode: View {
     @LocalState private var choosing = false
     @LocalState private var job: Task<Void, Never>?
     @LocalState private var problem: QRProblem?
+    #if os(iOS) && !targetEnvironment(simulator)
+    @LocalState private var scan: InviteScan?
+    #endif
 
     var body: some View {
         let sharing = model.state.sharingID
         VStack(alignment: .leading, spacing: 8) {
+            #if os(iOS) && !targetEnvironment(simulator)
+            Button {
+                problem = nil
+                scan = InviteScan(model.state)
+            } label: {
+                Label("Scan QR", systemImage: "qrcode.viewfinder")
+            }.buttonStyle(ActionStyle()).disabled(choosing || job != nil || scan != nil)
+            .sheet(item: $scan) { request in
+                InviteScanner(model: model, request: request) { codes in
+                    guard scan?.id == request.id else { return }
+                    do {
+                        try model.state.receiveScan(codes, from: request, pending: &scan)
+                    } catch {
+                        problem = error as? QRProblem ?? .invalid
+                    }
+                }
+            }
+            #endif
             Button {
                 problem = nil
                 choosing = true
@@ -234,8 +255,13 @@ struct RemotePanel: View {
         case .listening:
             VStack(alignment: .leading, spacing: 14) {
                 Text("Join a chat").font(.title2.bold())
+                #if os(iOS) && !targetEnvironment(simulator)
+                Text("Scan a private QR code, import an image or paste an invite. Compare the full IDs before chatting.")
+                    .foregroundStyle(Ink.muted)
+                #else
                 Text("Paste a private invite or choose a QR image from Files. Compare the full IDs on both devices before chatting.")
                     .foregroundStyle(Ink.muted)
+                #endif
                 TextField("Paste invite", text: $model.state.pendingInvite, axis: .vertical)
                     .plainInput().textFieldStyle(.plain).lineLimit(2...5).padding(12)
                     .background(Ink.navy, in: RoundedRectangle(cornerRadius: 12))

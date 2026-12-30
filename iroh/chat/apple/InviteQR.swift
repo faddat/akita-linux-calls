@@ -10,6 +10,7 @@ enum QRProblem: String, Error {
     case unreadable = "Choose a readable PNG, JPEG or HEIC image."
     case tooLarge = "Choose an image up to 8 MiB and 13 megapixels, with each side at most 4,608 pixels."
     case count = "Choose a single image showing exactly one clear QR code."
+    case frame = "Scan again with just one clear invite QR code in view."
     case unavailable = "QR recognition is unavailable. Paste the private invite instead."
     case invalid = "This QR code isn’t a chat invite for the current mode. Check both devices."
     case own = "This is your own invite. Choose the other person’s code."
@@ -142,7 +143,34 @@ enum InviteQR {
     }
 }
 
+// Each presentation has its own ID, even if the user cancels and scans again
+// while sharing the same invitation.
+struct InviteScan: Identifiable, Sendable {
+    let id = UUID()
+    let sharing: UUID
+    let profile: Profile
+
+    init?(_ state: Session) {
+        guard state.phase == .listening, state.pendingInvite.isEmpty else { return nil }
+        sharing = state.sharingID
+        profile = state.profile
+    }
+
+    func isCurrent(in state: Session) -> Bool {
+        state.sharingID == sharing && state.profile == profile &&
+            state.phase == .listening && state.pendingInvite.isEmpty
+    }
+}
+
 extension Session {
+    mutating func receiveScan(_ codes: [String?], from request: InviteScan, pending: inout InviteScan?) throws {
+        guard pending?.id == request.id else { throw QRProblem.expired }
+        pending = nil
+        guard request.profile == profile else { throw QRProblem.expired }
+        guard codes.count == 1, let text = codes[0] else { throw QRProblem.frame }
+        try importQR(text, sharing: request.sharing)
+    }
+
     mutating func importQR(_ text: String, sharing: UUID) throws {
         guard phase == .listening, sharingID == sharing else { throw QRProblem.expired }
         guard pendingInvite.isEmpty else { throw QRProblem.occupied }

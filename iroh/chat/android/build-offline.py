@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
@@ -19,6 +20,7 @@ PACKAGE = Path("org/manjaro/mobile/chat")
 SOURCE = ROOT / "src" / PACKAGE
 TESTS = ROOT / "tests"
 QR = ROOT / "qr"
+CAMERA = QR / "camera"
 ZXING_BYTES = 630132
 ZXING_SHA256 = "79f35eddfe9d72b3a0c84324a712d6fd4c14263e34cff15cb2ab1f3fad6e5392"
 SDK = Path(
@@ -98,7 +100,7 @@ def verified_core(path):
     return data
 
 
-def host_checks(home, zxing):
+def host_checks(home, zxing, camera):
     classes = Path("host")
     javac(
         classes,
@@ -142,13 +144,41 @@ def host_checks(home, zxing):
     )
     run("java", "-cp", classes, "org.manjaro.mobile.chat.UiGuardChecks")
 
-
     if zxing:
         tests = Path("qr-checks")
+        scan = [CAMERA / "ScanFrame.java", CAMERA / "ScanGate.java",
+                TESTS / "ScanChecks.java"] if camera else []
         javac(tests, str(zxing), SOURCE / "Model.java", QR / "QrCodec.java",
-              QR / "QrGate.java", TESTS / "QrChecks.java")
-        run("java", "-cp", str(tests) + os.pathsep + str(zxing),
-            "org.manjaro.mobile.chat.QrChecks")
+              QR / "QrGate.java", TESTS / "QrChecks.java", *scan)
+        cp = str(tests) + os.pathsep + str(zxing)
+        run("java", "-cp", cp, "org.manjaro.mobile.chat.QrChecks")
+        if camera:
+            run("java", "-cp", cp, "org.manjaro.mobile.chat.ScanChecks")
+
+
+def camera_manifest(path=Path("AndroidManifest.xml")):
+    """Derive the scanner manifest inside the disposable build directory only."""
+    namespace = "http://schemas.android.com/apk/res/android"
+    ET.register_namespace("android", namespace)
+    android = "{" + namespace + "}"
+    root = ET.parse(ROOT / "AndroidManifest.xml").getroot()
+    application = root.find("application")
+    if application is None:
+        raise SystemExit("Missing application in AndroidManifest.xml")
+    index = list(root).index(application)
+    root.insert(index, ET.Element("uses-permission", {android + "name": "android.permission.CAMERA"}))
+    for suffix in ("camera", "camera.any", "camera.autofocus"):
+        root.insert(index, ET.Element("uses-feature", {
+            android + "name": "android.hardware." + suffix,
+            android + "required": "false",
+        }))
+    ET.SubElement(application, "activity", {
+        android + "name": ".ScanActivity",
+        android + "exported": "false",
+        android + "configChanges": "orientation|screenSize|smallestScreenSize|keyboardHidden",
+    })
+    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+    return path
 
 
 def app(name, manifest, sources, test=False, zxing=None):
@@ -213,11 +243,15 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--zxing-core", type=Path, metavar="JAR",
                         help="Enable private QR testing with a verified local ZXing Core 3.6.0 JAR.")
+    parser.add_argument("--qr-camera", action="store_true",
+                        help="Opt into a live Camera2 scanner. Requires --zxing-core.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--library", type=Path)
     mode.add_argument("--check-only", action="store_true")
     mode.add_argument("--host-tests", action="store_true")
     args = parser.parse_args()
+    if args.qr_camera and not args.zxing_core:
+        parser.error("--qr-camera requires --zxing-core JAR")
     os.umask(0o077)
     core_bytes = verified_core(args.zxing_core)
     output = private_folder(args.output)
@@ -244,7 +278,7 @@ def main():
             zxing.write_bytes(core_bytes)
             zxing.chmod(0o400)
             print("Private QR test build with verified ZXing Core 3.6.0")
-        host_checks(home, zxing)
+        host_checks(home, zxing, args.qr_camera)
         if args.host_tests:
             return
         clang = toolchain() / "aarch64-linux-android26-clang"
@@ -268,8 +302,14 @@ def main():
                 name + ".o",
             )
         optional = sorted(QR.glob("*.java")) if zxing else [QR / "off" / "QrFeature.java"]
+        manifest = ROOT / "AndroidManifest.xml"
+        if args.qr_camera:
+            optional.remove(QR / "ScanOption.java")
+            optional.extend(sorted(CAMERA.glob("*.java")))
+            manifest = camera_manifest()
+            print("Opt-in camera scanner included")
         main_apk = app(
-            "app", ROOT / "AndroidManifest.xml", sorted(SOURCE.glob("*.java")) + optional,
+            "app", manifest, sorted(SOURCE.glob("*.java")) + optional,
             zxing=zxing,
         )
         test_apk = app(

@@ -50,7 +50,39 @@ Use this combined build for private tests. ZXing uses the Apache License
 guidance](https://www.apache.org/licenses/GPL-compatibility.html) before
 considering redistribution. No ZXing binary is included in this repository.
 
-### Invite by QR
+### Optional live scanner
+
+Add `--qr-camera` to the QR build to include **Scan QR**. This option
+requires the same verified ZXing JAR. It uses Android's
+[Camera2 API](https://developer.android.com/reference/android/hardware/camera2/CameraDevice)
+without an account, Play services or another dependency.
+
+```sh
+python3 -I -B build-offline.py --output "$HOME/mm-chat-scanner-test" \
+    --library "$HOME/mm-chat-android/android/libmm_chat.a" \
+    --zxing-core "$HOME/deps/core-3.6.0.jar" --qr-camera
+```
+
+1. Have your friend display their invite and keep sharing. Select the
+   matching mode on the receiving phone before starting.
+2. Tap **Scan QR**. Allow camera access if prompted. Hold one complete code
+   steady in the monochrome rear-camera preview. Two consecutive matching
+   readings are required. Tap **Cancel** to close the scanner at any time.
+3. After a match, check the selected mode and address. Tap **Start sharing**
+   or **Start Internet relay**, then **Connect**. A scan alone never starts
+   sharing, dials a peer or accepts an incoming request.
+
+Only the scanner variant declares `CAMERA`. Camera hardware and autofocus
+are optional. The scanner is a private activity. It reads luminance from
+a single [YUV stream](https://developer.android.com/reference/android/media/ImageReader)
+for both preview and decoding. Frames stay in memory. The scanner saves no
+photos, writes no logs and sends no frames to any service. It closes on
+cancel, success, rotation, backgrounding, lost preview or timeout. A scan
+can run for up to 90 seconds. To retry, tap **Scan QR** again.
+If access is denied or no compatible rear camera is available, use
+**Import QR image** or paste a privately received invite instead.
+
+### Invite by saved QR image
 
 1. The person sharing an invite starts their chosen mode and taps **Show QR**.
    Keep the screen private and stay in the app. The code contains the same
@@ -112,16 +144,18 @@ Only the current session's latest 100 messages are shown in memory.
 The two identities stay in separate app-owned 0700 directories, `mm-chat`
 and `mm-chat-relay`, below Android's no-backup directory. Copying an invite
 places it on the system clipboard with the sensitive-content hint.
-Treat that clipboard and the keyboard as trusted. The app requests network
-and network-state permissions only.
+Treat that clipboard and the keyboard as trusted. The default and
+image-import variants request network and network-state permissions only.
+The live scanner variant adds camera access after an explicit tap.
 
 ## Tests
 
 `--host-tests` in place of `--library ...` checks the state machine, UTF-8
 and the JNI boundary using two independent host-only mocks. It also
 checks profile isolation, local address retention, unavailable link
-handling, startup fields and relay invite limits with synthetic values. `--check-only` additionally compiles Android
-resources, Java, DEX and the AArch64 JNI objects. Neither mode signs an APK.
+handling, startup fields and relay invite limits with synthetic values.
+`--check-only` additionally compiles Android resources, Java, DEX and
+the AArch64 JNI objects. Neither mode signs an APK.
 Host checks also exercise emulator restrictions, nonempty directories
 and symlink rejection in a disposable build workspace. Both APKs exclude
 the host mocks and checks. No automatic test contacts a public relay.
@@ -131,6 +165,13 @@ They cover LAN and relay encoding, rotation, repeated codes, image bounds,
 wrong-mode rejection, one-shot field filling and stale picker callbacks.
 These checks use host memory only. Android picker behavior, real image
 providers and camera photos of physical screens need separate testing.
+
+Add `--qr-camera` with `--zxing-core` to test synthetic live frames in both
+modes. The checks cover blank frames, duplicate or mixed codes,
+buffer offsets, row padding, crop bounds, pixel stride, four orientations,
+permission denial, stale callbacks, cancellation, restart and timeout.
+No test opens a camera. Test permission prompts, focus, rotation, cancellation
+and the preview on an authorized device before relying on live scanning.
 
 ### Activity and Mac window on the desktop
 

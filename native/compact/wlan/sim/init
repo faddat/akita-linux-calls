@@ -15,11 +15,12 @@ mount -t devpts devpts /dev/pts
 
 printf 'linux,dummy-virt\000' | cmp -s - /proc/device-tree/compatible
 test "$(uname -r)" = "$(cat /etc/wlab-kernel.release)"
-virtual= target=
+virtual= target= art=
 set -f
 for arg in $(cat /proc/cmdline); do
     case "$arg" in
         wlab.virtual=1) test -z "$virtual"; virtual=yes ;;
+        wlab.art=1) test -z "$art"; art=yes ;;
         systemd.unit=wlab.target) test -z "$target"; target=yes ;;
         console=ttyAMA0|rdinit=/init|net.ifnames=0|loglevel=4|systemd.log_target=console|systemd.log_level=notice|panic=0) ;;
         *) exit 1 ;;
@@ -28,6 +29,10 @@ done
 set +f
 test "$virtual" = yes
 test "$target" = yes
+for addon in /android.sqfs /etc/wlab-art.sha256 /opt/wlab/art_test.py; do
+    test ! -L "$addon"
+    if test "$art" = yes; then test -s "$addon"; else test ! -e "$addon"; fi
+done
 
 check_storage() {
     for dev in /sys/block/*; do
@@ -99,6 +104,31 @@ echo "WL: MANJARO_ROOT"
 mkdir -p /newroot/opt
 cp -a /opt/wlab /newroot/opt/
 chmod 755 /newroot/opt /newroot/opt/wlab /newroot/opt/wlab/bin /newroot/opt/wlab/lib
+if test "$art" = yes; then
+    # The runner supplies a separate test archive. Keep the APK and ART on
+    # their own read-only filesystem, outside the compact Manjaro root.
+    mv /android.sqfs /run/demo/android.sqfs
+    grep -Eq '^[0-9a-f]{64}  /run/demo/android\.sqfs$' /etc/wlab-art.sha256
+    sha256sum -c -s /etc/wlab-art.sha256
+    root=/newroot/opt/wlab/android
+    mkdir "$root"
+    mount -t squashfs -o loop,ro,nodev,nosuid /run/demo/android.sqfs "$root"
+    grep -Eq '^[^ ]+ /newroot/opt/wlab/android squashfs ro(,| )' /proc/mounts
+    for path in proc dev run/wlab-peer data/dalvik-cache data/local/tmp/mm/tmp; do
+        test -d "$root/$path"
+        test "$(readlink -f "$root/$path")" = "$root/$path"
+    done
+    mount -t proc -o ro,nosuid,nodev,noexec proc "$root/proc"
+    mount -t tmpfs -o nosuid,noexec,mode=0755,size=1m tmpfs "$root/dev"
+    for n in null zero random urandom; do
+        touch "$root/dev/$n"
+        mount -o bind "/dev/$n" "$root/dev/$n"
+    done
+    for path in data/dalvik-cache data/local/tmp/mm/tmp; do
+        mount -t tmpfs -o nosuid,nodev,mode=0700,uid=1000,gid=1000,size=32m tmpfs "$root/$path"
+    done
+    echo "WL: ANDROID_ROOT"
+fi
 mkdir -p /run/systemd/system
 cp /units/* /run/systemd/system/
 for dir in sys proc dev run; do mount -o move "/$dir" "/newroot/$dir"; done

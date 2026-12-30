@@ -56,7 +56,7 @@ import java.util.function.BooleanSupplier;
         sdk = 35,
         shadows = {LocalActivityTest.LocalLinux.class})
 @LooperMode(LooperMode.Mode.PAUSED)
-public final class LocalActivityTest {
+public class LocalActivityTest {
     // Robolectric supplies 0777 and uid 0 even when the temporary app folder
     // has mode 0700. Report real POSIX mode bits and map the temporary
     // directory owner to the simulated app UID. Only the two app-specific
@@ -211,18 +211,25 @@ public final class LocalActivityTest {
         }
     }
 
-    String importMacCode(ActivityController<MainActivity> scene, InputStream from, Path base)
-            throws Exception {
+    record Code(String peer, byte[] png) {}
+
+    Code readCode(InputStream from) throws Exception {
         String header = new String(from.readNBytes(72), StandardCharsets.US_ASCII);
         assertTrue(header.matches("[0-9a-f]{72}"));
         int size = Integer.parseInt(header.substring(64), 16);
         assertTrue(size > 0 && size <= 256 * 1024);
         byte[] png = from.readNBytes(size);
         assertTrue(png.length == size);
+        return new Code(header.substring(0, 64), png);
+    }
+
+    String importMacCode(ActivityController<MainActivity> scene, InputStream from, Path base)
+            throws Exception {
+        Code code = readCode(from);
         Picture provider = Robolectric.setupContentProvider(Picture.class, Picture.AUTHORITY);
         Path path = Files.createTempFile(base, "picture-", ".png");
         try {
-            Files.write(path, png);
+            Files.write(path, code.png());
             provider.picture = path;
             var request = beginPicker(scene);
             scene.restart().start();
@@ -234,7 +241,7 @@ public final class LocalActivityTest {
             tickUntil("import", () -> find("Remove invite") != null && find(LOOP) != null);
             assertTrue(((RadioButton) find(LOOP)).isChecked());
             System.out.println("import");
-            return header.substring(0, 64);
+            return code.peer();
         } finally {
             provider.picture = null;
             Files.deleteIfExists(path);
@@ -383,7 +390,7 @@ public final class LocalActivityTest {
                 "picker cancellation", () -> find("Import QR image") != null && find(LOOP) != null);
     }
 
-    private static final String LOOP = "Loopback test   127.0.0.1";
+    static final String LOOP = "Loopback test   127.0.0.1";
 
     @SuppressWarnings("deprecation")
     void picker(ActivityController<MainActivity> scene) throws Exception {

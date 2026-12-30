@@ -33,6 +33,9 @@ def check_station(ip):
     require([f for f in flags if f.startswith("wlab.virtual=")] == ["wlab.virtual=1"])
     require(Path("/sys/module/mac80211_hwsim").is_dir())
     require(sorted(name for _, name in socket.if_nameindex()) == ["hwsim0", "lo", "wlp1s0"])
+    runtime = [f for f in flags if f.startswith("wlab.art=")]
+    require(runtime in ([], ["wlab.art=1"]))
+    return bool(runtime)
 
 
 def wait(stream, deadline, *, writing=False):
@@ -66,19 +69,17 @@ class Endpoint:
         require(socket.inet_ntoa(data[32:36]) == address)
         require(info["addr"] == f"{address}:{port}" and "relay" not in info)
 
-    def send(self, kind, **kw):
-        packet = json.dumps(dict(type=kind, **kw), ensure_ascii=False).encode() + b"\n"
+    def write(self, packet, deadline):
+        packet += b"\n"
         require(len(packet) <= MAX_LINE + 1)
-        deadline = time.monotonic() + 12
         while packet:
             wait(self.tx, deadline, writing=True)
             count = self.tx.write(packet)
             require(count)
             packet = packet[count:]
 
-    def expect(self, kind, **kw):
+    def read(self, deadline):
         # A partial event must not extend the deadline or consume the next event.
-        deadline = time.monotonic() + 12
         while b"\n" not in self.pending:
             require(len(self.pending) <= MAX_LINE)
             wait(self.rx, deadline)
@@ -86,16 +87,55 @@ class Endpoint:
             require(chunk)
             self.pending.extend(chunk)
         line, _, self.pending = self.pending.partition(b"\n")
-        info = json.loads(line.decode("utf-8"))
+        return bytes(line)
+
+    def send(self, kind, **kw):
+        packet = json.dumps(dict(type=kind, **kw), ensure_ascii=False).encode()
+        self.write(packet, time.monotonic() + 12)
+
+    def event(self, deadline):
+        return self.read(deadline)
+
+    def expect(self, kind, **kw):
+        info = json.loads(self.event(time.monotonic() + 12).decode("utf-8"))
         require(info["type"] == kind)
         for key, value in kw.items():
             require(type(info[key]) is type(value) and info[key] == value)
         return info
 
+    def stop(self):
+        self.send("stop")
+        self.expect("stopped")
+
     def expect_eof(self):
         require(not self.pending)
         wait(self.rx, time.monotonic() + 4)
         require(self.rx.read(1) == b"")
+
+
+class AndroidEndpoint(Endpoint):
+    """Private request/response protocol of the ART JavaPeer test class."""
+
+    def request(self, packet, deadline):
+        self.write(packet, deadline)
+        return self.read(deadline)
+
+    def confirm(self, packet):
+        require(self.request(packet, time.monotonic() + 12) == b"ok")
+
+    def send(self, kind, **kw):
+        prefix = b"start " if kind == "start" else b"command "
+        self.confirm(prefix + json.dumps(dict(type=kind, **kw), ensure_ascii=False).encode())
+
+    def event(self, deadline):
+        while True:
+            reply = self.request(b"poll", deadline)
+            if reply != b"empty":
+                return reply
+            time.sleep(.05)
+
+    def stop(self):
+        self.confirm(b"stop")
 
 
 def pair(a, b, tag):
@@ -118,7 +158,7 @@ def pair(a, b, tag):
 
 
 def exercise(ip, status):
-    check_station(ip)
+    android = check_station(ip)
     with ExitStack() as cleanup, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(4)
         sock.connect("/run/wlab-peer/fixture.sock")
@@ -132,9 +172,13 @@ def exercise(ip, status):
         ) as local:
             try:
                 a = Endpoint(local.stdout, local.stdin, STATION, ip, cleanup=cleanup)
-                b = Endpoint(remote, remote, ACCESS_POINT, "10.77.8.1", cleanup=cleanup)
+                remote_type = AndroidEndpoint if android else Endpoint
+                b = remote_type(remote, remote, ACCESS_POINT, "10.77.8.1", cleanup=cleanup)
                 require(a.name != b.name)
                 status("IROH_TWO_PEERS")
+                if android:
+                    b.confirm(b"bounds")
+                    status("ART_BRIDGE")
                 pair(a, b, 0)
                 status("DECLINED")
                 pair(b, a, 1)
@@ -142,8 +186,7 @@ def exercise(ip, status):
                 pair(a, b, 2)
                 status("WPA2_CHAT_OUT")
                 for endpoint in (b, a):
-                    endpoint.send("stop")
-                    endpoint.expect("stopped")
+                    endpoint.stop()
                 require(local.wait(timeout=4) == 0)
                 b.expect_eof()
                 a.expect_eof()

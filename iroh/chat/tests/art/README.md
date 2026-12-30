@@ -73,3 +73,11 @@ python3 -IB iroh/chat/tests/art/apple_art.py \
 The two fixtures exchange their current direct invites. Each binds a test socket to the other fixture's temporary port on its own loopback. Both check the address, ID and port before pairing. The pipes carry the invites, test synchronization and opaque Iroh datagrams. The chat code still handles the handshake, consent, text and receipts at each end. This tests a decline, both dialing directions, four deliveries including Khmer and maximum-size text, and shutdown. A local port collision fails the run. Start a fresh run to obtain new ports.
 
 This is an app bridge test. It does not run SwiftUI, open the Android activity, or exercise a real Wi-Fi or cellular link.
+
+## Simulated Wi-Fi
+
+The [Android and Manjaro wireless test](../../../../native/compact/wlan/sim/#android-apk-and-manjaro)
+uses the same `art-peer.jar`, APK, native library and runtime launch
+settings. It puts the two peers in separate network namespaces on a private
+WPA2 link. Build the test archive on Debian ARM64 and use the wireless
+runner for that topology. The two loopback runners above remain isolated.

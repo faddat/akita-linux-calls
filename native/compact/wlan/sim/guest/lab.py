@@ -147,6 +147,12 @@ def test(stack):
     station()
     PEER.mkdir(mode=0o700)
     os.chown(PEER, 1000, 1000)
+    if "wlab.art=1" in Path("/proc/cmdline").read_text().split():
+        # Both peers use this directory for a single control socket. The
+        # Android process will be rooted in its own read-only filesystem.
+        runtime = ROOT / "android"
+        require(runtime.is_mount())
+        run([BUSY, "mount", "-o", "bind", PEER, runtime / "run/wlab-peer"])
     remote = start(stack, net + ["/usr/bin/python3", "-IB", ROOT / "peer.py"])
     for _ in range(50):
         if (PEER / "fixture.sock").is_socket():

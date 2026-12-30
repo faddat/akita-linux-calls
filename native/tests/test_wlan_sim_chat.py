@@ -105,6 +105,75 @@ class Fixture(unittest.TestCase):
         chat.exercise(IP, self.markers.append)
         return self.local.stdin.commands(), remote.commands()
 
+    def android(self, first=b"ok"):
+        self.files["/proc/cmdline"].read_text = lambda: "wlab.virtual=1 wlab.art=1"
+        self.local.stdin = self.local.stdout = Stream(transcript(True))
+        # The APK replies once per command. A poll may initially be empty.
+        # Stop returns "ok" and EOF. There is no CLI-style stopped event.
+        events = [json.dumps(event).encode() for event in transcript(False)[:-1]]
+        replies = [
+            first, b"empty", events[0], b"ok", events[1], b"ok", events[2],
+            b"ok", events[3], events[4], b"ok", *events[5:8],
+            events[8], b"ok", events[9], events[10], b"ok", events[11],
+            b"ok", events[12], b"ok",
+        ]
+        remote = Stream([], width=41)
+        remote.input = io.BytesIO(b"\n".join(replies) + b"\n")
+        self.sock.makefile.return_value.__enter__.return_value = remote
+        chat.exercise(IP, self.markers.append)
+        return remote.output.splitlines()
+
+    def test_android_bridge_uses_one_request_per_response(self):
+        requests = self.android()
+        self.assertEqual(self.markers, MARKERS[:1] + ["ART_BRIDGE"] + MARKERS[1:])
+        self.assertTrue(requests[0].startswith(b"start "))
+        self.assertEqual(json.loads(requests[0][6:])["bind"], AP)
+        self.assertEqual(requests[1:4], [b"poll", b"poll", b"bounds"])
+        commands = [json.loads(r[8:]) for r in requests if r.startswith(b"command ")]
+        self.assertEqual([c["type"] for c in commands],
+                         ["decline", "connect", "send", "accept", "send", "disconnect"])
+        self.assertEqual(commands[1]["invite"], ready(IP, 1)["invite"])
+        self.assertEqual([c["text"] for c in commands if c["type"] == "send"], [HELLO, LIMIT])
+        self.assertEqual(requests[-1], b"stop")
+        self.assertFalse(chat.ACCESS_POINT.exists())
+
+    def test_android_cannot_acknowledge_with_a_cli_event(self):
+        with self.assertRaises(ValueError):
+            self.android(first=json.dumps(ready(AP, 2)).encode())
+        self.assertEqual(self.markers, [])
+        self.assertFalse(chat.ACCESS_POINT.exists())
+        self.assertFalse(chat.STATION.exists())
+
+    def test_empty_art_polls_share_one_deadline(self):
+        fixture = chat.AndroidEndpoint.__new__(chat.AndroidEndpoint)
+        fixture.rx = fixture.tx = Stream([])
+        fixture.rx.input = io.BytesIO(b"empty\nempty\n")
+        fixture.pending = bytearray()
+        chat.time.monotonic.side_effect = [0, 0, 13]
+        with self.assertRaises(ValueError):
+            fixture.event(12)
+        self.assertEqual(fixture.tx.output, b"poll\n")
+
+    def test_invalid_android_selection_rejected_before_any_socket(self):
+        for marker in ("wlab.art=0", "wlab.art=1 wlab.art=1", "wlab.art=other"):
+            self.files["/proc/cmdline"].read_text = lambda: "wlab.virtual=1 " + marker
+            with self.assertRaises(ValueError):
+                chat.check_station(IP)
+            with self.assertRaises(ValueError):
+                self.ap_peer(1000)
+        self.socket.socket.assert_not_called()
+        self.os.execve.assert_not_called()
+
+    def test_android_runtime_also_drops_privileges_before_exec(self):
+        self.files["/proc/cmdline"].read_text = lambda: "wlab.virtual=1 wlab.art=1"
+        cmd = ["/apex/com.android.art/bin/dalvikvm64", "fixture"]
+        env = {"ANDROID_ROOT": "/system"}
+        with patch.object(peer, "enter_runtime", return_value=(cmd, env)) as enter:
+            self.ap_peer(1000)
+            enter.assert_called_once_with()
+        self.os.assert_has_calls([call.setgroups([]), call.setgid(1000), call.setuid(1000)])
+        self.os.execve.assert_called_once_with(cmd[0], cmd, env)
+
     def test_two_private_peers_and_both_directions(self):
         local, remote = self.exchange()
         self.assertEqual(self.markers, MARKERS)

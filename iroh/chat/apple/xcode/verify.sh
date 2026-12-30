@@ -27,6 +27,26 @@ build_generic() {
 }
 build_generic iphoneos ManjaroMobileChat Release build
 build_generic iphonesimulator ManjaroMobileChat Release build
+if [[ -f "$project/../Info-Simulator.plist" ]]; then
+    test -f "$project/../Sources/InviteScanner.swift"
+    python3 -IB - "$scratch/products" <<'PY'
+import plistlib
+from pathlib import Path
+import sys
+
+for sdk in ("iphoneos", "iphonesimulator"):
+    path = Path(sys.argv[1]) / ("Release-" + sdk) / "ManjaroMobileChat.app/Info.plist"
+    info = plistlib.loads(path.read_bytes())
+    if sdk == "iphoneos":
+        if not info.get("NSCameraUsageDescription"):
+            sys.exit("Missing camera usage description in the device build")
+    elif "NSCameraUsageDescription" in info:
+        sys.exit("Unexpected camera usage description in the Simulator build")
+    if any(key in info for key in ("NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription",
+                                   "NSPhotoLibraryAddUsageDescription")):
+        sys.exit("Unexpected audio or photo library permission")
+PY
+fi
 if [[ -f "$project/xcshareddata/xcschemes/OfflineSmoke.xcscheme" ]]; then
     build_generic iphonesimulator OfflineSmoke Debug build-for-testing
 fi

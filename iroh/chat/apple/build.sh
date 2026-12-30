@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d "$out/.compile.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 export TMPDIR="$work"
-sources=(Mark.swift State.swift Bridge.swift Controller.swift InviteQR.swift Pairing.swift Conversation.swift App.swift)
+sources=(Mark.swift State.swift Bridge.swift Controller.swift InviteQR.swift InviteScanner.swift Pairing.swift Conversation.swift App.swift)
 
 configure() {
     case "$1" in
@@ -119,6 +119,12 @@ cat > "$info" <<PLIST
 <key>NSLocalNetworkUsageDescription</key>
 <string>Connect directly to a person you invite on your local network while Chat is open.</string>
 PLIST
+if [[ "$target" == ios ]]; then
+    cat >> "$info" <<'PLIST'
+<key>NSCameraUsageDescription</key>
+<string>Scan another person’s chat invitation QR code. Chat does not save camera images.</string>
+PLIST
+fi
 if [[ "$target" == mac ]]; then
     cat >> "$info" <<'PLIST'
 <key>CFBundleIconFile</key><string>Chat.icns</string><key>NSHighResolutionCapable</key><true/>

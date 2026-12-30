@@ -32,6 +32,12 @@ do not automatically update it. To refresh the snapshot, generate a new
 folder and reapply your local settings. The generator refuses to replace
 an existing destination.
 
+The device target uses `Info.plist` with a camera purpose string for
+**Scan QR**. The Simulator uses `Info-Simulator.plist` and excludes the
+live scanner. Keep both files in the project. Camera access is optional
+and requested only when you choose **Scan QR** on an iPhone or iPad.
+Neither target requires microphone or photo library permission.
+
 ## Run on your device
 
 1. Open `ManjaroMobileChat.xcodeproj` in Xcode. In the project navigator,
@@ -67,7 +73,8 @@ xcode/verify.sh "$PROJECT" "$PROJECT-build"
 This invokes `xcodebuild` for generic iOS and iOS Simulator destinations
 with `CODE_SIGNING_ALLOWED=NO`, no team or profile, and a private build
 home and derived data directory. It never launches the app, starts a
-Simulator or installs anything. Both Release apps are unsigned. Only a
+Simulator or installs anything. It checks the two Release apps for the
+expected camera and audio permission keys. Both apps are unsigned. Only a
 signed run on your own hardware can validate installation and device
 permissions. Keep generated projects and logs outside version control.
 

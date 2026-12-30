@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Expose one unprivileged mm-chat process in the isolated AP namespace."""
+"""Expose one unprivileged test process in the isolated AP namespace."""
 import os
 from pathlib import Path
 import socket
@@ -15,6 +15,18 @@ def require(ok):
         raise ValueError("peer check")
 
 
+def enter_runtime():
+    # Use the same interpreter, class path and environment as the loopback
+    # ART test. Import only the test recipe, before changing the root.
+    root = Path("/opt/wlab/android")
+    require(root.is_mount() and (root / "run/wlab-peer").samefile(SOCKET_PATH.parent))
+    sys.path.insert(0, "/opt/wlab")
+    from art_test import DEX, ENV
+    os.chroot(root)
+    os.chdir("/")
+    return DEX, ENV
+
+
 def main():
     require(sys.platform == "linux" and os.getuid() == os.geteuid() == 0)
     require(Path("/proc/device-tree/compatible").read_bytes() == b"linux,dummy-virt\0")
@@ -24,6 +36,10 @@ def main():
     # nsenter changes only the network namespace. Sysfs still shows the station.
     require(sorted(name for _, name in socket.if_nameindex()) == ["ap0", "lo"])
     os.umask(0o077)
+    flags = [f for f in flags if f.startswith("wlab.art=")]
+    require(flags in ([], ["wlab.art=1"]))
+    if flags:
+        command, env = enter_runtime()
     os.setgroups([])
     os.setgid(1000)
     os.setuid(1000)
@@ -44,8 +60,11 @@ def main():
         finally:
             SOCKET_PATH.unlink()
     # lab.py supplies /dev/null for stderr and supervises the child through exec.
-    os.execve("/usr/local/bin/mm-chat", ["mm-chat", "--stdio"],
-              {"HOME": "/run/wlab-peer", "PATH": os.defpath})
+    if flags:
+        os.execve(command[0], command, env)
+    else:
+        os.execve("/usr/local/bin/mm-chat", ["mm-chat", "--stdio"],
+                  {"HOME": "/run/wlab-peer", "PATH": os.defpath})
 
 
 if __name__ == "__main__":

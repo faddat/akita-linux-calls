@@ -25,7 +25,7 @@ OUTPUT = b"unrelated guest text\n" + b"".join(RECORDS)
 
 
 class Console(unittest.TestCase):
-    def observe(self, data, *, code=None, width=7):
+    def observe(self, data, *, code=None, width=7, art=False):
         vm = Mock()
         vm.poll.return_value = vm.wait.return_value = code
         stream = io.BytesIO(data)
@@ -37,13 +37,31 @@ class Console(unittest.TestCase):
 
         with patch.object(sim.select, "select", select), patch.object(sim.os, "read", lambda *_: stream.read(width)), \
                 patch.object(sim.time, "monotonic", return_value=1):
-            sim.observe(vm)
+            if art:
+                sim.observe(vm, art=True)
+            else:
+                sim.observe(vm)
         self.assertEqual(intervals[0], 180)
         self.assertEqual(intervals[-1], .5)
 
     def test_fragmented_success_and_clean_poweroff(self):
         self.observe(OUTPUT, width=1)
         self.observe(OUTPUT.replace(b"\r\n", b"\n"), code=0)
+
+    def test_android_requires_both_additional_markers_in_order(self):
+        root = b"WL: ANDROID_ROOT\r\n"
+        bridge = b"WL: SEAT_ART_BRIDGE\r\n"
+        serial = OUTPUT.replace(b"MANJARO_ROOT\r\n", b"MANJARO_ROOT\r\n" + root)
+        serial = serial.replace(b"SEAT_IROH_TWO_PEERS\r\n", b"SEAT_IROH_TWO_PEERS\r\n" + bridge)
+        self.observe(serial, width=1, art=True)
+        with self.assertRaises(ValueError):
+            self.observe(serial)
+        for invalid in (OUTPUT, serial.replace(root, b""), serial.replace(bridge, b""),
+                        serial.replace(bridge, bridge*2), root + serial.replace(root, b""),
+                        serial.replace(bridge, b"") + bridge, serial.replace(bridge, b"WL: SEAT_ART_FAIL\n"),
+                        serial.replace(b"WL: SEAT_DECLINED\r\n", b""), serial + b"Kernel panic"):
+            with self.subTest(size=len(invalid)), self.assertRaises(ValueError):
+                self.observe(invalid, art=True)
 
     def test_reject_missing_reordered_and_repeated_steps(self):
         for index in range(len(RECORDS)):
@@ -80,8 +98,8 @@ class Runner(unittest.TestCase):
         self.vm.poll.return_value = None
         self.observe = self.enterContext(patch.object(sim, "observe"))
 
-    def write(self, name, data):
-        path = self.folder / name
+    def write(self, name, data, *, folder=None):
+        path = (folder or self.folder) / name
         path.write_bytes(data)
         path.chmod(0o600)
 
@@ -93,6 +111,116 @@ class Runner(unittest.TestCase):
 
     def invoke(self, path=None):
         return sim.main([str(path or self.folder), "--accel", "tcg"])
+
+    def addon(self, data=b"070701" + b"A"*506):
+        folder = self.root / "private runtime"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        self.write("android.cpio", data, folder=folder)
+        self.write("SHA256SUMS", sha256(data).hexdigest().encode() + b"  android.cpio\n", folder=folder)
+        return folder
+
+    def align_base(self):
+        self.write("lab.cpio", b"070701" + b"B"*1018)
+        self.sums()
+
+    def invoke_android(self, addon):
+        return sim.main([str(self.folder), "--accel", "tcg", "--android-runtime", str(addon)])
+
+    def test_verified_runtime_only_appended_to_copy(self):
+        self.align_base()
+        addon = self.addon()
+        base = self.folder / "lab.cpio"
+        android = addon / "android.cpio"
+        initial = base.read_bytes(), android.read_bytes()
+
+        def inspect(vm, *, art):
+            self.assertTrue(art)
+            work = self.popen.call_args.kwargs["cwd"]
+            self.assertEqual({p.name for p in work.iterdir()}, {"Image", "lab.cpio"})
+            self.assertEqual((work / "lab.cpio").read_bytes(), b"".join(initial))
+            self.assertFalse((work / "lab.cpio").samefile(base))
+            self.assertEqual(stat.S_IMODE((work / "lab.cpio").stat().st_mode), 0o600)
+
+        self.observe.side_effect = inspect
+        self.assertEqual(self.invoke_android(addon), 0)
+        self.observe.assert_called_once_with(self.vm, art=True)
+        self.assertEqual((base.read_bytes(), android.read_bytes()), initial)
+        expected = sim.command("tcg")
+        self.assertNotIn("wlab.art", expected[-1])
+        self.assertEqual(expected[expected.index("-m")+1], "1600M")
+        expected[expected.index("-m")+1] = "4096M"
+        expected[-1] += " wlab.art=1"
+        self.assertEqual(self.popen.call_args.args[0], expected)
+        self.assertFalse(self.popen.call_args.kwargs["cwd"].exists())
+        self.assertEqual(self.output.getvalue(),
+                         "PASS. APK bridge and two-way chat over simulated Wi-Fi in QEMU. No Android UI or device.\n")
+
+    def test_android_refuses_unaligned_malformed_or_changed_archives(self):
+        self.assertEqual(self.invoke_android(self.addon()), 1)  # original base is not aligned
+        self.align_base()
+        for bad in (b"070701"+bytes(507), b"070702"+bytes(506), b""):
+            self.assertEqual(self.invoke_android(self.addon(bad)), 1)
+        addon = self.addon()
+        sums = (addon / "SHA256SUMS").read_bytes()
+        for invalid in (sums.upper(), sums[:-1], sums.replace(b"  ", b" "), sums + sums,
+                        sums.replace(b"android.cpio", b"../android.cpio")):
+            self.write("SHA256SUMS", invalid, folder=addon)
+            self.assertEqual(self.invoke_android(addon), 1)
+        self.addon()
+        self.write("android.cpio", b"070701"+bytes(506), folder=addon)
+        self.assertEqual(self.invoke_android(addon), 1)
+        with (addon / "android.cpio").open("wb") as archive:
+            archive.truncate((128 << 20) + 512)
+        self.assertEqual(self.invoke_android(addon), 1)
+        self.popen.assert_not_called()
+
+    def test_android_refuses_input_metadata_change_during_copy(self):
+        self.align_base()
+        addon = self.addon()
+        expected = (addon / "android.cpio").stat()
+        fstat, reads = os.fstat, 0
+
+        def changed(fd):
+            nonlocal reads
+            details = fstat(fd)
+            if os.path.samestat(expected, details):
+                reads += 1
+                if reads == 2:
+                    return Mock(st_ctime_ns=expected.st_ctime_ns + 1)
+            return details
+
+        with patch.object(sim.os, "fstat", changed):
+            self.assertEqual(self.invoke_android(addon), 1)
+        self.assertEqual(reads, 2)
+        self.popen.assert_not_called()
+
+    def test_android_requires_private_canonical_directory_and_exact_files(self):
+        self.align_base()
+        folder = self.addon()
+        alias = self.root / "linked"
+        alias.symlink_to(folder)
+        for bad in (folder.name, alias, folder / ".." / folder.name):
+            self.assertEqual(self.invoke_android(bad), 1)
+        folder.chmod(0o755)
+        self.assertEqual(self.invoke_android(folder), 1)
+        folder.chmod(0o700)
+        self.write("extra", b"extra", folder=folder)
+        self.assertEqual(self.invoke_android(folder), 1)
+        (folder / "extra").unlink()
+        for name in ("android.cpio", "SHA256SUMS"):
+            path = folder / name
+            path.chmod(0o644)
+            self.assertEqual(self.invoke_android(folder), 1)
+            path.chmod(0o600)
+            copy = self.root / name
+            copy.hardlink_to(path)
+            self.assertEqual(self.invoke_android(folder), 1)
+            path.unlink()
+            path.symlink_to(copy)
+            self.assertEqual(self.invoke_android(folder), 1)
+            path.unlink()
+            copy.rename(path)
+        self.popen.assert_not_called()
 
     def test_private_copy_no_logs_or_host_interfaces(self):
         def inspect(vm):

@@ -80,6 +80,9 @@ def command(args, env, work, timeout=100, *, private=False):
                 for m in output.splitlines()
                 if m
                 in (
+                    b"cancel",
+                    b"denied",
+                    b"scan",
                     b"setup",
                     b"import",
                     b"sharing",
@@ -101,6 +104,11 @@ def command(args, env, work, timeout=100, *, private=False):
 def resources(args, env, work, platform_jar):
     tools = args.sdk / "build-tools/36.0.0"
     manifest = ANDROID / "AndroidManifest.xml"
+    if args.qr_camera:
+        spec = importlib.util.spec_from_file_location("app_builder", ANDROID / "build-offline.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        manifest = builder.camera_manifest(work / "AndroidManifest.xml")
     command(
         [tools / "aapt2", "compile", "--dir", ANDROID / "res", "-o", "res.zip"],
         env,
@@ -154,6 +162,11 @@ def build(args, env, work):
         *sorted((ANDROID / "qr").glob("*.java")),
         work / "generated" / PACKAGE / "R.java",
     ]
+    checks = [HERE / "LocalActivityTest.java"]
+    if args.qr_camera:
+        sources.remove(ANDROID / "qr/ScanOption.java")
+        sources.extend(sorted((ANDROID / "qr/camera").glob("*.java")))
+        checks.append(HERE / "CameraActivityTest.java")
     cp = f"classes:{libraries}/*:{platform_jar}"
     common = ["-proc:none", "-encoding", "UTF-8", "-d", "classes"]
     command(
@@ -169,7 +182,7 @@ def build(args, env, work):
         env,
         work,
     )
-    command([javac, *common, "-cp", cp, HERE / "LocalActivityTest.java"], env, work)
+    command([javac, *common, "-cp", cp, *checks], env, work)
     command(
         [
             "xcrun",
@@ -227,7 +240,7 @@ def build(args, env, work):
         "-cp",
         cp,
         "org.junit.runner.JUnitCore",
-        "org.manjaro.mobile.chat.LocalActivityTest",
+        "org.manjaro.mobile.chat." + checks[-1].stem,
     ]
 
 
@@ -255,6 +268,7 @@ def main():
             "--" + option, type=lambda s: Path(s).resolve(strict=True), required=True
         )
     parser.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
+    parser.add_argument("--qr-camera", action="store_true", help="Check scanner APK with synthetic frames")
     args = parser.parse_args()
     require(
         sys.platform == "darwin" and platform.machine() == "arm64" and os.getuid() != 0,
@@ -286,8 +300,9 @@ def main():
                     90,
                     private=True,
                 )
+                method = "cancel, denial and synthetic scan" if args.qr_camera else "two-way QR import"
                 print(
-                    f"PASS {run + 1}/{args.repeat}. Android activity and SwiftUI, two-way QR import, decline, "
+                    f"PASS {run + 1}/{args.repeat}. Android activity and SwiftUI, {method}, decline, "
                     "two dial directions, four receipts, foreground restart.",
                     flush=True,
                 )

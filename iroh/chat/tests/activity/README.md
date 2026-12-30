@@ -38,6 +38,15 @@ python3 -IB iroh/chat/tests/activity/run.py \
   --jdk "$JAVA_HOME" --sdk "$ANDROID_HOME" --repeat 3
 ```
 
+For the [optional Android scanner](../../android/#optional-live-scanner),
+point `APK` at that variant and add `--qr-camera` to the same command.
+This uses a simulated permission denial and Cancel on the real scanner
+activity. It then converts the Mac's PNG to a padded, rotated luminance
+plane. Two synthetic frames must pass the app's decoder and stability
+gate before the test delivers the simulated result to the main activity.
+The invite must remain pending until the test taps **Connect**.
+No camera is opened and no real permission is granted.
+
 The test rechecks each dependency before loading it. It compiles the
 Android activity and Java/JNI sources from this checkout, then compares
 the generated resources and manifest byte for byte with those entries in
@@ -50,8 +59,8 @@ test](../art/). Matching resources alone cannot establish matching code.
 - Android shows the relay notice without starting the relay. When the
   simulated file picker closes, the selected network stays selected. If
   that address disappeared, sharing stays disabled until a new choice.
-- Android imports the Mac image with the app's PNG decoder, marks the
-  test clipboard item as sensitive and decodes its own displayed QR.
+- Android reads the Mac code by image import or the simulated scan,
+  marks the test clipboard item as sensitive and decodes its own displayed QR.
   The Mac declines the first request and uses the image from Android
   to dial back. Both clients initiate and accept connections and check
   peer IDs.
@@ -67,7 +76,7 @@ test](../art/). Matching resources alone cannot establish matching code.
 ## Limits
 
 The Android side uses Robolectric 4.18.1 with API 35 and native graphics on
-the Mac. Its simulated document provider opens one temporary PNG. The
+the Mac. In the import test its simulated document provider opens one temporary PNG. The
 isolated test JVM allows Robolectric to transfer the Java file descriptor.
 The standard filesystem shadow reports mode 0777 and UID zero. For the
 two temporary identity paths, the test reads the real host permissions
