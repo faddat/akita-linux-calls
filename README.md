@@ -46,7 +46,9 @@ not establish a [Bluetooth voice route on the Pixel](audio/BLUETOOTH.md).
 
 **[Boot two compact phones](native/compact/)** to try chat with an on-screen
 PIN, keyboard and a private network. Each phone boots its own embedded
-Manjaro ARM root with no SSH server or external root transfer. A separate
+Manjaro ARM root with no SSH server or external root transfer. You can
+[check both phone screens](native/compact/#check-two-screens-automatically)
+from first unlock through two-way delivery and a silent call. A separate
 touch-only Pixel 8a build fits the five boot partitions and passed
 [offline signing and early boot checks](native/compact/#check-the-locally-signed-package-on-a-virtual-board).
 It still needs an on-device boot test.

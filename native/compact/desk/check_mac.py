@@ -31,9 +31,12 @@ CONTROLS = {
     "chat icon": ((25, 123, "19334c"), (45, 115, "36b78f")),
     "start": ((228, 596, "5adead"), (48, 591, "5adead")),
     "show QR": ((48, 591, "0b1522"), (186, 440, "213950")),
+    "preview connect": ((41, 308, "5adead"), (226, 308, "5adead"), (41, 262, "203044")),
     "request": ((48, 591, "ff848b"), (186, 440, "132338")),
     "message field": ((228, 596, "203044"), (48, 591, "0d1c2b")),
-    "send": ((26, 480, "0d1c2b"), (237, 489, "5adead")),
+    # Sample the button away from its label. A letter in the draft can cover
+    # any particular pixel in the text field.
+    "send": ((237, 470, "5adead"), (237, 489, "5adead")),
     "answer": ((47, 128, "213950"), (171, 128, "5adead")),
 }
 
@@ -109,9 +112,10 @@ class Phone:
         finally:
             frame.clear()
 
-    def enroll(self):
+    def enroll(self, *, check_reader=True):
         self.wait_for("welcome", 3)
-        mac.check(self.read() is None)
+        if check_reader:
+            mac.check(self.read() is None)
         pin = [secrets.randbelow(10) for _ in range(8)]
         self.tap(140, 518)
         for _ in range(2):

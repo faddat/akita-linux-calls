@@ -40,6 +40,18 @@ def screen(name):
 
 
 class DeskScreen(unittest.TestCase):
+    def test_send_ignores_the_draft_but_requires_an_enabled_button(self):
+        frame = screen("send")
+        letter = pixel(26, 480)
+        frame[letter:letter + 3] = bytes.fromhex("f2f9ff")
+        self.assertTrue(app.matches(frame, "send"))
+        for y in (470, 489):
+            with self.subTest(y=y):
+                button = pixel(237, y)
+                frame[button:button + 3] = bytes.fromhex("203044")
+                self.assertFalse(app.matches(frame, "send"))
+                frame[button:button + 3] = bytes.fromhex("5adead")
+
     def setUp(self):
         self.clock = self.enterContext(patch.object(app, "time", Clock()))
         self.monitor = Mock()

@@ -21,6 +21,14 @@ package checks. Hardware boot of this revision remains unverified. The
 [earlier physical result](../../docs/AKITA-HARDWARE.md) used a larger root
 transferred over USB.
 
+In the latest local Akita test with ten apps, Wi-Fi and the optional
+desktop pack, the kernel and device tree matched the earlier handset
+build byte for byte. The embedded RAM root and owner key changed.
+The resulting `vendor_kernel_boot` image occupies 65,390,592 of
+67,108,864 bytes. In QEMU the signed package reached the check that
+stops the Pixel keypad on other boards. A real handset still has to
+accept the images and start the desktop.
+
 [Build in ten handset apps](apps/) with `--built-in-apps`. This adds
 Files, Notes, Calculator, Settings, Contacts, Terminal, Clock, Sketch,
 Gallery and an offline Guide. The [Mac link](apps/#pair-with-a-mac-without-an-app-pack)
@@ -70,6 +78,37 @@ ordinary [private invite flow](../../iroh/chat/#send-a-first-message-on-a-local-
 still works. Internet relay requires Internet access, unavailable in this
 preview. Omit `--pair` for a single offline phone. The `--headless` option
 only runs the virtual machines. It cannot complete interactive enrollment.
+
+## Check two screens automatically
+
+Use the same private **virt** bundle after checking its hashes. On an
+ARM64 host with hardware acceleration, install Tesseract with English
+data in addition to QEMU. The check uses two 1,600 MiB guests. Close other
+previews first. The tested host is Apple Silicon. Run one of these from the
+repository root, matching the image to the test.
+
+```sh
+# Compact text image
+python3 -IB native/compact/check_pair.py "$bundle/boot"
+
+# Separate compact Call Preview image
+calls_bundle=/absolute/path/to/compact-calls
+(cd "$calls_bundle" && shasum -a 256 -c SHA256SUMS)
+python3 -IB native/compact/check_pair.py "$calls_bundle/boot" --silent-calls
+```
+
+The check chooses one disposable PIN per guest, unlocks each screen,
+exchanges preview invites, accepts the connection and types into both
+windows. It checks the words, sides and delivery receipts on the two
+screens. Call Preview also has to show **Test frames received** on both
+phones and return to **Silent preview** after hangup.
+
+This exercise accepts a connection automatically only inside its own
+isolated virtual pair. It reads the guests' virtual displays through
+private pipes and runs OCR locally. It never controls a host window or
+connected phone. It writes no screenshots or message transcripts.
+Press Ctrl+C to stop. A changed layout, different font or slow guest can
+cause a timeout. Use the [interactive pair](#try-two-phones) to inspect it.
 
 ## Silent call preview
 
