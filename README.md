@@ -51,6 +51,7 @@ Manjaro ARM root with no SSH server or external root transfer. You can
 from first unlock through two-way delivery and a silent call. A separate
 touch-only Pixel 8a build fits the five boot partitions and passed
 [offline signing and early boot checks](native/compact/#check-the-locally-signed-package-on-a-virtual-board).
+You can [rehearse the package with both stock recovery archives](recovery/#rehearse-a-compact-package-offline).
 It still needs an on-device boot test.
 
 **[Keep ten apps on the compact phone](native/compact/apps/)** with

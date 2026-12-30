@@ -12,6 +12,41 @@ The [offline Fastboot check](SLOTS.md) covers the current slot, both
 bootability flags and the target partition capacities. A slot marked
 unbootable cannot serve as the fallback even when its success bit is set.
 
+## Rehearse a compact package offline
+
+Run this on a trusted Mac or Linux host with Python 3.11+, QEMU and the
+[compact signing and handoff tools](../native/compact/#check-the-locally-signed-package-on-a-virtual-board).
+It needs the matching **factory and full OTA** archives for the build
+above. Keep both ZIPs intact. Use a private, quiescent Akita build
+directory with `boot/`, `unsigned/`, `owner/` and `SHA256SUMS`.
+
+Use absolute local paths. Set `BUNDLE_SHA256` to the digest of
+`$out/SHA256SUMS` and `MANIFEST_SHA256` to the digest of
+`$out/owner/MANIFEST.json` recorded independently when building and
+signing. Computing these from an untrusted download would accept a
+replacement key or a different image. From the repository root run
+
+```sh
+python3 -IB recovery/rehearse.py "$out" \
+  --factory "$FACTORY" --ota "$FULL_OTA" --tools "$AOSP_TOOLS" \
+  --bundle-sha256 "$BUNDLE_SHA256" --manifest-sha256 "$MANIFEST_SHA256"
+```
+
+`AOSP_TOOLS` is the parent of the pinned `system` directory. The check
+verifies the two stock archives, the signed owner's package and the
+expected refusal to start the Pixel keypad on a diskless QEMU board.
+It then copies the five images into a temporary directory, checking
+their names, capacities and SHA-256 digests. For each private copy, it
+removes the final byte and separately changes that byte. Both faults
+must be detected. It restores and rechecks the copy before moving to
+the next one and discards the temporary directory on exit.
+
+This tests **host files only**. There are no ADB or Fastboot commands,
+slot changes or writes to any phone. It cannot check what is on the
+device, predict whether it will boot or prove a way back to Android.
+Keep [slot observations](SLOTS.md) and [boot history](../docs/AKITA-SLOT-LIFECYCLE.md)
+separate from the rehearsal.
+
 ## Fixture tests
 
 From this directory:

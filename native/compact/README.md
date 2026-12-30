@@ -262,3 +262,6 @@ reached systemd 255. The expected final marker is `STOP GUARDS` because
 the Pixel profile must refuse to start a keypad on the wrong board.
 This verifies early boot and board separation. It leaves physical
 bootloader acceptance, Pixel display and touch testing outstanding.
+
+To include the matching full OTA and test how the host detects a damaged
+copy of each image, [rehearse the whole package offline](../../recovery/#rehearse-a-compact-package-offline).
