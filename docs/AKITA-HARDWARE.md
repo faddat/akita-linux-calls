@@ -46,6 +46,8 @@ temporary locked seat while waiting for the operator to choose a PIN.
 The public [host verification](../native/USB.md) and
 [synthetic peer test](../iroh/probe/) also ran against that second boot.
 The public [seat command](../native/SEAT.md) asks for a PIN before launch.
+The operator unlocked the physical desktop and the SIP dialer started
+listening. The desktop and PIN existed only for that RAM session.
 
 ## Two-way Iroh measurements
 
@@ -69,6 +71,12 @@ Both peers sent audio for ten seconds in each call. The peak gap is the
 longest interval between local media reads. It includes process scheduling.
 It cannot establish mouth-to-ear latency. Both calls closed cleanly. An
 earlier prototype on the first boot also delivered 2,000 of 2,000 frames.
+
+The [Iroh Check](../iroh/touch/) backend then completed two more
+approximately 11-second exchanges. The phone received 550 and 551 frames.
+The Mac received 548 and 549. Network round trips were about 2.4–5.5 ms.
+These used the physical phone and generated speech. The screen controls
+and taps were tested separately on virtual phones.
 
 ## Wi-Fi and audio
 
@@ -94,8 +102,12 @@ remain open.
 
 ## Recovery limits
 
-Android A was verified immediately before the first experiment. Returning
-to it after the experiment has not been tested. This RAM kernel omits UFS
+Android A was verified immediately before the first experiment. On 30
+December 2026 the same handset reported a completed Android 17 boot on
+A, the same stock build and an unlocked bootloader. The transition was
+not observed. This leaves the reason for the switch, integrity of personal
+data and remaining B retries unknown. See the [slot lifecycle](AKITA-SLOT-LIFECYCLE.md).
+This RAM kernel omits UFS
 and does not mark a slot successful. The [Android slot rules](https://source.android.com/docs/core/architecture/bootloader/updating)
 allow only a limited number of attempts before fallback. Do not assume a
 specific number of boots remain. Never erase shared storage on the assumption

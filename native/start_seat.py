@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import time
@@ -106,7 +107,8 @@ def start():
         time.sleep(0.25)
     else:
         raise RuntimeError("No active Phosh session")
-    output(*account, "gsettings", "set", "sm.puri.phosh", "favorites", "['org.akita.Calls.desktop']")
+    if not Path("/usr/share/glib-2.0/schemas/99_akita-apps.gschema.override").is_file():
+        output(*account, "gsettings", "set", "sm.puri.phosh", "favorites", "['org.akita.Calls.desktop']")
     require(output(*account, "gsettings", "get", "org.gnome.desktop.screensaver", "lock-enabled") == "true",
             "Screen lock setting unavailable")
 
@@ -122,6 +124,9 @@ def main():
     try:
         require(not sys.stdin.isatty(), "Use the host prompt over the authenticated SSH link")
         check_runtime()
+        if args.akita:
+            probe = runpy.run_path("/usr/local/lib/akita/connector.py")["query_akita"]
+            probe()
         connector = platform_display(Path("/"), args.virtual)
         pin = read_pin(sys.stdin.buffer)
         # Atomically reject duplicate requests, including overlapping SSH sessions.

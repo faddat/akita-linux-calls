@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Iroh Check
+Comment=Test synthetic speech with a paired Mac over USB
+Icon=/usr/local/lib/akita/iroh-check/iroh-check.svg
+Exec=/usr/bin/python3 -I -B /usr/local/lib/akita/iroh-check/launch.py
+Terminal=false
+Categories=Network;Telephony;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;

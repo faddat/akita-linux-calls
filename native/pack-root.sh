@@ -29,6 +29,7 @@ install -Dm755 "$src/../audio/tools/usb_headset_readiness.py" "$r/usr/local/bin/
 install -Dm755 "$src/../display/diagnose.py" "$r/usr/local/bin/akita-display-status"
 install -Dm755 "$src/../cellular/readiness.py" "$r/usr/local/bin/akita-cellular-status"
 install -Dm755 "$src/../wifi/akita_wifi.py" "$r/usr/local/bin/akita-wifi-status"
+install -Dm644 "$src/connector.py" "$r/usr/local/lib/akita/connector.py"
 install -Dm755 "$src/start_seat.py" "$r/usr/local/bin/akita-start-seat"
 install -Dm755 "$src/lab-ui" "$r/usr/local/bin/akita-lab-ui"
 install -Dm755 "$src/akita-dialer" "$r/usr/local/bin/akita-dialer"

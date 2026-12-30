@@ -1,4 +1,4 @@
-# Akita Calls · Manjaro ARM on Pixel kernels
+# Manjaro Mobile · Akita Calls
 
 **A physical Pixel 8a booted Manjaro ARM and ran Phosh.** The 8a and a Mac
 completed an outgoing and a return Iroh call over USB networking. They
@@ -6,7 +6,7 @@ received all 2,000 synthetic Opus frames across the two calls. The phone
 still needs a host to load its root into RAM each boot. The built-in
 microphone, speaker and carrier calls remain unavailable.
 
-[Read the hardware results](docs/AKITA-HARDWARE.md) · [Repeat the USB call check](iroh/probe/)
+[Read the hardware results](docs/AKITA-HARDWARE.md) · [Repeat the USB call check](iroh/probe/) · [Try the touch controls](iroh/touch/)
 
 [Try direct Iroh calling](iroh/) · [Build the Manjaro lab](native/) · [Compare Pixel builds](native/BOARDS.md) · [Review the boot limits](boot/) · [Check recovery](recovery/)
 
@@ -41,7 +41,7 @@ A data plan can carry voice if the native system has a usable IP connection and 
 | --- | --- | --- |
 | [Manjaro ARM](rootfs/) | Built from a pinned base and signed packages. Two isolated guests run a diskless root and the [mobile dialer](dialer/). | Boot without the USB host and retain changes safely across restarts. |
 | [Voice over IP](voip/) | [Direct Iroh over QUIC](iroh/) with Opus. Direct and registered calls, return calls, decline and microphone mute. G.711 and low-data Opus passed two-way speech checks. The direct test pair also passed SIP over TLS with DTLS-SRTP audio. The [guest lab](native/) also returns an echo. | A real microphone, earpiece or headset, sleep and wake, and a maintained network connection. |
-| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. The [extracted kernel and three ramdisks](native/HANDOFF.md) reached Manjaro in QEMU without a console. All five v4 components passed separate layout and temporary AVB test-key checks. | The unlocked 8a accepted a private owner build. Fallback after the trial and repeated autonomous boots need verification. |
+| [Boot chain](boot/) | Built a Linux Image, modules and the Akita DTB. The [extracted kernel and three ramdisks](native/HANDOFF.md) reached Manjaro in QEMU without a console. The unlocked 8a ran Linux from B and later reported a completed Android boot on A. | The [slot transition](docs/AKITA-SLOT-LIFECYCLE.md) was not observed. Repeated autonomous Linux boots remain unverified. |
 | [Display](display/) and [Wi-Fi](wifi/) | The 8a enabled a 1080 × 2400 DSI output, registered Goodix touch, served the USB link and initialized a blocked BCM4383 interface. | Wi-Fi association, reconnection and reliable sleep and wake. |
 | [Audio](audio/) and [modem](cellular/) | Mapped the two built-in mics and compiled an [EP1 capture fix](audio/capture/) separately. Linked a separate [display, audio and modem kernel](kernel/) with audio and modem board candidates disabled. [Modem userspace tests](cellular/OMAMOBILE-BUILD.md) used simulated traffic. The [SIT data helper](cellular/bearer/) routed Opus on a private test link. The [voice simulator](cellular/voice-simulation/) exercised IMS refusal. | Audio-processor startup, routing, amplifier protection, modem PCIe support, device policies, SIM registration, data, IMS and VoLTE. |
 
