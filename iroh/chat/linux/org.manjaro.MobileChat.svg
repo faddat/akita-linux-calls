@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- SPDX-License-Identifier: GPL-2.0-only -->
+  <title>Manjaro Mobile Chat</title>
+  <defs>
+    <linearGradient id="back" x1=".12" y1="0" x2=".8" y2="1">
+      <stop stop-color="#254967"/><stop offset="1" stop-color="#102339"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0" y1=".1" x2=".8" y2="1">
+      <stop stop-color="#7af1c2"/><stop offset="1" stop-color="#34c998"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="10" width="114" height="114" rx="30" fill="#071828"/>
+  <rect x="7" y="5" width="114" height="114" rx="30" fill="url(#back)"/>
+  <path d="M81 47h8a17 17 0 0 1 17 17v39L89 92H60a15 15 0 0 1-15-15V62Z" fill="#ccedff"/>
+  <path d="M22 43a19 19 0 0 1 19-19h33a18 18 0 0 1 18 18v21a17 17 0 0 1-17 17H43L22 94Z"
+        fill="url(#jade)" stroke="#112f3a" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M42 63V41h16v6H48v16zm10 0V51h6v12zm10 0V41h7v22z" fill="#093b32"/>
+</svg>

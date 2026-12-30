@@ -1,0 +1,136 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+umask 077
+if [[ $# != 3 || ! "$1" =~ ^(mac|sim|ios|check|fixture)$ ]]; then
+    echo "usage: build.sh {mac|sim|ios|check|fixture} LIB_ROOT OUTPUT_ROOT" >&2
+    exit 2
+fi
+mode=$1
+libs=$2
+if [[ "$libs" != /* ]]; then libs="$PWD/$libs"; fi
+mkdir -p "$3"
+out=$(cd "$3" && pwd -P)
+cd "$(dirname "$0")"
+work=$(mktemp -d "$out/.compile.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+export TMPDIR="$work"
+sources=(Mark.swift State.swift Bridge.swift Controller.swift Pairing.swift Conversation.swift App.swift)
+
+configure() {
+    case "$1" in
+        mac) sdk=macosx; triple=arm64-apple-macosx14.0; platform=MacOSX ;;
+        sim) sdk=iphonesimulator; triple=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator ;;
+        ios) sdk=iphoneos; triple=arm64-apple-ios17.0; platform=iPhoneOS ;;
+    esac
+    sysroot=$(xcrun --sdk "$sdk" --show-sdk-path)
+    swift=(xcrun --sdk "$sdk" swiftc -swift-version 6 -target "$triple" -sdk "$sysroot"
+           -module-cache-path "$out/ModuleCache" -parse-as-library
+           -import-objc-header ../mm_chat.h)
+}
+
+if [[ "$mode" == check ]]; then
+    for target in sim ios mac; do
+        configure "$target"
+        "${swift[@]}" -typecheck "${sources[@]}"
+    done
+    xcrun clang -target "$triple" -isysroot "$sysroot" -c tests/Stub.c -o "$work/stub.o"
+    "${swift[@]}" State.swift Bridge.swift tests/Offline.swift "$work/stub.o" -o "$work/check"
+    "$work/check"
+    exit 0
+fi
+target=$mode
+if [[ "$mode" == fixture ]]; then target=mac; fi
+configure "$target"
+lib="$libs/$target/libmm_chat.a"
+if [[ ! -s "$lib" ]]; then
+    echo "Missing $target Rust static library" >&2
+    exit 1
+fi
+link=("$lib" -framework CoreFoundation -framework Security -framework SystemConfiguration -framework Foundation -lobjc -liconv -lresolv -framework Network)
+if [[ "$mode" == fixture ]]; then
+    "${swift[@]}" State.swift Bridge.swift tests/Loopback.swift "${link[@]}" -o "$work/loopback"
+    "$work/loopback"
+    exit 0
+fi
+
+name='Manjaro Mobile Chat'
+exe=ManjaroMobileChat
+app="$work/$name.app"
+dest="$out/$target"
+mkdir -p "$dest"
+if [[ -e "$dest/$name.app" || -L "$dest/$name.app" ]]; then
+    echo "Destination exists. Choose an empty output directory." >&2
+    exit 1
+fi
+if [[ "$target" == mac ]]; then
+    info="$app/Contents/Info.plist"
+    bin="$app/Contents/MacOS"
+else
+    info="$app/Info.plist"
+    bin="$app"
+    if [[ "$target" == ios ]]; then link+=(-Xlinker -no_adhoc_codesign); fi
+fi
+mkdir -p "$bin"
+xcrun --sdk macosx swiftc -module-cache-path "$out/ModuleCache" -parse-as-library \
+    Mark.swift tools/Icon.swift -o "$work/icon"
+if [[ "$target" == mac ]]; then
+    mkdir "$app/Contents/Resources"
+    "$work/icon" mac "$app/Contents/Resources"
+else
+    "$work/icon" ios "$app"
+fi
+cat > "$info" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.manjaro.mobilechat</string>
+<key>CFBundleExecutable</key><string>$exe</string>
+<key>CFBundleDisplayName</key><string>$name</string>
+<key>CFBundleName</key><string>$name</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleSupportedPlatforms</key><array><string>$platform</string></array>
+<key>DTPlatformName</key><string>$sdk</string>
+<key>NSLocalNetworkUsageDescription</key>
+<string>Connect directly to a person you invite on your local network while Chat is open.</string>
+PLIST
+if [[ "$target" == mac ]]; then
+    cat >> "$info" <<'PLIST'
+<key>CFBundleIconFile</key><string>Chat.icns</string><key>NSHighResolutionCapable</key><true/>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+PLIST
+else
+    cat >> "$info" <<'PLIST'
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
+<key>CFBundleIconFiles</key><array><string>AppIcon60</string></array>
+</dict></dict>
+<key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict>
+<key>CFBundleIconFiles</key><array><string>AppIcon76</string><string>AppIcon83</string></array>
+</dict></dict>
+<key>MinimumOSVersion</key><string>17.0</string>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict>
+<key>UIApplicationSupportsMultipleScenes</key><false/>
+</dict>
+<key>UISupportedInterfaceOrientations</key><array>
+<string>UIInterfaceOrientationPortrait</string>
+<string>UIInterfaceOrientationLandscapeLeft</string>
+<string>UIInterfaceOrientationLandscapeRight</string></array>
+PLIST
+fi
+echo '</dict></plist>' >> "$info"
+plutil -lint -s "$info"
+"${swift[@]}" -O -module-name "$exe" "${sources[@]}" "${link[@]}" -o "$bin/$exe"
+if [[ "$target" != ios ]]; then
+    codesign --force --sign - --timestamp=none "$app"
+    codesign --verify --strict "$app"
+fi
+mv "$app" "$dest/"
+echo "Built $target $name.app"

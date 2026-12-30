@@ -1,0 +1,452 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Manjaro Mobile Chat for GTK 3."""
+
+import argparse
+import os
+from pathlib import Path
+import resource
+import signal
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # The desktop launcher uses Python isolated mode.
+import chat  # noqa: E402
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--helper", default=chat.HELPER, metavar="ABS", help="Absolute path to mm-chat")
+    parser.add_argument("--loopback", action="store_true", help="Offer only 127.0.0.1 for local tests")
+    options = parser.parse_args()
+    if not os.path.isabs(options.helper):
+        parser.error("The helper path must be absolute")
+    return options
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    options = arguments()
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
+
+
+def styled(widget, style):
+    widget.get_style_context().add_class(style)
+    return widget
+
+
+def column(spacing=10, style=None):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+    return styled(box, style) if style else box
+
+
+def row(left, right, equal=False):
+    box = Gtk.Box(spacing=8, homogeneous=equal)
+    box.pack_start(left, True, True, 0)
+    box.pack_end(right, equal, equal, 0)
+    return box
+
+
+def label(text, style="body", align=0, *, selectable=False):
+    item = styled(Gtk.Label(label=text, xalign=align), style)
+    item.set_line_wrap(True)
+    item.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    item.set_max_width_chars(28)
+    item.set_selectable(selectable)
+    return item
+
+
+def button(text, callback, style="secondary"):
+    item = styled(Gtk.Button(label=text), style)
+    item.connect("clicked", lambda _: callback())
+    return item
+
+
+def scroll(content):
+    pane = Gtk.ScrolledWindow()
+    pane.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    pane.set_shadow_type(Gtk.ShadowType.NONE)
+    pane.add(content)
+    return pane
+
+
+def private_input(widget):
+    hints = Gtk.InputHints.NO_SPELLCHECK
+    if hasattr(Gtk.InputHints, "PRIVATE"):
+        hints |= Gtk.InputHints.PRIVATE
+    widget.set_input_hints(hints)
+
+
+class MobileChat(Gtk.Application):
+    def __init__(self, options):
+        super().__init__(application_id="org.manjaro.MobileChat")
+        self.options = options
+        self.window = self.endpoint = self.chat = self.page = None
+        self.bubbles = {}
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        self.window = Gtk.ApplicationWindow(application=self, title="Manjaro Mobile Chat")
+        self.window.set_decorated(False)
+        self.window.set_default_size(360, 700)
+        self.window.set_size_request(296, 320)
+        css = Gtk.CssProvider()
+        css.load_from_path(str(HERE / "style.css"))
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        shell = column()
+        shell.set_border_width(16)
+        self.window.add(shell)
+        header = Gtk.Box(spacing=8)
+        header.pack_start(label("Mobile Chat", "title"), True, True, 0)
+        self.action = button("Stop", self.top_action, "small")
+        header.pack_start(self.action, False, False, 0)
+        close = button("×", self.quit, "close")
+        close.get_accessible().set_name("Close Mobile Chat")
+        header.pack_end(close, False, False, 0)
+        shell.pack_start(header, False, False, 0)
+        self.notice = label("", "notice")
+        shell.pack_start(self.notice, False, False, 0)
+        self.body = column()
+        shell.pack_start(self.body, True, True, 0)
+        self.window.maximize()
+        self.window.show_all()
+        self.render()
+        GLib.timeout_add(80, self.poll)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
+
+    def banner(self, text):
+        self.notice.set_text(text)
+        self.notice.set_visible(bool(text))
+
+    def render(self):
+        state = self.chat.state if self.chat else "setup"
+        self.banner(self.chat.notice if self.chat else "")
+        if state != self.page:
+            self.page = state
+            self.bubbles.clear()
+            self.entry = self.editor = self.stream = None
+            for widget in self.body.get_children():
+                widget.destroy()
+            self.action.set_visible(state not in ("setup", "closing", "incoming"))
+            self.action.set_label("Stop" if state in ("starting", "ready") else
+                                  "Disconnect" if state == "connected" else "Cancel")
+            if state == "setup":
+                self.setup()
+            elif state == "ready":
+                self.sharing()
+            elif state == "connected":
+                self.conversation()
+            else:
+                self.pending(state)
+            self.body.show_all()
+        if state == "connected":
+            self.update_messages()
+
+    def setup(self):
+        content = column(14)
+        hero = column(10)
+        hero.set_valign(Gtk.Align.CENTER)
+        hero.set_vexpand(True)
+        hero.pack_start(styled(Gtk.Box(), "logo"), False, False, 0)
+        hero.pack_start(label("One-to-one chat", "headline", .5), False, False, 0)
+        hero.pack_start(label("Chat with someone on the same private network.", align=.5), False, False, 0)
+        content.pack_start(hero, True, True, 10)
+        addresses = chat.local_addresses(self.options.loopback)
+        panel = column(10, "panel")
+        if addresses:
+            panel.add(row(label("Local address", "heading"), button("Refresh", self.refresh, "small")))
+            chooser = Gtk.ComboBoxText()
+            chooser.get_accessible().set_name("Local address")
+            for address, name in addresses:
+                chooser.append(address, f"{address}   ·   {name[:12]}")
+            chooser.set_active(0)
+            panel.add(chooser)
+            primary = button("Start sharing", lambda: self.start(chooser.get_active_id()), "primary")
+        else:
+            panel.add(label("No local address", "heading"))
+            panel.add(label("Join a private Wi-Fi or USB network, then refresh to try again."))
+            primary = button("Refresh addresses", self.refresh, "primary")
+        content.add(panel)
+        content.add(label("Sharing runs while this window is open. Messages disappear when the chat ends.", "hint", .5))
+        self.body.pack_start(scroll(content), True, True, 0)
+        self.body.pack_end(primary, False, False, 0)
+
+    def refresh(self):
+        self.page = None
+        self.render()
+
+    def start(self, address):
+        if self.endpoint or not address:
+            return
+        try:
+            self.endpoint = chat.Endpoint(self.options.helper, address)
+        except OSError:
+            self.banner("Cannot start sharing. Check the app installation and private storage.")
+            return
+        self.chat = chat.Chat(self.endpoint.send, address)
+        self.render()
+
+    def stop(self, notice=""):
+        if self.endpoint:
+            self.endpoint.stop()
+            self.endpoint = None
+        if self.chat:
+            self.chat.clear()
+            self.chat = None
+        self.render()
+        self.banner(notice)
+
+    def top_action(self):
+        if self.page in ("starting", "ready"):
+            self.stop()
+        elif self.chat:
+            self.perform(self.chat.disconnect)
+
+    def perform(self, callback, *args):
+        try:
+            result = callback(*args)
+        except OSError:
+            self.stop("Sharing stopped. Try again.")
+            return False
+        except ValueError:
+            self.banner("Check the invite and try again.")
+            return False
+        self.render()
+        return result
+
+    def poll(self):
+        if not self.endpoint:
+            return True
+        try:
+            changed = False
+            for event in self.endpoint.events():
+                self.chat.event(event)
+                if self.chat.state == "stopped":
+                    self.stop(self.chat.notice)
+                    return True
+                if self.page != self.chat.state:
+                    self.render()
+                    changed = False
+                else:
+                    changed = True
+            if changed:
+                self.render()
+            if self.chat and self.page == "starting" and time.monotonic() - self.chat.started > 15:
+                self.stop("Sharing did not start. Check the local address.")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self.stop("Unexpected response. Check the helper version.")
+        return True
+
+    def copy(self, value, description):
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(value, -1)
+        self.banner(description + " copied.")
+
+    def paste(self):
+        entry = self.entry
+        previous = entry.get_text()
+
+        def pasted(_clipboard, text, *_):
+            if self.entry is not entry or entry.get_text() != previous:
+                return
+            try:
+                entry.set_text(chat.invite_text(text or ""))
+            except ValueError:
+                entry.set_text("")
+                self.banner("Copy your friend's full invite, then tap Paste.")
+            else:
+                self.banner("")
+
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).request_text(pasted)
+
+    def sharing(self):
+        page = column(14)
+        page.add(label("Sharing on " + self.chat.addr, "accent"))
+        connect = column(9, "panel")
+        connect.add(row(label("Friend’s invite", "heading"), button("Paste", self.paste, "small")))
+        self.entry = Gtk.Entry()
+        self.entry.set_placeholder_text("Enter a private invite")
+        self.entry.get_accessible().set_name("Friend’s invite")
+        private_input(self.entry)
+        connect.add(self.entry)
+        dial = button("Connect", lambda: self.perform(self.chat.connect, self.entry.get_text()), "primary")
+        dial.set_sensitive(False)
+        self.entry.connect("changed", lambda entry: dial.set_sensitive(bool(entry.get_text().strip())))
+        self.entry.connect("activate", lambda _: dial.clicked() if dial.get_sensitive() else None)
+        connect.add(dial)
+        page.add(connect)
+        own = column(9, "panel")
+        own.add(label("Your invite", "heading"))
+        own.add(label("Share privately with one person.", "hint"))
+        own.add(label(self.chat.invite, "invite", selectable=True))
+        copy = button("Copy invite", lambda: self.copy(self.chat.invite, "Invite"))
+        if os.access(chat.QR, os.X_OK):
+            qr = button("Show QR", lambda: self.toggle_qr(qr, picture))
+            own.add(row(copy, qr, True))
+            picture = Gtk.Image()
+            picture.set_no_show_all(True)
+            own.add(picture)
+        else:
+            own.add(copy)
+        page.add(own)
+        self.add_id(page, "Your ID", self.chat.own_id)
+        page.add(label("Compare full IDs with your friend over a separate trusted channel.", "hint"))
+        self.body.pack_start(scroll(page), True, True, 0)
+
+    def toggle_qr(self, toggle, picture):
+        if picture.get_visible():
+            picture.clear()
+            picture.hide()
+            toggle.set_label("Show QR")
+            return
+        try:
+            data = chat.qr_png(self.chat.invite)
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(data)
+            loader.close()
+            picture.set_from_pixbuf(loader.get_pixbuf())
+        except (OSError, ValueError, GLib.Error, subprocess.SubprocessError):
+            self.banner("QR unavailable. Use Copy invite.")
+            return
+        picture.show()
+        toggle.set_label("Hide QR")
+
+    def add_id(self, panel, title, value):
+        panel.add(row(label(title, "heading"), button("Copy", lambda: self.copy(value, title), "small")))
+        panel.add(label(chat.grouped_id(value), "identity", selectable=True))
+
+    def comparison(self):
+        panel = column(8, "panel")
+        self.add_id(panel, "Friend’s ID", self.chat.peer)
+        self.add_id(panel, "Your ID", self.chat.own_id)
+        return panel
+
+    def pending(self, state):
+        page = column(14)
+        page.set_valign(Gtk.Align.CENTER)
+        titles = {"starting": "Starting…", "dialing": "Connecting…", "connecting": "Waiting for your friend",
+                  "incoming": "Chat request", "accepting": "Connecting…", "closing": "Disconnecting…"}
+        if state != "incoming":
+            spinner = Gtk.Spinner()
+            spinner.start()
+            page.add(spinner)
+        page.add(label(titles[state], "headline", .5))
+        if state in ("connecting", "incoming"):
+            page.add(label("Compare both IDs with your friend over a separate trusted channel.", align=.5))
+            page.add(self.comparison())
+        self.body.pack_start(scroll(page), True, True, 0)
+        if state == "incoming":
+            peer = self.chat.peer
+            decline = button("Decline", lambda: self.perform(self.chat.respond, peer, False), "danger")
+            accept = button("Accept", lambda: self.perform(self.chat.respond, peer, True), "primary")
+            self.body.pack_end(row(decline, accept, True), False, False, 0)
+
+    def conversation(self):
+        peer = self.chat.peer
+        details = Gtk.Expander(label=f"Connected  ·  {peer[:6]}…{peer[-6:]}  ·  Compare IDs")
+        details.add(self.comparison())
+        self.body.pack_start(details, False, False, 0)
+        self.stream = column(8)
+        self.empty = label("Messages disappear when you disconnect. Delivered means the other device received them.",
+                           "hint", .5)
+        self.stream.pack_start(self.empty, False, False, 12)
+        self.history = scroll(self.stream)
+        self.body.pack_start(self.history, True, True, 0)
+        self.limit = label("", "hint")
+        self.limit.set_no_show_all(True)
+        self.body.pack_start(self.limit, False, False, 0)
+        self.editor = Gtk.TextView()
+        self.editor.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.editor.set_accepts_tab(False)
+        self.editor.set_top_margin(10)
+        self.editor.set_bottom_margin(10)
+        self.editor.set_left_margin(10)
+        self.editor.set_right_margin(10)
+        self.editor.get_accessible().set_name("Message")
+        private_input(self.editor)
+        draft = styled(scroll(self.editor), "composer")
+        draft.set_min_content_height(52)
+        overlay = Gtk.Overlay()
+        overlay.add(draft)
+        self.placeholder = label("Message", "hint")
+        self.placeholder.set_margin_start(12)
+        overlay.add_overlay(self.placeholder)
+        overlay.set_overlay_pass_through(self.placeholder, True)
+        self.send_button = button("Send", self.send_text, "primary")
+        self.send_button.set_sensitive(False)
+        self.editor.get_buffer().connect("changed", self.draft_changed)
+        self.body.pack_end(row(overlay, self.send_button), False, False, 0)
+
+    def draft_changed(self, buf):
+        self.placeholder.set_visible(buf.get_char_count() == 0)
+        text = buf.get_text(*buf.get_bounds(), True) if buf.get_char_count() <= 8192 else None
+        normalized = text.replace("\r\n", "\n") if text else text
+        valid = chat.valid_text(normalized)
+        self.send_button.set_sensitive(valid)
+        warning = "Plain text only, up to 4,096 UTF-8 bytes." if not valid and (text is None or text.strip()) else ""
+        self.limit.set_text(warning)
+        self.limit.set_visible(bool(warning))
+
+    def send_text(self):
+        buf = self.editor.get_buffer()
+        if self.perform(self.chat.send, buf.get_text(*buf.get_bounds(), True)):
+            buf.set_text("")
+            self.editor.grab_focus()
+
+    def update_messages(self):
+        messages = self.chat.messages
+        self.empty.set_visible(not messages)
+        adjustment = self.history.get_vadjustment()
+        distance = adjustment.get_upper() - adjustment.get_page_size() - adjustment.get_value()
+        follow = False
+        for old in set(self.bubbles).difference(messages):
+            self.bubbles.pop(old)[0].destroy()
+        for message in messages:
+            if message not in self.bubbles:
+                outgoing = message.outgoing
+                bubble = column(3, "outgoing" if outgoing else "incoming")
+                bubble.set_halign(Gtk.Align.END if outgoing else Gtk.Align.START)
+                bubble.set_margin_start(28 if outgoing else 0)
+                bubble.set_margin_end(0 if outgoing else 28)
+                bubble.add(label(message.text, "message", selectable=True))
+                receipt = None
+                if outgoing:
+                    receipt = label("Sending…", "receipt", 1)
+                    bubble.add(receipt)
+                self.bubbles[message] = bubble, receipt
+                self.stream.pack_start(bubble, False, False, 0)
+                bubble.show_all()
+                # Keep the reader's place when new messages arrive mid-scroll.
+                follow = follow or outgoing or distance < 32
+            _, receipt = self.bubbles[message]
+            if receipt and message.delivered and receipt.get_text() != "Delivered":
+                receipt.set_text("Delivered")
+        if follow:
+            GLib.idle_add(self.scroll_down, self.stream)
+
+    def scroll_down(self, stream):
+        if self.stream is stream:
+            adj = self.history.get_vadjustment()
+            adj.set_value(adj.get_upper() - adj.get_page_size())
+
+    def do_shutdown(self):
+        if self.endpoint:
+            self.endpoint.stop()
+            self.chat.clear()
+        Gtk.Application.do_shutdown(self)
+
+
+if __name__ == "__main__":
+    raise SystemExit(MobileChat(options).run([sys.argv[0]]))

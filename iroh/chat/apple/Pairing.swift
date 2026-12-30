@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import SwiftUI
+
+struct CopyButton: View {
+    let value: String
+    let label: String
+    @LocalState private var copied = false
+
+    var body: some View {
+        Button {
+            #if os(iOS)
+            UIPasteboard.general.setItems([["public.utf8-plain-text": value]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+            #else
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+            #endif
+            copied = true
+        } label: {
+            Label(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .onChange(of: value) { copied = false }
+        .task(id: copied) {
+            if copied {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        }
+    }
+}
+
+struct Identity: View {
+    let title: String
+    let value: String
+    private var lines: String {
+        stride(from: 0, to: value.count, by: 16).map { start in
+            let line = value.dropFirst(start).prefix(16)
+            return String(line.prefix(8)) + " " + String(line.dropFirst(8))
+        }.joined(separator: "\n")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                CopyButton(value: value, label: "Copy").buttonStyle(.plain).foregroundStyle(Ink.jade)
+                    .font(.callout)
+            }
+            Text(verbatim: lines).font(.system(.body, design: .monospaced).weight(.medium))
+                .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(value)
+        }.card()
+    }
+}
+
+struct LocalPanel: View {
+    @ObservedObject var model: Controller
+    var body: some View {
+        switch model.state.phase {
+        case .offline:
+            VStack(alignment: .leading, spacing: 15) {
+                Text("Local address").font(.headline)
+                Text("Choose the Wi-Fi or wired network you share. Loopback stays on this device.")
+                    .foregroundStyle(Ink.muted)
+                HStack {
+                    Picker("Local address", selection: $model.selected) {
+                        ForEach(model.interfaces) { item in Text(item.label).tag(item) }
+                    }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(action: model.refresh) { Image(systemName: "arrow.clockwise").frame(width: 38, height: 42) }
+                        .buttonStyle(.plain).accessibilityLabel("Refresh addresses")
+                }
+                Button("Start sharing", action: model.start).buttonStyle(ActionStyle(primary: true))
+            }.card()
+        case .starting, .stopping:
+            HStack {
+                ProgressView()
+                Text(model.state.phase == .starting ? "Starting sharing…" : "Stopping sharing…")
+            }.card()
+        default:
+            VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Label("Sharing locally", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.headline).foregroundStyle(Ink.jade)
+                    Text(verbatim: model.state.address).font(.system(.callout, design: .monospaced))
+                    if model.state.phase == .listening {
+                        Text("Share your invite privately with one person.").foregroundStyle(Ink.muted)
+                        HStack {
+                            CopyButton(value: model.state.invite, label: "Copy")
+                            ShareLink(item: model.state.invite) {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                        }.buttonStyle(ActionStyle())
+                    }
+                }.card()
+                Identity(title: "Your ID", value: model.state.myID)
+                Button("Stop sharing") { model.stop() }.buttonStyle(ActionStyle())
+            }
+        }
+    }
+}
+
+struct RemotePanel: View {
+    @ObservedObject var model: Controller
+
+    var body: some View {
+        switch model.state.phase {
+        case .offline:
+            VStack(alignment: .leading, spacing: 16) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 42)).foregroundStyle(Ink.jade)
+                Text("Chat on the same network").font(.largeTitle.bold())
+                Text("No internet connection needed. Allow local network access on each device, then exchange a private invite.")
+                    .foregroundStyle(Ink.muted)
+                Label("One person at a time", systemImage: "person.2")
+                Label("No saved chat history", systemImage: "clock.arrow.circlepath")
+            }.card()
+        case .listening:
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Join a chat").font(.title2.bold())
+                Text("Paste an invite from someone you trust. Compare the full IDs on both devices before exchanging messages.")
+                    .foregroundStyle(Ink.muted)
+                TextField("Paste invite", text: $model.state.pendingInvite, axis: .vertical)
+                    .plainInput().textFieldStyle(.plain).lineLimit(2...5).padding(12)
+                    .background(Ink.navy, in: RoundedRectangle(cornerRadius: 12))
+                if !model.state.cleanInvite.isEmpty && !Session.validInvite(model.state.cleanInvite) {
+                    Text("Check for spaces or an incomplete invite.").font(.callout).foregroundStyle(Ink.warm)
+                }
+                Button("Connect", action: model.connect).buttonStyle(ActionStyle(primary: true))
+                    .disabled(!Session.validInvite(model.state.cleanInvite))
+            }.card()
+        case .incoming:
+            let expected = model.state.peer
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Chat request").font(.title.bold())
+                Text("Compare every line with the other person's ID over a separate trusted channel. Decline if anything differs.")
+                    .foregroundStyle(Ink.muted)
+                Identity(title: "Request from", value: expected)
+                Text("Requests expire after 60 seconds.").font(.callout).foregroundStyle(Ink.muted)
+                HStack {
+                    Button("Decline") { model.answer(false, expected: expected) }.buttonStyle(ActionStyle())
+                    Button("Accept") { model.answer(true, expected: expected) }.buttonStyle(ActionStyle(primary: true))
+                }
+            }.id(expected)
+        case .accepting, .dialing, .ending:
+            VStack(alignment: .leading, spacing: 16) {
+                ProgressView()
+                Text(model.state.phase == .ending ? "Disconnecting…" : "Waiting for the other device…")
+                    .font(.title2.bold())
+                if !model.state.peer.isEmpty {
+                    Identity(title: "Peer ID", value: model.state.peer)
+                    Text("Confirm the full ID separately.").foregroundStyle(Ink.muted)
+                }
+                if model.state.phase != .ending {
+                    Button("Cancel", action: model.disconnect).buttonStyle(ActionStyle())
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+}

@@ -1,0 +1,65 @@
+# Manjaro Mobile Chat API v1
+
+Each client uses the same Rust library. The ABI is in [mm_chat.h](mm_chat.h).
+One foreground endpoint, one peer at a time. All strings are UTF-8 JSON.
+Never log identities, tickets, keys, paths, or messages. No recorded history.
+Messages are plain text. Ignore unknown event fields. No server or Internet
+access is necessary on the same private IPv4 network.
+
+Call `mm_start` with `{"type":"start","dir":"/private/app/mm-chat","bind":"192.168.1.23","port":0}`.
+Use an existing private directory owned by this app, mode 0700. Use a stable
+path. The core creates the local key file there. Never share or back it up.
+Choose the local Wi-Fi/LAN or USB address in the app. Only RFC1918, IPv4
+link-local and 127.0.0.1 are supported by default. Zero picks a free UDP
+port. Users explicitly start sharing. A test can bind loopback. The Linux
+executable `mm-chat --stdio` accepts this as its first line. Then each
+line is one command and stdout carries one event per line, with no banner.
+
+- `mm_command` accepts one command per call. Both it and `mm_start` return
+  0 if queued and nonzero on immediate failure.
+- `mm_poll` returns one allocated event or NULL when empty. Poll every
+  50–150 ms while active. Release non-NULL strings with `mm_free`.
+- `mm_stop` shuts down the endpoint. Call off the UI thread when leaving.
+  On stdio use `{"type":"stop"}` or close stdin.
+
+## Commands
+
+| JSON | Meaning |
+| --- | --- |
+| `{"type":"connect","invite":"…"}` | Dial a peer with the invite they shared |
+| `{"type":"accept","peer":"…"}` | Accept the pending request from this exact ID |
+| `{"type":"decline","peer":"…"}` | Decline that request |
+| `{"type":"send","tag":1,"text":"Hello"}` | Send 1–4096 UTF-8 bytes, non-blank. Increment the positive integer tag for each message, maximum 2147483647 |
+| `{"type":"disconnect"}` | Cancel or end the current connection |
+
+## Events
+
+| JSON | Meaning |
+| --- | --- |
+| `{"type":"ready","id":"…","addr":"192.168.1.23:7778","invite":"…"}` | This endpoint is ready. Offer copy or share of this opaque invite, plus a full peer ID for comparison |
+| `{"type":"connecting","peer":"…"}` | Dialing the pinned ID from the invite |
+| `{"type":"incoming","peer":"…"}` | Ask the person to compare the sender ID with their friend's device, and accept or decline |
+| `{"type":"connected","peer":"…"}` | Both sides have accepted |
+| `{"type":"message","peer":"…","text":"Hello","tag":1}` | Incoming plain text |
+| `{"type":"delivered","tag":1}` | Peer core received and acknowledged a message, not a read receipt |
+| `{"type":"disconnected","reason":"…"}` | End of call or attempt. Listener can be reused. The invite remains the same |
+| `{"type":"error","code":"…"}` | Local failure or invalid command. Startup errors need stop then restart |
+| `{"type":"stopped"}` | Endpoint closed |
+
+IDs are 64 lowercase hexadecimal digits. The invite includes the remote ID
+and a direct address. Exchange it privately. A new connection always needs
+explicit consent. Compare the full peer ID using a separate trusted channel.
+The session is foreground only. No background delivery, attachment storage,
+phone numbers, automatic discovery, carrier voice or emergency service.
+
+Invites are opaque ASCII strings of at most 256 bytes. Trim surrounding
+whitespace on paste. Only LF and tab are accepted as control characters
+in text. Normalize CRLF to LF before sending. If a connect fails, times out,
+or either side declines or disconnects, both return to listening with a
+`disconnected` event. Validation errors produce `error` without a state
+change. Codes include `invalid_invite`, `self_peer`, `invalid_text`,
+`invalid_tag`, `invalid_command`, `not_connected`, `wrong_peer`,
+`busy`, `invalid_start`, `identity_failed` and `bind_failed`.
+Disconnect reasons include `cancelled`, `declined`, `ended`, `timeout`,
+`unreachable`, `lost`, `busy` and `protocol`. Unknown codes can be
+shown as a generic failure. Decline/accept timeout is 60 seconds.

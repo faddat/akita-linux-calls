@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Manjaro Mobile Chat v1. This module does not depend on a GTK display."""
+
+from collections import deque
+from dataclasses import dataclass
+import ipaddress
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import stat
+import subprocess
+import threading
+import time
+
+
+HELPER = "/usr/local/bin/mm-chat"
+QR = "/usr/bin/qrencode"
+WAITING = "Waiting for delivery confirmations. Try again shortly."
+NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+ERRORS = {
+    "invalid_invite": "Check the invite and try again.",
+    "self_peer": "Use the other person's invite.",
+    "invalid_text": "Use plain text up to 4,096 bytes.",
+    "invalid_tag": "Please start a new sharing session.",
+    "not_connected": "This chat is no longer connected.",
+    "wrong_peer": "That request is no longer available.",
+    "busy": "Another connection is in progress.",
+    "invalid_start": "Check your local address and try again.",
+    "identity_failed": "Could not open your private identity.",
+    "bind_failed": "Address unavailable. Refresh the list.",
+}
+REASONS = {
+    "cancelled": "Request cancelled.",
+    "declined": "Request declined.",
+    "ended": "Chat ended.",
+    "timeout": "The request expired.",
+    "unreachable": "Peer unreachable. Check the network.",
+    "lost": "Connection lost.",
+    "busy": "The other person is busy.",
+    "protocol": "The other app could not connect.",
+}
+
+
+def eligible(address):
+    # Keep the range in sync with the core, including reserved link-local blocks.
+    return (any(address in block for block in NETWORKS)
+            or (address.is_link_local and 1 <= address.packed[2] <= 254))
+
+
+def local_addresses(loopback=False):
+    """The picker lists assigned IPv4 addresses. It never probes the LAN."""
+    if loopback:
+        return [("127.0.0.1", "Loopback test")]
+    try:
+        result = subprocess.run(
+            ["ip", "-j", "-4", "address", "show", "up"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True
+        )
+        rows = json.loads(result.stdout)
+        found = {}
+        for link in rows:
+            flags = set(link.get("flags", []))
+            name = link["ifname"]
+            if "UP" not in flags or flags & {"LOOPBACK", "NO-CARRIER"}:
+                continue
+            if not isinstance(name, str) or not name.isprintable():
+                continue
+            for info in link.get("addr_info", []):
+                if info.get("family") != "inet" or info.get("tentative") or info.get("dadfailed"):
+                    continue
+                addr = ipaddress.IPv4Address(info["local"])
+                if eligible(addr) and str(addr) != info.get("broadcast"):
+                    found[str(addr)] = name
+        return list(found.items())
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def identity_dir():
+    base = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not base.is_absolute():
+        base = Path.home() / ".local" / "state"
+    path = base / "mm-chat"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise OSError("Unsafe identity directory")
+    return str(path)
+
+
+def invite_text(value):
+    value = value.strip()
+    if not re.fullmatch(r"[!-~]{1,256}", value):
+        raise ValueError(ERRORS["invalid_invite"])
+    return value
+
+
+def qr_png(invite):
+    """Use optional local qrencode with stdin and an in-memory PNG."""
+    result = subprocess.run([QR, "-t", "PNG", "-m", "4", "-s", "3", "-l", "M", "-o", "-"],
+                            input=invite_text(invite).encode("ascii"), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=True, timeout=2)
+    return result.stdout
+
+
+def valid_text(text):
+    if not isinstance(text, str) or len(text) > 4096 or not text.strip():
+        return False
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]", text):
+        return False
+    return len(text.encode("utf-8")) <= 4096
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
+        raise ValueError("Invalid endpoint ID")
+    return value
+
+
+def grouped_id(value):
+    value = identifier(value)
+    return "\n".join(" ".join(value[i:i + 4] for i in range(start, start + 16, 4))
+                     for start in range(0, 64, 16))
+
+
+class Endpoint:
+    """Two bounded queues keep pipe I/O and child shutdown off the GTK loop."""
+
+    def __init__(self, helper, address):
+        directory = identity_dir()
+        self.inbox = queue.Queue(maxsize=128)
+        self.outbox = queue.Queue(maxsize=32)
+        self.closed = threading.Event()
+        self.failed = threading.Event()
+        self.process = subprocess.Popen(
+            [helper, "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+        self.send({"type": "start", "dir": directory, "bind": address, "port": 0})
+        for target in (self._reader, self._writer):
+            threading.Thread(target=target, daemon=True).start()
+
+    def send(self, command):
+        if self.closed.is_set() or self.failed.is_set():
+            raise OSError("Endpoint stopped")
+        try:
+            self.outbox.put_nowait(command)
+        except queue.Full:
+            raise OSError("Endpoint busy") from None
+
+    def _reader(self):
+        try:
+            with self.process.stdout as stream:
+                while not self.closed.is_set():
+                    line = stream.readline(32769)
+                    if not line.endswith(b"\n"):
+                        break
+                    event = json.loads(line.decode("utf-8"))
+                    if not isinstance(event, dict):
+                        break
+                    self.inbox.put(event, timeout=1)
+        except (OSError, ValueError, RecursionError, queue.Full):
+            pass
+        finally:
+            self.failed.set()
+
+    def _writer(self):
+        try:
+            with self.process.stdin as stream:
+                while True:
+                    item = self.outbox.get()
+                    if self.closed.is_set():
+                        stream.write(b'{"type":"stop"}\n')
+                        return
+                    data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+                    stream.write(data.encode("utf-8") + b"\n")
+                    stream.flush()
+                    del item, data
+        except (OSError, ValueError):
+            self.failed.set()
+
+    def events(self):
+        for _ in range(64):
+            try:
+                yield self.inbox.get_nowait()
+            except queue.Empty:
+                if self.failed.is_set():
+                    yield {"type": "stopped"}
+                return
+
+    def stop(self):
+        if self.closed.is_set():
+            return
+        self.closed.set()
+        try:
+            self.outbox.put_nowait(None)
+        except queue.Full:
+            pass  # The next pending write will send stop instead.
+        threading.Thread(target=self._reap, daemon=False).start()
+
+    def _reap(self):
+        try:
+            self.process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+
+
+@dataclass(eq=False)
+class Message:
+    text: str
+    tag: int
+    outgoing: bool
+    delivered: bool = False
+
+
+class Chat:
+    """A foreground listener owns one identity and at most one conversation."""
+
+    def __init__(self, emit, address):
+        self.emit = emit
+        self.address = address
+        self.state = "starting"
+        self.notice = self.peer = self.own_id = self.invite = self.addr = ""
+        self.next_tag = 1
+        self.messages = deque(maxlen=100)
+        self.pending = set()
+        self.started = time.monotonic()
+
+    def connect(self, value):
+        if self.state != "ready":
+            return
+        self.emit({"type": "connect", "invite": invite_text(value)})
+        self.notice = ""
+        self.state = "dialing"
+
+    def respond(self, peer, accept):
+        # Bind the button to the exact ID that was displayed when it appeared.
+        if self.state != "incoming" or self.peer != peer:
+            return
+        self.emit({"type": "accept" if accept else "decline", "peer": peer})
+        self.state = "accepting" if accept else "closing"
+        self.notice = ""
+
+    def disconnect(self):
+        if self.state in ("connected", "connecting", "dialing", "accepting"):
+            self.emit({"type": "disconnect"})
+            self.messages.clear()
+            self.pending.clear()
+            self.notice = ""
+            self.state = "closing"
+
+    def send(self, text):
+        text = text.replace("\r\n", "\n")
+        if self.state != "connected" or not valid_text(text):
+            return False
+        if self.next_tag > 2147483647:
+            self.notice = ERRORS["invalid_tag"]
+            return False
+        if len(self.pending) >= 32:
+            self.notice = WAITING
+            return False
+        self.emit({"type": "send", "tag": self.next_tag, "text": text})
+        self.messages.append(Message(text, self.next_tag, True))
+        self.pending.add(self.next_tag)
+        self.next_tag += 1
+        self.notice = ""
+        return True
+
+    def clear(self):
+        self.messages.clear()
+        self.pending.clear()
+        self.own_id = self.invite = self.peer = self.addr = ""
+        self.state = "stopped"
+
+    def event(self, event):
+        kind = event.get("type")
+        if kind == "stopped":
+            self.clear()
+            self.notice = "Sharing stopped. Try again."
+        elif kind == "error":
+            self.notice = ERRORS.get(event.get("code"), "Chat request failed.")
+            if self.state in ("starting", "closing"):
+                self.clear()
+            elif self.state == "dialing":
+                self.state = "ready"
+            elif self.state == "accepting":
+                self.state = "incoming"
+        elif kind == "ready" and self.state == "starting":
+            self.own_id = identifier(event.get("id"))
+            self.invite = invite_text(event["invite"])
+            self.addr = event["addr"]
+            ip, _, port = self.addr.partition(":")
+            if ip != self.address or not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port) > 65535:
+                raise ValueError("Invalid address")
+            self.state = "ready"
+        elif kind == "connecting" and self.state == "dialing":
+            self.peer = identifier(event.get("peer"))
+            self.state = "connecting"
+        elif kind == "incoming" and self.state in ("ready", "dialing"):
+            self.peer = identifier(event.get("peer"))
+            self.notice = ""
+            self.state = "incoming"
+        elif kind == "connected" and self.state != "closing":
+            if self.state not in ("connecting", "accepting") or identifier(event.get("peer")) != self.peer:
+                raise ValueError("Unexpected connection")
+            self.notice = ""
+            self.state = "connected"
+        elif kind == "message" and self.state == "connected":
+            tag, text = event.get("tag"), event.get("text")
+            if (event.get("peer") == self.peer and type(tag) is int and 0 < tag <= 2147483647 and valid_text(text)):
+                self.messages.append(Message(text, tag, False))
+        elif kind == "delivered" and self.state == "connected":
+            tag = event.get("tag")
+            if type(tag) is not int or tag not in self.pending:
+                return
+            self.pending.remove(tag)
+            if self.notice == WAITING:
+                self.notice = ""
+            for message in self.messages:
+                if message.outgoing and message.tag == tag:
+                    message.delivered = True
+        elif kind == "disconnected" and self.own_id:
+            self.messages.clear()
+            self.pending.clear()
+            self.peer = ""
+            self.state = "ready"
+            self.notice = REASONS.get(event.get("reason"), "Chat ended.")

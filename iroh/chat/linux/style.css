@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+* { font-family: 'Cantarell', sans-serif; }
+window { background: #0b1522; color: #eff8ff; }
+scrolledwindow, viewport { background: transparent; border: none; }
+label { color: #eff8ff; font-size: 16px; }
+label.title { font-size: 21px; font-weight: 700; }
+label.headline { font-size: 26px; font-weight: 700; }
+label.heading { font-size: 17px; font-weight: 700; }
+label.body { color: #c1d5df; }
+label.hint { color: #abc2d0; font-size: 14px; }
+label.accent { color: #6ce4bb; font-size: 15px; font-weight: 600; }
+label.notice {
+    color: #ffdaa1;
+    background: #342c24;
+    border-radius: 12px;
+    padding: 9px 12px;
+    font-size: 14px;
+}
+.logo {
+    min-height: 104px;
+    background-image: url("org.manjaro.MobileChat.svg");
+    background-size: 104px 104px;
+    background-repeat: no-repeat;
+    background-position: center;
+}
+.panel {
+    background: #132338;
+    border: 1px solid #264057;
+    border-radius: 18px;
+    padding: 14px;
+}
+label.identity, label.invite {
+    font-family: 'Source Code Pro', monospace;
+    color: #cbdeed;
+    font-size: 14px;
+}
+label.identity { color: #d6ffef; font-size: 16px; }
+expander title { padding: 6px 0; min-height: 30px; }
+expander title label, expander arrow { color: #71e2b9; font-size: 14px; }
+spinner { color: #71e2b9; min-height: 32px; }
+
+button {
+    color: #deeeff;
+    background: #213950;
+    border: 1px solid #365574;
+    text-shadow: none;
+    box-shadow: none;
+    border-radius: 16px;
+    font-size: 15px;
+    font-weight: 600;
+    min-height: 38px;
+    padding: 4px 10px;
+}
+button label { color: inherit; text-shadow: none; font-size: inherit; }
+button:active { background: #315170; }
+button.primary, button.danger {
+    min-height: 42px;
+    border-radius: 24px;
+    font-weight: 700;
+    font-size: 16px;
+    padding: 4px 15px;
+}
+button.primary { background: #5adead; color: #062b20; border-color: #5adead; }
+button.primary:active { background: #35c793; }
+button.danger { background: #ff848b; color: #37080c; border-color: #ff848b; }
+button.danger:active { background: #f26470; }
+button.small, button.close { font-size: 14px; padding: 2px 10px; min-height: 36px; }
+button.close { min-width: 40px; min-height: 40px; padding: 0; font-size: 21px; border-radius: 22px; }
+button:disabled, button.primary:disabled { color: #94aec1; background: #203044; border-color: #29405a; }
+combobox button, combobox button cellview { color: #edf6ff; font-size: 14px; }
+combobox menu, combobox menuitem { color: #edf6ff; background: #192d44; }
+combobox menuitem:hover { background: #2f5070; }
+
+entry, .composer {
+    color: #f2f9ff;
+    background: #0d1c2b;
+    border: 1px solid #42617c;
+    border-radius: 14px;
+    box-shadow: none;
+}
+entry { padding: 9px 12px; min-height: 28px; font-size: 16px; }
+entry:focus { border-color: #5adead; }
+entry placeholder { color: #91aaba; }
+textview, textview text {
+    color: #f2f9ff;
+    background: transparent;
+    caret-color: #7ff6cb;
+    font-size: 16px;
+}
+selection { background: #245e62; color: #ffffff; }
+.incoming, .outgoing { padding: 9px 13px; }
+.incoming { background: #1c344c; border-radius: 16px 16px 16px 4px; }
+.outgoing { background: #104a42; border-radius: 16px 16px 4px 16px; }
+.outgoing label.message { color: #e7fff6; }
+label.receipt { color: #9de5c9; font-size: 12px; }

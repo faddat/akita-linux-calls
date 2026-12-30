@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-2.0-only
+package org.manjaro.mobile.chat;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import static org.manjaro.mobile.chat.Model.Phase.*;
+
+/** No Android runtime, network, persistent identity or peer is involved. */
+public final class HostChecks {
+    static final String A = repeat("a", 64), B = repeat("b", 64);
+    static int count;
+
+    static String repeat(String s, int n) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < n; ++i) text.append(s);
+        return text.toString();
+    }
+
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError("Check " + count);
+        ++count;
+    }
+
+    static void reject(Runnable operation) {
+        try {
+            operation.run();
+            throw new AssertionError("Missing rejection");
+        } catch (IllegalStateException expected) { ++count; }
+    }
+
+    static void validation() {
+        for (String addr : new String[]{"10.0.0.1", "172.16.1.1", "172.31.0.1", "192.168.1.1",
+                "169.254.1.1", "169.254.254.254", "127.0.0.1"}) check(Model.ipv4(addr));
+        for (String addr : new String[]{"127.0.0.2", "172.32.1.1", "172.15.0.2", "192.169.0.1",
+                "169.254.0.1", "169.254.255.1", "10.0.00.1", "10.256.1.2", "0.0.0.0",
+                "8.8.8.8", "fe80::1", "localhost", "192.168.0.1:3"}) check(!Model.ipv4(addr));
+        check("opaque".equals(Model.invite("  opaque \n\r")));
+        check(Model.invite(repeat("a", 256)) != null);
+        for (String bad : new String[]{"", repeat("a", 257), "a b", "x\0", "ហេ"}) check(Model.invite(bad) == null);
+        check("Hello\nសួស្តី\t🌿".equals(Model.text("Hello\r\nសួស្តី\t🌿")));
+        check(Model.text(repeat("🌿", 1024)) != null);
+        for (String bad : new String[]{"", " ", "\u00a0", "x\0y", "a\rb", "a\u0085", "\ud800",
+                "\udc00", "x\u007f", repeat("🌿", 1025), repeat("a", 4097)}) check(Model.text(bad) == null);
+    }
+
+    static void lifecycle() {
+        Model m = new Model();
+        reject(() -> m.start("0.0.0.0"));
+        m.start("127.0.0.1");
+        reject(() -> m.ready(A, "127.0.0.1:0", "test"));
+        reject(() -> m.ready(A, "127.0.0.1:65536", "test"));
+        reject(() -> m.ready(A, "10.0.0.1:1", "test"));
+        m.ready(A, "127.0.0.1:17710", "test");
+        reject(() -> m.pin(A, true));
+        reject(() -> m.pin("b", true));
+        m.dial();
+        m.rejected();
+        check(m.phase == READY);
+        m.pin(B, true);
+        reject(() -> m.connected(B));
+        m.ending();
+        m.disconnected();
+        check(m.phase == READY && m.peer.isEmpty() && m.invite.equals("test"));
+        m.dial();
+        m.pin(B, false);
+        reject(() -> m.connected(A));
+        m.connected(B);
+        check(m.phase == VERIFY && !m.canSend());
+        reject(() -> m.send("not verified"));
+        check(!m.incoming(B, "wait", 1));
+        reject(() -> m.incoming(A, "wrong peer", 2));
+        m.verified();
+        int tag = m.send("hello");
+        check(tag == 1 && m.messages.size() == 2);
+        m.delivered(77);
+        check(!m.messages.get(1).delivered);
+        m.delivered(tag);
+        check(m.messages.get(1).delivered && !m.messages.get(0).delivered);
+        for (int i = 0; i < 32; i++) m.send("queued");
+        check(!m.canSend());
+        reject(() -> m.send("overflow"));
+        m.delivered(2);
+        check(m.canSend());
+        for (int i = 2; i <= 150; i++) m.incoming(B, "a", i);
+        check(m.trimmed && m.messages.size() == Model.HISTORY);
+        m.ending();
+        m.disconnected();
+        check(m.messages.isEmpty() && !m.trimmed && m.phase == READY);
+        m.pin(B, true);
+        m.accept();
+        m.connected(B);
+        check(m.phase == CHAT && m.send("again") == 34);
+        m.delivered(1);
+        check(!m.messages.get(0).delivered);
+        m.disconnected();
+    }
+
+    static void bridge() {
+        byte[] unicode = "{\"text\":\"សួស្តី\\n🌿\"}".getBytes(StandardCharsets.UTF_8);
+        check(Bridge.start(unicode) == 0);
+        byte[] other = "other".getBytes(StandardCharsets.UTF_8);
+        check(TestPeer.start(other) == 0);
+        check(Arrays.equals(TestPeer.poll(), other));
+        TestPeer.stop();
+        check(Arrays.equals(Bridge.poll(), unicode));
+        check(Bridge.poll() == null);
+        check(Bridge.command(null) != 0 && Bridge.command(new byte[0]) != 0);
+        check(Bridge.command(new byte[]{1, 0, 2}) != 0);
+        byte[] limit = new byte[32768];
+        Arrays.fill(limit, (byte)'a');
+        check(Bridge.command(limit) == 0 && Arrays.equals(Bridge.poll(), limit));
+        check(Bridge.command(Arrays.copyOf(limit, limit.length + 1)) != 0);
+        check(Bridge.command(unicode) == 0 && Arrays.equals(Bridge.poll(), unicode));
+        Bridge.stop();
+    }
+
+    public static void main(String[] args) {
+        validation();
+        lifecycle();
+        bridge();
+        System.out.println("Host model and JNI checks passed (" + count + ")");
+    }
+}
